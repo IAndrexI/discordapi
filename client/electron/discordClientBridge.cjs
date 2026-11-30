@@ -173,8 +173,131 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       return;
     }
 
+    if (eventName === 'CHANNEL_CREATE') {
+      const chId = d.id ? String(d.id) : '';
+      if (!chId || findRoomByDiscordChannelId(chId)) return;
+      if (d.type === 1 || d.type === 3) {
+        const isGroup = d.type === 3;
+        const recipients = Array.isArray(d.recipients) ? d.recipients : [];
+        const primary = recipients[0];
+        const displayName = isGroup
+          ? String(
+              d.name ||
+                recipients
+                  .map((u) => u.global_name || u.username)
+                  .filter(Boolean)
+                  .join(', ') ||
+                'Discord Group'
+            )
+          : String(primary?.global_name || primary?.username || 'Discord DM');
+        const avatarUrl = isGroup
+          ? d.icon
+            ? `https://cdn.discordapp.com/channel-icons/${chId}/${d.icon}.png`
+            : undefined
+          : primary?.avatar
+            ? `https://cdn.discordapp.com/avatars/${primary.id}/${primary.avatar}.png`
+            : undefined;
+        const mappedMembers = recipients.map((u) => ({
+          userId: `@dc_${u.id}:discord.bridge`,
+          displayName: String(u.global_name || u.username || 'Discord User'),
+          avatarUrl: u.avatar ? `https://cdn.discordapp.com/avatars/${u.id}/${u.avatar}.png` : undefined,
+          presence: 'online',
+          discordId: String(u.id),
+          isDiscordBridged: true,
+          hasProtutechApp: false,
+        }));
+        const roomId = `!dc_dm_${chId}:discord.bridge`;
+        store.db.rooms.push({
+          id: roomId,
+          name: displayName,
+          avatarUrl,
+          isDirect: !isGroup,
+          isGroupChat: isGroup,
+          isVoice: false,
+          isSynced: true,
+          syncSource: 'discord',
+          serverKind: 'discord',
+          discordChannelId: chId,
+          members: [store.db.users['@andrex:local.protutech'], ...mappedMembers].filter(Boolean),
+          unreadCount: 0,
+          lastMessageTimestamp: Date.now(),
+        });
+        if (!store.db.messages[roomId]) store.db.messages[roomId] = [];
+        store.save();
+        broadcastEvent('rooms_updated', { channelId: chId });
+      } else if (d.guild_id && [0, 2, 5, 13, 15].includes(d.type)) {
+        const localGuild = store.db.guilds.find((g) => g.discordGuildId === String(d.guild_id));
+        if (localGuild) {
+          const isVoice = d.type === 2 || d.type === 13;
+          const roomId = `!dc_${chId}:discord.bridge`;
+          store.db.rooms.push({
+            id: roomId,
+            name: String(d.name || 'channel'),
+            topic: d.topic ? String(d.topic) : undefined,
+            isDirect: false,
+            isGroupChat: false,
+            isVoice,
+            guildId: localGuild.id,
+            guildName: localGuild.name,
+            isSynced: true,
+            syncSource: 'discord',
+            serverKind: 'discord',
+            discordGuildId: String(d.guild_id),
+            discordChannelId: chId,
+            members: [store.db.users['@andrex:local.protutech']].filter(Boolean),
+            unreadCount: 0,
+            lastMessageTimestamp: Date.now(),
+          });
+          if (!store.db.messages[roomId]) store.db.messages[roomId] = [];
+          store.save();
+          broadcastEvent('rooms_updated', { channelId: chId });
+        }
+      }
+      return;
+    }
+
     if (eventName === 'MESSAGE_CREATE') {
-      const room = findRoomByDiscordChannelId(d.channel_id);
+      let room = findRoomByDiscordChannelId(d.channel_id);
+      if (!room && !d.guild_id && d.channel_id) {
+        // Auto-create DM room on the fly when a brand-new Discord DM message arrives
+        const author = d.author || {};
+        const roomId = `!dc_dm_${d.channel_id}:discord.bridge`;
+        const avatarUrl = author.avatar
+          ? `https://cdn.discordapp.com/avatars/${author.id}/${author.avatar}.png`
+          : undefined;
+        room = {
+          id: roomId,
+          name: String(author.global_name || author.username || 'Discord DM'),
+          avatarUrl,
+          isDirect: true,
+          isGroupChat: false,
+          isVoice: false,
+          isSynced: true,
+          syncSource: 'discord',
+          serverKind: 'discord',
+          discordChannelId: String(d.channel_id),
+          members: [
+            store.db.users['@andrex:local.protutech'],
+            author.id
+              ? {
+                  userId: `@dc_${author.id}:discord.bridge`,
+                  displayName: String(author.global_name || author.username || 'Discord User'),
+                  avatarUrl,
+                  presence: 'online',
+                  discordId: String(author.id),
+                  isDiscordBridged: true,
+                  hasProtutechApp: false,
+                }
+              : null,
+          ].filter(Boolean),
+          unreadCount: 0,
+          lastMessageTimestamp: Date.now(),
+        };
+        store.db.rooms.push(room);
+        if (!store.db.messages[roomId]) store.db.messages[roomId] = [];
+        store.save();
+        broadcastEvent('rooms_updated', { channelId: String(d.channel_id) });
+      }
       if (!room) return;
       const msg = normalizeDiscordMessage(d, room.id);
       const list = store.db.messages[room.id] || [];

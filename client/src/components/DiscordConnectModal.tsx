@@ -93,6 +93,7 @@ export const DiscordConnectModal: React.FC<DiscordConnectModalProps> = ({
         discordSettingsSync.setDiscordToken(cleanToken);
         const res = await matrix.connectDiscord(cleanToken, true);
         if (res.ok && res.user) {
+          const totalDms = (res.syncedDms || 0) + (res.syncedGroups || 0);
           setActiveAccount({
             username: res.user.username,
             globalName: res.user.globalName,
@@ -104,7 +105,7 @@ export const DiscordConnectModal: React.FC<DiscordConnectModalProps> = ({
           });
           setStatusMessage({
             type: 'ok',
-            text: `Connected as ${res.user.globalName || res.user.username}! Synced ${res.syncedGuilds || 0} servers.`,
+            text: `Connected as ${res.user.globalName || res.user.username}! Synced ${res.syncedGuilds || 0} servers, ${res.syncedRooms || 0} channels, and ${totalDms} DMs & groups.`,
           });
           onConnected?.();
         } else {
@@ -387,11 +388,32 @@ export const DiscordConnectModal: React.FC<DiscordConnectModalProps> = ({
                 <button
                   type="button"
                   disabled={loading}
-                  onClick={() => void matrix.syncAllDiscord()}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#252834] hover:bg-[#323646] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                  onClick={async () => {
+                    setLoading(true);
+                    setStatusMessage({ type: 'info', text: 'Syncing all Discord servers, channels & DMs...' });
+                    try {
+                      const syncRes = await matrix.syncAllDiscord();
+                      if (syncRes.ok) {
+                        const totalDms = syncRes.syncedDms + syncRes.syncedGroups;
+                        setActiveAccount((prev) =>
+                          prev ? { ...prev, syncedGuilds: syncRes.syncedGuilds } : prev
+                        );
+                        setStatusMessage({
+                          type: 'ok',
+                          text: `Resynced ${syncRes.syncedGuilds} servers, ${syncRes.syncedRooms} channels, and ${totalDms} DMs & groups!`,
+                        });
+                        onConnected?.();
+                      } else {
+                        setStatusMessage({ type: 'error', text: 'Could not resync Discord right now.' });
+                      }
+                    } finally {
+                      setLoading(false);
+                    }
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#252834] hover:bg-[#323646] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>Resync</span>
+                  <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                  <span>{loading ? 'Syncing...' : 'Resync All'}</span>
                 </button>
                 <button
                   type="button"

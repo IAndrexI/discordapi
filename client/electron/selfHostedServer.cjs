@@ -2680,29 +2680,55 @@ startQr();
     if (pathname === '/api/discord/sync-all' && method === 'POST') {
       const activeDcToken = discordToken || discordBridge.getToken();
       if (!activeDcToken) {
-        sendJson(res, 401, { ok: false, error: 'Discord token required to sync servers.' });
+        sendJson(res, 401, { ok: false, error: 'Discord token required to sync servers and DMs.' });
         return;
       }
-      const guildsRes = await discordBridge.api('/users/@me/guilds', { token: activeDcToken });
+
+      // Ensure live gateway bridge is connected for real-time incoming server & DM messages
+      const bridgeStatus = discordBridge.getStatus?.();
+      if (!bridgeStatus?.connected && typeof discordBridge.connect === 'function') {
+        void discordBridge.connect(activeDcToken);
+      }
+
+      const snowflakeToMs = (snowflake) => {
+        if (!snowflake) return Date.now();
+        try {
+          return Number((BigInt(String(snowflake)) >> 22n) + 1420070400000n);
+        } catch {
+          return Date.now();
+        }
+      };
+
       let syncedGuilds = 0;
       let syncedRooms = 0;
+      let syncedDms = 0;
+      let syncedGroups = 0;
+
+      // 1. Sync ALL Discord Servers & Channels (no 15-server cap)
+      const guildsRes = await discordBridge.api('/users/@me/guilds', { token: activeDcToken });
       if (guildsRes.ok && Array.isArray(guildsRes.data)) {
-        for (const g of guildsRes.data.slice(0, 15)) {
+        for (const g of guildsRes.data.slice(0, 100)) {
           const gId = `dc_guild_${g.id}`;
+          const iconUrl = g.icon ? `https://cdn.discordapp.com/icons/${g.id}/${g.icon}.png` : undefined;
           let localGuild = db.guilds.find((lg) => lg.id === gId || lg.discordGuildId === String(g.id));
           if (!localGuild) {
             localGuild = {
               id: gId,
               name: String(g.name || 'Discord Server'),
-              iconUrl: g.icon ? `https://cdn.discordapp.com/icons/${g.id}/${g.icon}.png` : undefined,
+              iconUrl,
               hasVoice: true,
               isAlwaysSynced: true,
               serverKind: 'discord',
               discordGuildId: String(g.id),
             };
             db.guilds.push(localGuild);
-            syncedGuilds += 1;
+          } else {
+            localGuild.name = String(g.name || localGuild.name);
+            if (iconUrl) localGuild.iconUrl = iconUrl;
+            localGuild.isAlwaysSynced = true;
           }
+          syncedGuilds += 1;
+
           const chRes = await discordBridge.api(`/guilds/${encodeURIComponent(g.id)}/channels`, {
             token: activeDcToken,
           });
@@ -2712,20 +2738,31 @@ startQr();
               if (c.type === 4) cats.set(c.id, c.name);
             }
             for (const ch of chRes.data) {
-              if (ch.type !== 0 && ch.type !== 2 && ch.type !== 5 && ch.type !== 13) continue;
+              if (ch.type !== 0 && ch.type !== 2 && ch.type !== 5 && ch.type !== 13 && ch.type !== 15) continue;
               const roomId = `!dc_${ch.id}:discord.bridge`;
-              if (!db.rooms.some((r) => r.id === roomId || r.discordChannelId === String(ch.id))) {
+              const isVoice = ch.type === 2 || ch.type === 13;
+              const existingRoom = db.rooms.find(
+                (r) => r.id === roomId || r.discordChannelId === String(ch.id)
+              );
+              const channelMeta = {
+                name: String(ch.name || 'channel'),
+                topic: ch.topic ? String(ch.topic) : undefined,
+                isVoice,
+                guildId: localGuild.id,
+                guildName: localGuild.name,
+                categoryId: ch.parent_id || undefined,
+                categoryName: ch.parent_id ? cats.get(ch.parent_id) : undefined,
+                bitrate: isVoice && ch.bitrate ? Math.max(8, Math.min(384, Math.round(ch.bitrate / 1000))) : undefined,
+                userLimit: isVoice && typeof ch.user_limit === 'number' ? ch.user_limit : undefined,
+                slowmodeSeconds: !isVoice && typeof ch.rate_limit_per_user === 'number' ? ch.rate_limit_per_user : 0,
+                nsfw: Boolean(ch.nsfw),
+              };
+              if (!existingRoom) {
                 db.rooms.push({
                   id: roomId,
-                  name: String(ch.name || 'channel'),
-                  topic: ch.topic ? String(ch.topic) : undefined,
+                  ...channelMeta,
                   isDirect: false,
                   isGroupChat: false,
-                  isVoice: ch.type === 2 || ch.type === 13,
-                  guildId: localGuild.id,
-                  guildName: localGuild.name,
-                  categoryId: ch.parent_id || undefined,
-                  categoryName: ch.parent_id ? cats.get(ch.parent_id) : undefined,
                   isSynced: true,
                   syncSource: 'discord',
                   serverKind: 'discord',
@@ -2733,18 +2770,99 @@ startQr();
                   discordChannelId: String(ch.id),
                   members: [db.users['@andrex:local.protutech']].filter(Boolean),
                   unreadCount: 0,
-                  lastMessageTimestamp: Date.now(),
+                  lastMessageTimestamp: ch.last_message_id ? snowflakeToMs(ch.last_message_id) : Date.now(),
                 });
                 if (!db.messages[roomId]) db.messages[roomId] = [];
-                syncedRooms += 1;
+              } else {
+                Object.assign(existingRoom, channelMeta);
+                if (ch.last_message_id) {
+                  existingRoom.lastMessageTimestamp = Math.max(
+                    existingRoom.lastMessageTimestamp || 0,
+                    snowflakeToMs(ch.last_message_id)
+                  );
+                }
               }
+              syncedRooms += 1;
             }
           }
         }
       }
+
+      // 2. Sync ALL Discord Direct Messages (type 1) & Group DMs (type 3)
+      const dmsRes = await discordBridge.api('/users/@me/channels', { token: activeDcToken });
+      if (dmsRes.ok && Array.isArray(dmsRes.data)) {
+        for (const dm of dmsRes.data) {
+          if (dm.type !== 1 && dm.type !== 3) continue;
+          const isGroup = dm.type === 3;
+          const recipients = Array.isArray(dm.recipients) ? dm.recipients : [];
+          const primaryRecipient = recipients[0];
+          const displayName = isGroup
+            ? String(
+                dm.name ||
+                  recipients
+                    .map((u) => u.global_name || u.username)
+                    .filter(Boolean)
+                    .join(', ') ||
+                  'Discord Group'
+              )
+            : String(primaryRecipient?.global_name || primaryRecipient?.username || 'Discord DM');
+          const avatarUrl = isGroup
+            ? dm.icon
+              ? `https://cdn.discordapp.com/channel-icons/${dm.id}/${dm.icon}.png`
+              : undefined
+            : primaryRecipient?.avatar
+              ? `https://cdn.discordapp.com/avatars/${primaryRecipient.id}/${primaryRecipient.avatar}.png`
+              : undefined;
+          const mappedMembers = recipients.map((u) => ({
+            userId: `@dc_${u.id}:discord.bridge`,
+            displayName: String(u.global_name || u.username || 'Discord User'),
+            avatarUrl: u.avatar
+              ? `https://cdn.discordapp.com/avatars/${u.id}/${u.avatar}.png`
+              : undefined,
+            presence: 'online',
+            discordId: String(u.id),
+            isDiscordBridged: true,
+            hasProtutechApp: false,
+          }));
+
+          const lastTs = dm.last_message_id ? snowflakeToMs(dm.last_message_id) : Date.now();
+          const roomId = `!dc_dm_${dm.id}:discord.bridge`;
+          const existingDm = db.rooms.find(
+            (r) => r.id === roomId || r.discordChannelId === String(dm.id)
+          );
+          if (!existingDm) {
+            db.rooms.push({
+              id: roomId,
+              name: displayName,
+              avatarUrl,
+              isDirect: !isGroup,
+              isGroupChat: isGroup,
+              isVoice: false,
+              isSynced: true,
+              syncSource: 'discord',
+              serverKind: 'discord',
+              discordChannelId: String(dm.id),
+              members: [db.users['@andrex:local.protutech'], ...mappedMembers].filter(Boolean),
+              unreadCount: 0,
+              lastMessageTimestamp: lastTs,
+            });
+            if (!db.messages[roomId]) db.messages[roomId] = [];
+          } else {
+            existingDm.name = displayName;
+            if (avatarUrl) existingDm.avatarUrl = avatarUrl;
+            existingDm.lastMessageTimestamp = Math.max(existingDm.lastMessageTimestamp || 0, lastTs);
+            if (mappedMembers.length > 0) {
+              existingDm.members = [db.users['@andrex:local.protutech'], ...mappedMembers].filter(Boolean);
+            }
+          }
+          if (isGroup) syncedGroups += 1;
+          else syncedDms += 1;
+        }
+      }
+
       store.save();
-      broadcastEvent('rooms_updated', { syncedGuilds, syncedRooms });
-      sendJson(res, 200, { ok: true, syncedGuilds, syncedRooms });
+      broadcastEvent('rooms_updated', { syncedGuilds, syncedRooms, syncedDms, syncedGroups });
+      sendJson(res, 200, { ok: true, syncedGuilds, syncedRooms, syncedDms, syncedGroups });
       return;
     }
 

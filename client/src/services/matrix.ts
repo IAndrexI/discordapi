@@ -973,6 +973,8 @@ export class MatrixClientService {
     }
   }
 
+  private didAutoSyncDiscord = false;
+
   public async connectDiscord(
     token: string,
     syncAll = true
@@ -981,6 +983,8 @@ export class MatrixClientService {
     user?: { id: string; username: string; globalName: string; avatar: string | null };
     syncedGuilds?: number;
     syncedRooms?: number;
+    syncedDms?: number;
+    syncedGroups?: number;
     error?: string;
   }> {
     try {
@@ -1008,6 +1012,8 @@ export class MatrixClientService {
           user: data.user,
           syncedGuilds: syncRes.syncedGuilds,
           syncedRooms: syncRes.syncedRooms,
+          syncedDms: syncRes.syncedDms,
+          syncedGroups: syncRes.syncedGroups,
         };
       }
       return { ok: true, user: data.user };
@@ -1016,19 +1022,33 @@ export class MatrixClientService {
     }
   }
 
-  public async syncAllDiscord(): Promise<{ ok: boolean; syncedGuilds: number; syncedRooms: number }> {
+  public async syncAllDiscord(): Promise<{
+    ok: boolean;
+    syncedGuilds: number;
+    syncedRooms: number;
+    syncedDms: number;
+    syncedGroups: number;
+  }> {
     try {
       const res = await this.fetchApi('/api/discord/sync-all', { method: 'POST' });
-      if (!res.ok) return { ok: false, syncedGuilds: 0, syncedRooms: 0 };
-      const data = (await res.json()) as { ok?: boolean; syncedGuilds?: number; syncedRooms?: number };
+      if (!res.ok) return { ok: false, syncedGuilds: 0, syncedRooms: 0, syncedDms: 0, syncedGroups: 0 };
+      const data = (await res.json()) as {
+        ok?: boolean;
+        syncedGuilds?: number;
+        syncedRooms?: number;
+        syncedDms?: number;
+        syncedGroups?: number;
+      };
       await this.loadInitialRooms();
       return {
         ok: Boolean(data.ok),
         syncedGuilds: Number(data.syncedGuilds || 0),
         syncedRooms: Number(data.syncedRooms || 0),
+        syncedDms: Number(data.syncedDms || 0),
+        syncedGroups: Number(data.syncedGroups || 0),
       };
     } catch {
-      return { ok: false, syncedGuilds: 0, syncedRooms: 0 };
+      return { ok: false, syncedGuilds: 0, syncedRooms: 0, syncedDms: 0, syncedGroups: 0 };
     }
   }
 
@@ -1230,7 +1250,18 @@ export class MatrixClientService {
           guilds?: DiscordGuild[];
         };
         if (Array.isArray(bootData.rooms) && Array.isArray(bootData.guilds)) {
-          return this.applyRoomsAndGuildsToCache(bootData.rooms, bootData.guilds, mode);
+          const applied = this.applyRoomsAndGuildsToCache(bootData.rooms, bootData.guilds, mode);
+          // Auto-sync all Discord servers, channels & DMs once per session if a Discord token is saved
+          if (
+            !this.didAutoSyncDiscord &&
+            mode !== 'proprietary' &&
+            typeof localStorage !== 'undefined' &&
+            localStorage.getItem(DISCORD_TOKEN_KEY)?.trim()
+          ) {
+            this.didAutoSyncDiscord = true;
+            void this.fetchApi('/api/discord/sync-all', { method: 'POST' }).catch(() => {});
+          }
+          return applied;
         }
       }
     } catch {
