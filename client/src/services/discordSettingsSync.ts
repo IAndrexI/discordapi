@@ -87,7 +87,7 @@ function createDefaultSettings(): SyncedDiscordSettings {
     discordTokenConnected: hasToken,
     status: mapPresenceToDiscordStatus(profile.presence),
     customStatusText: profile.customStatus || '',
-    customStatusEmoji: profile.customStatusEmoji || '⚡',
+    customStatusEmoji: profile.customStatusEmoji || '',
     displayName: profile.displayName || '',
     pronouns: profile.pronouns || '',
     bio: profile.bio || '',
@@ -124,8 +124,12 @@ function sanitizeIncomingSettings(
   if (typeof src.status === 'string' && VALID_STATUSES.includes(src.status as DiscordPresenceStatus)) {
     clean.status = src.status as DiscordPresenceStatus;
   }
-  if (typeof src.customStatusText === 'string') clean.customStatusText = src.customStatusText;
-  if (typeof src.customStatusEmoji === 'string') clean.customStatusEmoji = src.customStatusEmoji;
+  if (typeof src.customStatusText === 'string') {
+    clean.customStatusText = src.customStatusText.replace(/^(⚡\s*)+/, '').trim();
+  }
+  if (typeof src.customStatusEmoji === 'string') {
+    clean.customStatusEmoji = src.customStatusEmoji === '⚡' ? '' : src.customStatusEmoji;
+  }
   if (typeof src.displayName === 'string') clean.displayName = src.displayName;
   if (typeof src.pronouns === 'string') clean.pronouns = src.pronouns;
   if (typeof src.bio === 'string') clean.bio = src.bio;
@@ -189,7 +193,6 @@ class DiscordSettingsSyncService {
     // Mirror external profile updates (e.g. UserBar or DiscordHubModal) back into synced settings
     userProfileService.subscribe((profile) => {
       if (!this.initialized || this.isMirroringProfile) return;
-      const mappedStatus = mapPresenceToDiscordStatus(profile.presence);
       const diff: Partial<SyncedDiscordSettings> = {};
 
       if (profile.displayName !== this.settings.displayName) diff.displayName = profile.displayName;
@@ -197,14 +200,8 @@ class DiscordSettingsSyncService {
       if (profile.bio !== this.settings.bio) diff.bio = profile.bio;
       if (profile.accentColor !== this.settings.accentColor) diff.accentColor = profile.accentColor;
       if (profile.bannerColor !== this.settings.bannerColor) diff.bannerColor = profile.bannerColor;
-      if (profile.customStatus !== this.settings.customStatusText) {
-        diff.customStatusText = profile.customStatus;
-      }
-      if (profile.customStatusEmoji !== this.settings.customStatusEmoji) {
-        diff.customStatusEmoji = profile.customStatusEmoji;
-      }
-      if (mappedStatus !== this.settings.status) diff.status = mappedStatus;
-
+      // Do NOT auto-push status / customStatusText / customStatusEmoji back to Discord from profile mirror
+      // (UserBar pushes explicitly on manual user click; prevents Discord <-> Protutech status echo loops!)
       if (Object.keys(diff).length > 0) {
         void this.applyLocalAndOptionallySync(diff, { skipProfileMirror: true });
       }
