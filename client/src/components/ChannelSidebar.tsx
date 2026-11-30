@@ -151,19 +151,13 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
     }, 900);
   };
 
-  // Filter DMs and Groupchats (sorted most recently active first)
-  const dms = rooms
-    .filter(r => r.isDirect)
-    .sort((a, b) => (b.lastMessageTimestamp || 0) - (a.lastMessageTimestamp || 0));
-  const groupChats = rooms
-    .filter(r => r.isGroupChat)
+  // Unified Direct Messages & Group Chats list sorted strictly by last message date (like Discord)
+  const unifiedConversations = rooms
+    .filter(r => r.isDirect || r.isGroupChat)
     .sort((a, b) => (b.lastMessageTimestamp || 0) - (a.lastMessageTimestamp || 0));
 
-  const filteredDMs = dms.filter(dm =>
-    dm.name.toLowerCase().includes(searchQuery.toLowerCase())
-  );
-  const filteredGroupChats = groupChats.filter(gc =>
-    gc.name.toLowerCase().includes(searchQuery.toLowerCase())
+  const filteredConversations = unifiedConversations.filter(conv =>
+    conv.name.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
   const textChannels = activeGuild
@@ -411,35 +405,107 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
 
             <div className="h-px bg-[var(--border-subtle)] mx-1" />
 
-            {/* Direct Messages Section */}
+            {/* Unified Direct Messages & Group Chats (Sorted by Last Message Date like Discord) */}
             <div>
               <div className="flex items-center justify-between px-2 text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider mb-1">
                 <span>Direct Messages</span>
-                <button
-                  type="button"
-                  onClick={() => onOpenAddModal?.('dm')}
-                  className="p-0.5 hover:text-[var(--text-header)] rounded transition-colors cursor-pointer"
-                  aria-label="New Direct Message"
-                  title="New Direct Message"
-                >
-                  <UserPlus className="w-3.5 h-3.5" />
-                </button>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => onOpenAddModal?.('dm')}
+                    className="p-0.5 hover:text-[var(--text-header)] rounded transition-colors cursor-pointer"
+                    aria-label="New Direct Message"
+                    title="New Direct Message"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenAddModal?.('group')}
+                    className="p-0.5 hover:text-[var(--text-header)] rounded transition-colors cursor-pointer"
+                    aria-label="New Group Chat"
+                    title="New Group Chat"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
 
               <div className="space-y-0.5">
-                {filteredDMs.map(dm => {
-                  const isActive = activeRoomId === dm.id;
+                {filteredConversations.map(conv => {
+                  const isActive = activeRoomId === conv.id;
+                  const isDiscord = isDiscordRoom(conv);
+
+                  if (conv.isGroupChat) {
+                    return (
+                      <div
+                        key={conv.id}
+                        role="button"
+                        tabIndex={0}
+                        aria-current={isActive ? 'page' : undefined}
+                        onClick={() => onSelectRoom(conv.id)}
+                        onKeyDown={e => handleRowKeyDown(e, () => onSelectRoom(conv.id))}
+                        className={`w-full flex items-center gap-3 px-2 py-1.5 rounded-md text-sm transition-colors text-left group cursor-pointer ${
+                          isActive
+                            ? 'bg-[var(--bg-item-active)] text-[var(--text-header)]'
+                            : 'text-[var(--text-muted)] hover:bg-[var(--bg-item-hover)] hover:text-[var(--text-normal)]'
+                        }`}
+                      >
+                        {conv.avatarUrl ? (
+                          <img
+                            src={conv.avatarUrl}
+                            alt={conv.name}
+                            className="w-8 h-8 rounded-full object-cover flex-shrink-0"
+                          />
+                        ) : (
+                          <div className="w-8 h-8 rounded-full bg-[var(--discord-blurple)] flex items-center justify-center flex-shrink-0 text-white font-semibold text-xs">
+                            {conv.name.slice(0, 2).toUpperCase()}
+                          </div>
+                        )}
+                        <div className="flex-1 min-w-0">
+                          <div className="truncate font-medium flex items-center gap-1.5">
+                            <span className="truncate">{conv.name}</span>
+                            <span
+                              className={`text-[9px] px-1 py-0.2 rounded font-bold uppercase flex-shrink-0 ${
+                                isDiscord
+                                  ? 'bg-[#5865F2]/20 text-[#9aa4ff]'
+                                  : 'bg-cyan-500/15 text-cyan-300'
+                              }`}
+                            >
+                              {isDiscord ? 'Discord' : 'Protutech'}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-[var(--text-muted)]">
+                            {Math.max(conv.members.length, 2)} Members
+                          </div>
+                        </div>
+                        {isDiscord && (
+                          <button
+                            type="button"
+                            onClick={e => handleQuickDiscordCall(e, conv)}
+                            onKeyDown={e => e.stopPropagation()}
+                            disabled={joiningDiscordId === conv.id}
+                            aria-label={`Join bridged call in ${conv.name}`}
+                            title="Join Bridged Call"
+                            className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded hover:bg-white/10 text-[var(--text-muted)] hover:text-[var(--text-header)] transition-opacity cursor-pointer flex-shrink-0"
+                          >
+                            <PhoneCall className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  }
+
                   const myUserId = matrix.getUserId() || '@andrex:local.protutech';
-                  const isDiscord = isDiscordRoom(dm);
                   const otherUser: MatrixUser | undefined =
-                    dm.members.find(
+                    conv.members.find(
                       m =>
                         m.userId !== myUserId &&
                         m.userId !== '@andrex:local.protutech' &&
                         !m.userId.includes('discordbot') &&
                         (!isDiscord || m.isDiscordBridged || Boolean(m.discordId))
                     ) ||
-                    dm.members.find(
+                    conv.members.find(
                       m =>
                         m.userId !== myUserId &&
                         m.userId !== '@andrex:local.protutech' &&
@@ -449,12 +515,12 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
 
                   return (
                     <div
-                      key={dm.id}
+                      key={conv.id}
                       role="button"
                       tabIndex={0}
                       aria-current={isActive ? 'page' : undefined}
-                      onClick={() => onSelectRoom(dm.id)}
-                      onKeyDown={e => handleRowKeyDown(e, () => onSelectRoom(dm.id))}
+                      onClick={() => onSelectRoom(conv.id)}
+                      onKeyDown={e => handleRowKeyDown(e, () => onSelectRoom(conv.id))}
                       className={`w-full flex items-center gap-3 px-2 py-1.5 rounded-md text-sm transition-colors text-left group cursor-pointer ${
                         isActive
                           ? 'bg-[var(--bg-item-active)] text-[var(--text-header)]'
@@ -462,15 +528,15 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                       }`}
                     >
                       <div className="relative flex-shrink-0">
-                        {dm.avatarUrl ? (
+                        {conv.avatarUrl ? (
                           <img
-                            src={dm.avatarUrl}
-                            alt={dm.name}
+                            src={conv.avatarUrl}
+                            alt={conv.name}
                             className="w-8 h-8 rounded-full object-cover"
                           />
                         ) : (
                           <div className="w-8 h-8 rounded-full bg-[var(--discord-blurple)] flex items-center justify-center text-white text-xs font-semibold">
-                            {dm.name.slice(0, 2).toUpperCase()}
+                            {conv.name.slice(0, 2).toUpperCase()}
                           </div>
                         )}
 
@@ -498,7 +564,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
 
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="truncate font-medium">{dm.name}</span>
+                          <span className="truncate font-medium">{conv.name}</span>
                           <span
                             className={`text-[9px] px-1 py-0.2 rounded font-bold uppercase flex-shrink-0 ${
                               isDiscord
@@ -509,20 +575,20 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                             {isDiscord ? 'Discord' : 'Protutech'}
                           </span>
                         </div>
-                        {(otherUser?.statusMsg || dm.topic) && (
+                        {(otherUser?.statusMsg || conv.topic) && (
                           <div className="text-[11px] text-[var(--text-muted)] truncate">
-                            {otherUser?.statusMsg || dm.topic}
+                            {otherUser?.statusMsg || conv.topic}
                           </div>
                         )}
                       </div>
 
-                      {(dm.isSynced || dm.syncSource === 'discord' || dm.discordChannelId) && (
+                      {isDiscord && (
                         <button
                           type="button"
-                          onClick={e => handleQuickDiscordCall(e, dm)}
+                          onClick={e => handleQuickDiscordCall(e, conv)}
                           onKeyDown={e => e.stopPropagation()}
-                          disabled={joiningDiscordId === dm.id}
-                          aria-label={`Join bridged call with ${dm.name}`}
+                          disabled={joiningDiscordId === conv.id}
+                          aria-label={`Join bridged call with ${conv.name}`}
                           title="Join Bridged Call"
                           className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded hover:bg-white/10 text-[var(--text-muted)] hover:text-[var(--text-header)] transition-opacity cursor-pointer flex-shrink-0"
                         >
@@ -533,95 +599,6 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                   );
                 })}
               </div>
-            </div>
-
-            {/* Group Chats Section */}
-            <div>
-              <div className="flex items-center justify-between px-2 text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider mb-1">
-                <span>Group Chats {filteredGroupChats.length > 0 ? `(${filteredGroupChats.length})` : ''}</span>
-                <button
-                  type="button"
-                  onClick={() => onOpenAddModal?.('group')}
-                  className="p-0.5 hover:text-[var(--text-header)] rounded transition-colors cursor-pointer"
-                  aria-label="New Group Chat"
-                  title="New Group Chat"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              {filteredGroupChats.length > 0 ? (
-                <div className="space-y-0.5">
-                  {filteredGroupChats.map(gc => {
-                    const isActive = activeRoomId === gc.id;
-                    return (
-                      <div
-                        key={gc.id}
-                        role="button"
-                        tabIndex={0}
-                        aria-current={isActive ? 'page' : undefined}
-                        onClick={() => onSelectRoom(gc.id)}
-                        onKeyDown={e => handleRowKeyDown(e, () => onSelectRoom(gc.id))}
-                        className={`w-full flex items-center gap-3 px-2 py-1.5 rounded-md text-sm transition-colors text-left group cursor-pointer ${
-                          isActive
-                            ? 'bg-[var(--bg-item-active)] text-[var(--text-header)]'
-                            : 'text-[var(--text-muted)] hover:bg-[var(--bg-item-hover)] hover:text-[var(--text-normal)]'
-                        }`}
-                      >
-                        {gc.avatarUrl ? (
-                          <img
-                            src={gc.avatarUrl}
-                            alt={gc.name}
-                            className="w-8 h-8 rounded-full object-cover flex-shrink-0"
-                          />
-                        ) : (
-                          <div className="w-8 h-8 rounded-full bg-[var(--discord-blurple)] flex items-center justify-center flex-shrink-0 text-white font-semibold text-xs">
-                            {gc.name.slice(0, 2).toUpperCase()}
-                          </div>
-                        )}
-                        <div className="flex-1 min-w-0">
-                          <div className="truncate font-medium flex items-center gap-1.5">
-                            <span className="truncate">{gc.name}</span>
-                            <span
-                              className={`text-[9px] px-1 py-0.2 rounded font-bold uppercase flex-shrink-0 ${
-                                isDiscordRoom(gc)
-                                  ? 'bg-[#5865F2]/20 text-[#9aa4ff]'
-                                  : 'bg-cyan-500/15 text-cyan-300'
-                              }`}
-                            >
-                              {isDiscordRoom(gc) ? 'Discord' : 'Protutech'}
-                            </span>
-                          </div>
-                          <div className="text-[11px] text-[var(--text-muted)]">
-                            {Math.max(gc.members.length, 2)} members
-                          </div>
-                        </div>
-                        {(gc.isSynced || gc.syncSource === 'discord' || gc.discordChannelId) && (
-                          <button
-                            type="button"
-                            onClick={e => handleQuickDiscordCall(e, gc)}
-                            onKeyDown={e => e.stopPropagation()}
-                            disabled={joiningDiscordId === gc.id}
-                            aria-label={`Join bridged call in ${gc.name}`}
-                            title="Join Bridged Call"
-                            className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded hover:bg-white/10 text-[var(--text-muted)] hover:text-[var(--text-header)] transition-opacity cursor-pointer flex-shrink-0"
-                          >
-                            <PhoneCall className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => onOpenAddModal?.('group')}
-                  className="w-full px-2.5 py-2 rounded-md text-xs text-[var(--text-muted)] hover:text-[var(--text-header)] hover:bg-[var(--bg-item-hover)] transition-colors text-left cursor-pointer border border-dashed border-[var(--border-subtle)]"
-                >
-                  + Create or sync a Group Chat
-                </button>
-              )}
             </div>
           </>
         ) : (

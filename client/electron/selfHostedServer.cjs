@@ -2877,7 +2877,7 @@ startQr();
           } else {
             existingDm.name = displayName;
             if (avatarUrl) existingDm.avatarUrl = avatarUrl;
-            existingDm.lastMessageTimestamp = Math.max(existingDm.lastMessageTimestamp || 0, lastTs);
+            existingDm.lastMessageTimestamp = lastTs;
             if (mappedMembers.length > 0) {
               existingDm.members = [db.users['@andrex:local.protutech'], ...mappedMembers].filter(Boolean);
             }

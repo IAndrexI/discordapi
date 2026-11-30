@@ -389,7 +389,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
     } else {
       existingDm.name = displayName;
       if (avatarUrl) existingDm.avatarUrl = avatarUrl;
-      existingDm.lastMessageTimestamp = Math.max(existingDm.lastMessageTimestamp || 0, lastTs);
+      existingDm.lastMessageTimestamp = lastTs;
       if (mappedMembers.length > 0) {
         existingDm.members = [store.db.users['@andrex:local.protutech'], ...mappedMembers].filter(Boolean);
       }
@@ -448,19 +448,64 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       });
 
       // Sync friends' & DM contacts' real Discord presences from Gateway READY
-      // Anyone NOT present in Discord's active presence list is offline
-      const readyPresences = [
-        ...(Array.isArray(d.presences) ? d.presences : []),
-        ...(Array.isArray(d.merged_presences?.friends) ? d.merged_presences.friends : []),
-      ];
-      for (const p of readyPresences) {
-        const uid = p?.user?.id || p?.user_id;
-        if (uid) applyFriendDiscordPresence(uid, p.status, p.activities, false);
+      const ingestPresenceList = (list) => {
+        if (!Array.isArray(list)) return;
+        for (const p of list) {
+          if (!p || typeof p !== 'object') continue;
+          const uid = p.user?.id || p.user_id;
+          if (uid) applyFriendDiscordPresence(uid, p.status, p.activities, false);
+        }
+      };
+      ingestPresenceList(d.presences);
+      ingestPresenceList(d.merged_presences?.friends);
+      if (Array.isArray(d.merged_presences?.guilds)) {
+        for (const guildPresences of d.merged_presences.guilds) {
+          ingestPresenceList(guildPresences);
+        }
+      }
+      if (Array.isArray(d.guilds)) {
+        for (const g of d.guilds) {
+          ingestPresenceList(g?.presences);
+        }
       }
       store.save();
       broadcastEvent('rooms_updated', { source: 'gateway_presences' });
 
       broadcastEvent('discord_status', getStatus());
+      return;
+    }
+
+    if (eventName === 'READY_SUPPLEMENTAL') {
+      // Discord Gateway v10 with capabilities sends all live friend & guild presences here!
+      const ingestSupplemental = (list) => {
+        if (!Array.isArray(list)) return 0;
+        let count = 0;
+        for (const p of list) {
+          if (!p || typeof p !== 'object') continue;
+          const uid = p.user?.id || p.user_id;
+          if (uid) {
+            applyFriendDiscordPresence(uid, p.status, p.activities, false);
+            count += 1;
+          }
+        }
+        return count;
+      };
+      let updated = 0;
+      updated += ingestSupplemental(d.merged_presences?.friends);
+      if (Array.isArray(d.merged_presences?.guilds)) {
+        for (const guildPresences of d.merged_presences.guilds) {
+          updated += ingestSupplemental(guildPresences);
+        }
+      }
+      if (Array.isArray(d.lazy_private_channels)) {
+        for (const dm of d.lazy_private_channels) {
+          if (upsertDiscordPrivateChannel(dm, null)) updated += 1;
+        }
+      }
+      if (updated > 0) {
+        store.save();
+        broadcastEvent('rooms_updated', { source: 'ready_supplemental', count: updated });
+      }
       return;
     }
 
@@ -516,7 +561,14 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
     }
 
     if (eventName === 'GUILD_CREATE') {
-      if (upsertDiscordGuildFromGateway(d)) {
+      const ok = upsertDiscordGuildFromGateway(d);
+      if (Array.isArray(d.presences)) {
+        for (const p of d.presences) {
+          const uid = p?.user?.id || p?.user_id;
+          if (uid) applyFriendDiscordPresence(uid, p.status, p.activities, false);
+        }
+      }
+      if (ok || (Array.isArray(d.presences) && d.presences.length > 0)) {
         store.save();
         broadcastEvent('rooms_updated', { source: 'guild_create', guildId: String(d.id || '') });
       }
