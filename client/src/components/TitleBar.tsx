@@ -86,6 +86,7 @@ export interface TitleBarProps {
   onOpenCameraPreview?: () => void;
   onOpenClips?: () => void;
   onOpenMusicApps?: () => void;
+  onOpenDiscordConnect?: () => void;
 }
 
 export const TitleBar: React.FC<TitleBarProps> = ({
@@ -110,6 +111,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   onOpenCameraPreview,
   onOpenClips,
   onOpenMusicApps,
+  onOpenDiscordConnect,
 }) => {
   const isDesktop = desktopBridge.isDesktopApp();
   const runtimeKind = desktopBridge.getRuntimeKind();
@@ -397,6 +399,20 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                 className="absolute right-0 top-[26px] w-56 bg-[var(--bg-popout)] text-[var(--text-normal)] border border-[var(--border-subtle)] rounded-lg shadow-2xl py-1.5 px-1.5 z-[9999] max-h-[calc(100vh/var(--app-zoom,1)-44px)] overflow-y-auto text-xs animate-fadeIn"
                 role="menu"
               >
+                {onOpenDiscordConnect && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="topbar-discord-connect-btn"
+                    onClick={() => runMenuAction(onOpenDiscordConnect)}
+                    className="w-full flex items-center justify-between px-2.5 py-1.5 rounded hover:bg-[var(--discord-blurple)] hover:text-white transition-colors cursor-pointer text-left"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Globe className="w-3.5 h-3.5 text-[var(--discord-blurple)]" />
+                      <span>Connect Discord (QR)</span>
+                    </span>
+                  </button>
+                )}
                 {onOpenClips && (
                   <button
                     type="button"

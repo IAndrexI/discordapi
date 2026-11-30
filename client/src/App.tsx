@@ -1447,6 +1447,7 @@ export const App: React.FC = () => {
         onOpenLargeFileShare={() => setIsLargeFileModalOpen(true)}
         onOpenClips={() => setIsClipsOpen(true)}
         onOpenMusicApps={() => setIsMusicAppsOpen(true)}
+        onOpenDiscordConnect={() => setIsDiscordConnectOpen(true)}
       />
 
       {/* Sandbox Mode Banner */}

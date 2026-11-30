@@ -14,6 +14,210 @@ const { createDiscordClientBridge } = require('./discordClientBridge.cjs');
 
 const DEFAULT_DATA_DIR = path.resolve(__dirname, '../server-data');
 
+// Real Discord Remote Auth v2 QR Login Sessions
+const discordQrSessions = new Map();
+
+function cleanupExpiredQrSessions() {
+  const now = Date.now();
+  for (const [id, sess] of discordQrSessions.entries()) {
+    if (now - sess.createdAt > 180000) {
+      try {
+        if (sess.heartbeatTimer) clearInterval(sess.heartbeatTimer);
+        if (sess.ws) sess.ws.close();
+      } catch {
+        // Ignore
+      }
+      discordQrSessions.delete(id);
+    }
+  }
+}
+
+async function startDiscordRemoteAuthQrSession(db, store) {
+  cleanupExpiredQrSessions();
+  const WebSocket = require('ws');
+  const QRCode = require('qrcode');
+
+  const sessionId = `qr_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: 'spki', format: 'der' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+  });
+  const encodedPublicKey = publicKey.toString('base64');
+
+  const session = {
+    id: sessionId,
+    status: 'initializing',
+    createdAt: Date.now(),
+    expiresAt: Date.now() + 120000,
+    qrUrl: null,
+    qrDataUrl: null,
+    scannedUser: null,
+    token: null,
+    user: null,
+    error: null,
+    ws: null,
+    heartbeatTimer: null,
+  };
+  discordQrSessions.set(sessionId, session);
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finishInit = () => {
+      if (settled) return;
+      settled = true;
+      resolve(session);
+    };
+
+    const initTimeout = setTimeout(() => {
+      if (!session.qrUrl) {
+        session.status = 'error';
+        session.error = 'Timed out connecting to Discord QR Gateway.';
+      }
+      finishInit();
+    }, 7000);
+
+    try {
+      const ws = new WebSocket('wss://remote-auth-gateway.discord.gg/?v=2', {
+        headers: {
+          Origin: 'https://discord.com',
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        },
+      });
+      session.ws = ws;
+
+      ws.on('message', async (raw) => {
+        try {
+          const msg = JSON.parse(String(raw));
+          if (msg.op === 'hello') {
+            const hbMs = Number(msg.heartbeat_interval) || 41250;
+            session.expiresAt = Date.now() + (Number(msg.timeout_ms) || 120000);
+            session.heartbeatTimer = setInterval(() => {
+              if (ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ op: 'heartbeat' }));
+              }
+            }, hbMs);
+            ws.send(JSON.stringify({ op: 'init', encoded_public_key: encodedPublicKey }));
+          } else if (msg.op === 'nonce_proof') {
+            const decrypted = crypto.privateDecrypt(
+              {
+                key: privateKey,
+                padding: crypto.constants.RSA_PKCS1_OAEP_PADDING,
+                oaepHash: 'sha256',
+              },
+              Buffer.from(msg.encrypted_nonce, 'base64')
+            );
+            const proof = crypto
+              .createHash('sha256')
+              .update(decrypted)
+              .digest('base64')
+              .replace(/\+/g, '-')
+              .replace(/\//g, '_')
+              .replace(/=+$/, '');
+            ws.send(JSON.stringify({ op: 'nonce_proof', proof }));
+          } else if (msg.op === 'pending_remote_init' && msg.fingerprint) {
+            session.qrUrl = `https://discord.com/ra/${msg.fingerprint}`;
+            session.qrDataUrl = await QRCode.toDataURL(session.qrUrl, {
+              width: 240,
+              margin: 2,
+              color: { dark: '#111827', light: '#ffffff' },
+            });
+            session.status = 'ready';
+            clearTimeout(initTimeout);
+            finishInit();
+          } else if (msg.op === 'pending_ticket' && msg.encrypted_user_payload) {
+            const payloadBuf = crypto.privateDecrypt(
+              {
+                key: privateKey,
+                padding: crypto.constants.RSA_PKCS1_OAEP_PADDING,
+                oaepHash: 'sha256',
+              },
+              Buffer.from(msg.encrypted_user_payload, 'base64')
+            );
+            const [uid, discrim, avatarHash, username] = payloadBuf.toString('utf8').split(':');
+            session.scannedUser = {
+              id: uid,
+              discriminator: discrim,
+              username: username || 'Discord User',
+              avatarUrl:
+                avatarHash && avatarHash !== '0'
+                  ? `https://cdn.discordapp.com/avatars/${uid}/${avatarHash}.png`
+                  : null,
+            };
+            session.status = 'scanned';
+          } else if (msg.op === 'pending_login' && msg.ticket) {
+            const exchangeRes = await fetch('https://discord.com/api/v9/users/@me/remote-auth/login', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ ticket: msg.ticket }),
+            });
+            const exchangeData = await exchangeRes.json().catch(() => null);
+            if (!exchangeRes.ok || !exchangeData?.encrypted_token) {
+              session.status = 'error';
+              session.error = 'Discord rejected QR login ticket.';
+              return;
+            }
+            const tokenBuf = crypto.privateDecrypt(
+              {
+                key: privateKey,
+                padding: crypto.constants.RSA_PKCS1_OAEP_PADDING,
+                oaepHash: 'sha256',
+              },
+              Buffer.from(exchangeData.encrypted_token, 'base64')
+            );
+            const token = tokenBuf.toString('utf8').trim();
+            session.token = token;
+            const meRes = await fetchDiscordApi('/users/@me', token);
+            session.user = meRes.ok ? meRes.data : session.scannedUser;
+            session.status = 'connected';
+            db.discordAuth = {
+              ...(db.discordAuth || {}),
+              token,
+              authType: 'qr_remote_auth',
+              user: session.user,
+              connectedAt: Date.now(),
+            };
+            store.save();
+            if (session.heartbeatTimer) clearInterval(session.heartbeatTimer);
+            ws.close();
+          } else if (msg.op === 'cancel') {
+            session.status = 'cancelled';
+            if (session.heartbeatTimer) clearInterval(session.heartbeatTimer);
+            ws.close();
+          }
+        } catch (err) {
+          session.status = 'error';
+          session.error = err?.message || 'QR gateway error';
+          clearTimeout(initTimeout);
+          finishInit();
+        }
+      });
+
+      ws.on('error', (err) => {
+        if (session.status !== 'connected') {
+          session.status = 'error';
+          session.error = err?.message || 'Could not reach Discord QR Gateway';
+        }
+        clearTimeout(initTimeout);
+        finishInit();
+      });
+
+      ws.on('close', () => {
+        if (session.heartbeatTimer) clearInterval(session.heartbeatTimer);
+        if (session.status === 'ready' || session.status === 'scanned') {
+          session.status = 'expired';
+        }
+      });
+    } catch (err) {
+      session.status = 'error';
+      session.error = err?.message || 'Failed to start QR login session';
+      clearTimeout(initTimeout);
+      finishInit();
+    }
+  });
+}
+
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
@@ -2278,9 +2482,81 @@ function createRequestHandler(dataDir) {
       return;
     }
 
+    // Real Discord Remote Auth v2 QR Endpoints
+    if (pathname === '/api/discord/qr/start' && method === 'POST') {
+      const session = await startDiscordRemoteAuthQrSession(db, store);
+      if (session.status === 'ready' && session.qrDataUrl) {
+        sendJson(res, 200, {
+          ok: true,
+          sessionId: session.id,
+          status: session.status,
+          qrUrl: session.qrUrl,
+          qrDataUrl: session.qrDataUrl,
+          expiresAt: session.expiresAt,
+        });
+      } else {
+        sendJson(res, 502, {
+          ok: false,
+          sessionId: session.id,
+          status: session.status,
+          error: session.error || 'Failed to generate Discord QR code',
+        });
+      }
+      return;
+    }
+
+    const qrStatusMatch = pathname.match(/^\/api\/discord\/qr\/status\/([^/]+)$/);
+    if (qrStatusMatch && method === 'GET') {
+      const sessionId = decodeURIComponent(qrStatusMatch[1]);
+      const session = discordQrSessions.get(sessionId);
+      if (!session) {
+        sendJson(res, 404, { ok: false, status: 'expired', error: 'QR session expired' });
+        return;
+      }
+      sendJson(res, 200, {
+        ok: true,
+        sessionId: session.id,
+        status: session.status,
+        qrDataUrl: session.qrDataUrl,
+        scannedUser: session.scannedUser,
+        user: session.user,
+        token: session.status === 'connected' ? session.token : undefined,
+        error: session.error,
+        expiresAt: session.expiresAt,
+      });
+      return;
+    }
+
     if (pathname === '/discord-qr.html' && method === 'GET') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(`<!doctype html><html><head><meta charset="utf-8"><title>Protutech Discord QR Portal</title></head><body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#16181f;color:#fff;font-family:system-ui,sans-serif;"><div style="max-width:420px;padding:28px;border-radius:16px;background:#1e212b;border:1px solid #2d323e;text-align:center;"><h2 style="margin:0 0 8px;">Discord QR Portal</h2><p style="font-size:13px;color:#949ba4;margin:0 0 18px;">Scan with your phone or click below to sign in to Discord.</p><div style="background:#fff;padding:12px;border-radius:12px;display:inline-block;margin-bottom:16px;"><img src="https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=https%3A%2F%2Fdiscord.com%2Flogin" alt="Discord Login QR Code" width="200" height="200" style="display:block;"/></div><div><a href="https://discord.com/login" style="display:inline-block;padding:10px 18px;border-radius:8px;background:#5865f2;color:#fff;text-decoration:none;font-weight:700;font-size:13px;">Open Discord Login</a></div></div></body></html>`);
+      res.end(`<!doctype html><html><head><meta charset="utf-8"><title>Protutech Discord QR Login</title></head><body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#16181f;color:#fff;font-family:system-ui,sans-serif;"><div style="max-width:420px;width:90%;padding:28px;border-radius:16px;background:#1e212b;border:1px solid #2d323e;text-align:center;"><h2 style="margin:0 0 8px;">Scan with Discord Mobile</h2><p id="status" style="font-size:13px;color:#949ba4;margin:0 0 18px;">Generating live Discord QR code...</p><div id="qrWrap" style="background:#fff;padding:12px;border-radius:12px;display:inline-flex;align-items:center;justify-content:center;min-width:220px;min-height:220px;margin-bottom:16px;"><span style="color:#333;font-size:12px;">Loading...</span></div><div><button onclick="startQr()" style="padding:10px 18px;border-radius:8px;border:none;background:#5865f2;color:#fff;font-weight:700;font-size:13px;cursor:pointer;">Refresh QR Code</button></div></div><script>
+let pollTimer=null;
+async function startQr(){
+  if(pollTimer) clearInterval(pollTimer);
+  document.getElementById('status').textContent='Connecting to Discord QR Gateway...';
+  const r=await fetch('/api/discord/qr/start',{method:'POST'});
+  const d=await r.json();
+  if(!d.ok){document.getElementById('status').textContent=d.error||'Failed to generate QR';return;}
+  document.getElementById('qrWrap').innerHTML='<img src="'+d.qrDataUrl+'" width="220" height="220" style="display:block;"/>';
+  document.getElementById('status').textContent='Open Discord on your phone → Settings → Scan QR Code';
+  pollTimer=setInterval(async()=>{
+    const sr=await fetch('/api/discord/qr/status/'+encodeURIComponent(d.sessionId));
+    const sd=await sr.json();
+    if(sd.status==='scanned'&&sd.scannedUser){
+      document.getElementById('status').textContent='Scanned as @'+sd.scannedUser.username+'! Tap "Yes, log me in" on your phone.';
+    } else if(sd.status==='connected'&&sd.token){
+      clearInterval(pollTimer);
+      document.getElementById('status').textContent='Connected! Returning to Protutech...';
+      if(window.opener){window.opener.postMessage({type:'protutech:discord-qr-success',token:sd.token},'*');}
+      setTimeout(()=>window.close(),1000);
+    } else if(sd.status==='expired'||sd.status==='cancelled'||sd.status==='error'){
+      clearInterval(pollTimer);
+      document.getElementById('status').textContent='QR '+sd.status+'. Click Refresh QR Code.';
+    }
+  },1500);
+}
+startQr();
+</script></body></html>`);
       return;
     }
 

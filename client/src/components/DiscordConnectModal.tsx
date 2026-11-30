@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   Key,
@@ -13,6 +14,9 @@ import {
   Sparkles,
   Eye,
   EyeOff,
+  ChevronDown,
+  ChevronUp,
+  Smartphone,
 } from 'lucide-react';
 import { matrix } from '../services/matrix';
 import { discordSettingsSync } from '../services/discordSettingsSync';
@@ -27,23 +31,29 @@ export interface DiscordConnectModalProps {
 const CONSOLE_SNIPPET =
   "copy((webpackChunkdiscord_app.push([[''],{},e=>{m=[];for(let c in e.c)m.push(e.c[c])}]),m).find(m=>m?.exports?.default?.getToken!==void 0).exports.default.getToken())";
 
+function getApiBase(): string {
+  if (typeof window === 'undefined') return '';
+  if (window.location.protocol === 'file:') return 'http://127.0.0.1:4175';
+  return '';
+}
+
 export const DiscordConnectModal: React.FC<DiscordConnectModalProps> = ({
   isOpen,
   onClose,
   onConnected,
   onOpenNativeDiscord,
 }) => {
-  const [oauthClientId, setOauthClientId] = useState('');
-  const [oauthClientSecret, setOauthClientSecret] = useState('');
-  const [showOauthSection, setShowOauthSection] = useState(false);
   const [tokenInput, setTokenInput] = useState('');
   const [showToken, setShowToken] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [oauthClientId, setOauthClientId] = useState('');
+  const [oauthClientSecret, setOauthClientSecret] = useState('');
+  const [copiedCode, setCopiedCode] = useState(false);
   const [statusMessage, setStatusMessage] = useState<{
     type: 'ok' | 'error' | 'info';
     text: string;
   } | null>(null);
-  const [copiedCode, setCopiedCode] = useState(false);
   const [activeAccount, setActiveAccount] = useState<{
     username: string;
     globalName?: string;
@@ -52,99 +62,177 @@ export const DiscordConnectModal: React.FC<DiscordConnectModalProps> = ({
     syncedGuilds?: number;
   } | null>(null);
 
-  const checkCurrentConnection = async () => {
-    try {
-      const res = await matrix.getDiscordStatus();
-      if (res && res.connected && res.user) {
-        setActiveAccount({
-          username: res.user.username,
-          globalName: res.user.globalName,
-          avatarUrl: res.user.avatar
-            ? `https://cdn.discordapp.com/avatars/${res.user.id}/${res.user.avatar}.png`
-            : undefined,
-          id: res.user.id,
-          syncedGuilds: (res as unknown as { guilds?: unknown[] }).guilds?.length || 0,
-        });
+  // Live Discord Remote Auth v2 QR State
+  const [qrState, setQrState] = useState<{
+    status: 'idle' | 'loading' | 'ready' | 'scanned' | 'connected' | 'expired' | 'cancelled' | 'error';
+    sessionId?: string;
+    qrDataUrl?: string;
+    scannedUser?: { username: string; avatarUrl?: string | null } | null;
+    error?: string;
+  }>({ status: 'idle' });
+  const qrPollRef = useRef<number | null>(null);
+
+  const stopQrPolling = useCallback(() => {
+    if (qrPollRef.current !== null) {
+      window.clearInterval(qrPollRef.current);
+      qrPollRef.current = null;
+    }
+  }, []);
+
+  const handleConnectWithToken = useCallback(
+    async (rawToken: string) => {
+      let cleanToken = rawToken.trim();
+      cleanToken = cleanToken.replace(/^["']|["']$/g, '').replace(/^token:\s*/i, '');
+      if (!cleanToken) {
+        setStatusMessage({ type: 'error', text: 'Please provide a valid Discord token.' });
+        return;
       }
-    } catch {
-      // Ignore background check failure
-    }
-  };
-
-  // Check current connection on modal open
-  useEffect(() => {
-    if (!isOpen) return;
-    const currentToken = localStorage.getItem('protutech_discord_token')?.trim();
-    if (currentToken) {
-      setTokenInput(currentToken);
-      void checkCurrentConnection();
-    } else {
-      setActiveAccount(null);
-    }
-    setStatusMessage(null);
-  }, [isOpen]);
-
-  const handleConnectWithToken = async (rawToken: string) => {
-    let cleanToken = rawToken.trim();
-    // Strip common wrapper formatting: quotes, "token: ", "mfa." etc
-    cleanToken = cleanToken.replace(/^["']|["']$/g, '');
-    cleanToken = cleanToken.replace(/^token:\s*/i, '');
-
-    if (!cleanToken) {
-      setStatusMessage({ type: 'error', text: 'Please provide a valid Discord token.' });
-      return;
-    }
-
-    setLoading(true);
-    setStatusMessage({ type: 'info', text: 'Validating token and syncing Discord servers...' });
-
-    try {
-      discordSettingsSync.setDiscordToken(cleanToken);
-      const res = await matrix.connectDiscord(cleanToken, true);
-
-      if (res.ok && res.user) {
-        setActiveAccount({
-          username: res.user.username,
-          globalName: res.user.globalName,
-          avatarUrl: res.user.avatar
-            ? `https://cdn.discordapp.com/avatars/${res.user.id}/${res.user.avatar}.png`
-            : undefined,
-          id: res.user.id,
-          syncedGuilds: res.syncedGuilds || 0,
-        });
-        setStatusMessage({
-          type: 'ok',
-          text: `Successfully connected as ${res.user.globalName || res.user.username}! Synced ${res.syncedGuilds || 0} servers.`,
-        });
-        onConnected?.();
-      } else {
+      setLoading(true);
+      setStatusMessage({ type: 'info', text: 'Syncing your Discord servers, channels & DMs...' });
+      try {
+        discordSettingsSync.setDiscordToken(cleanToken);
+        const res = await matrix.connectDiscord(cleanToken, true);
+        if (res.ok && res.user) {
+          setActiveAccount({
+            username: res.user.username,
+            globalName: res.user.globalName,
+            avatarUrl: res.user.avatar
+              ? `https://cdn.discordapp.com/avatars/${res.user.id}/${res.user.avatar}.png`
+              : undefined,
+            id: res.user.id,
+            syncedGuilds: res.syncedGuilds || 0,
+          });
+          setStatusMessage({
+            type: 'ok',
+            text: `Connected as ${res.user.globalName || res.user.username}! Synced ${res.syncedGuilds || 0} servers.`,
+          });
+          onConnected?.();
+        } else {
+          setStatusMessage({
+            type: 'error',
+            text: res.error || 'Could not authenticate with Discord.',
+          });
+        }
+      } catch (err) {
         setStatusMessage({
           type: 'error',
-          text: res.error || 'Failed to authenticate token with Discord gateway.',
+          text: err instanceof Error ? err.message : 'Error connecting to Discord.',
         });
+      } finally {
+        setLoading(false);
       }
-    } catch (err) {
-      setStatusMessage({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Error connecting to Discord.',
+    },
+    [onConnected]
+  );
+
+  const startLiveQr = useCallback(async () => {
+    stopQrPolling();
+    setQrState({ status: 'loading' });
+    const base = getApiBase();
+    try {
+      const res = await fetch(`${base}/api/discord/qr/start`, { method: 'POST' });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        sessionId?: string;
+        qrDataUrl?: string;
+        error?: string;
+      };
+      if (!data.ok || !data.sessionId || !data.qrDataUrl) {
+        setQrState({
+          status: 'error',
+          error: data.error || 'Could not reach Discord QR Gateway. Try Sign In Window instead.',
+        });
+        return;
+      }
+      const sid = data.sessionId;
+      setQrState({ status: 'ready', sessionId: sid, qrDataUrl: data.qrDataUrl });
+
+      qrPollRef.current = window.setInterval(async () => {
+        try {
+          const sr = await fetch(`${base}/api/discord/qr/status/${encodeURIComponent(sid)}`);
+          const sd = (await sr.json()) as {
+            status?: string;
+            scannedUser?: { username: string; avatarUrl?: string | null };
+            token?: string;
+            error?: string;
+          };
+          if (sd.status === 'scanned') {
+            setQrState(prev => ({ ...prev, status: 'scanned', scannedUser: sd.scannedUser || null }));
+          } else if (sd.status === 'connected' && sd.token) {
+            stopQrPolling();
+            setQrState(prev => ({ ...prev, status: 'connected' }));
+            setTokenInput(sd.token);
+            void handleConnectWithToken(sd.token);
+          } else if (sd.status === 'expired' || sd.status === 'cancelled' || sd.status === 'error') {
+            stopQrPolling();
+            setQrState({
+              status: sd.status as 'expired' | 'cancelled' | 'error',
+              error: sd.error,
+            });
+          }
+        } catch {
+          // Ignore transient poll error
+        }
+      }, 1500);
+    } catch {
+      setQrState({
+        status: 'error',
+        error: 'Start the desktop app or local server to use live QR login.',
       });
-    } finally {
-      setLoading(false);
     }
-  };
+  }, [stopQrPolling, handleConnectWithToken]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      stopQrPolling();
+      return;
+    }
+    let cancelled = false;
+    const init = async () => {
+      const savedToken = localStorage.getItem('protutech_discord_token')?.trim();
+      if (savedToken) {
+        setTokenInput(savedToken);
+        try {
+          const res = await matrix.getDiscordStatus();
+          if (!cancelled && res && res.connected && res.user) {
+            setActiveAccount({
+              username: res.user.username,
+              globalName: res.user.globalName,
+              avatarUrl: res.user.avatar
+                ? `https://cdn.discordapp.com/avatars/${res.user.id}/${res.user.avatar}.png`
+                : undefined,
+              id: res.user.id,
+              syncedGuilds: (res as unknown as { guilds?: unknown[] }).guilds?.length || 0,
+            });
+            return;
+          }
+        } catch {
+          // Fall through to QR
+        }
+      }
+      if (!cancelled) {
+        void startLiveQr();
+      }
+    };
+    void init();
+    return () => {
+      cancelled = true;
+      stopQrPolling();
+    };
+  }, [isOpen, startLiveQr, stopQrPolling]);
 
   const handleBuiltInDiscordLogin = async () => {
     if (!window.electronAPI?.openDiscordLogin) {
       setStatusMessage({
         type: 'info',
-        text: 'Built-in Discord login window is available in the Desktop app. Use 1-Click Clipboard Connect or QR Portal below on Web.',
+        text: 'Use the Live QR Code on the left, or install the Desktop app for built-in Email/Password login.',
       });
       return;
     }
     setLoading(true);
     setStatusMessage({
       type: 'info',
-      text: 'Sign in inside the Discord window — your channels, servers, and groups will sync automatically...',
+      text: 'Sign in inside the Discord window — your account will bind automatically...',
     });
     try {
       const res = await window.electronAPI.openDiscordLogin();
@@ -163,18 +251,15 @@ export const DiscordConnectModal: React.FC<DiscordConnectModalProps> = ({
 
   const handleClipboardPasteAndConnect = async () => {
     try {
-      let clipboardText = '';
-      if (navigator.clipboard?.readText) {
-        clipboardText = await navigator.clipboard.readText();
-      } else {
-        clipboardText = window.prompt('Paste your Discord token here:') || '';
-      }
-      if (!clipboardText.trim()) {
-        setStatusMessage({ type: 'error', text: 'Clipboard is empty. Copy your token first.' });
+      const text = navigator.clipboard?.readText
+        ? await navigator.clipboard.readText()
+        : window.prompt('Paste your Discord token:') || '';
+      if (!text.trim()) {
+        setStatusMessage({ type: 'error', text: 'Clipboard is empty.' });
         return;
       }
-      setTokenInput(clipboardText.trim());
-      await handleConnectWithToken(clipboardText);
+      setTokenInput(text.trim());
+      await handleConnectWithToken(text);
     } catch {
       const fallback = window.prompt('Paste your Discord token:') || '';
       if (fallback.trim()) {
@@ -193,13 +278,14 @@ export const DiscordConnectModal: React.FC<DiscordConnectModalProps> = ({
       setActiveAccount(null);
       setTokenInput('');
       setStatusMessage({ type: 'info', text: 'Disconnected from Discord.' });
+      void startLiveQr();
     } finally {
       setLoading(false);
     }
   };
 
   const handleStartOfficialOAuth = async () => {
-    const base = window.location.protocol === 'file:' ? 'http://127.0.0.1:4175' : '';
+    const base = getApiBase();
     setLoading(true);
     try {
       if (oauthClientId.trim()) {
@@ -215,17 +301,11 @@ export const DiscordConnectModal: React.FC<DiscordConnectModalProps> = ({
       const res = await fetch(`${base}/api/discord/oauth/url`);
       const data = (await res.json()) as { ok?: boolean; url?: string; error?: string };
       if (!data.ok || !data.url) {
-        setStatusMessage({
-          type: 'error',
-          text: data.error || 'Enter your Discord Application Client ID & Secret first.',
-        });
+        setStatusMessage({ type: 'error', text: data.error || 'Enter Client ID & Secret first.' });
         return;
       }
       window.open(data.url, '_blank', 'width=520,height=720');
-      setStatusMessage({
-        type: 'info',
-        text: 'Authorize Protutech in the official Discord OAuth2 popup...',
-      });
+      setStatusMessage({ type: 'info', text: 'Authorize Protutech in the Discord OAuth2 popup...' });
     } catch {
       setStatusMessage({ type: 'error', text: 'Could not start Official Discord OAuth2 flow.' });
     } finally {
@@ -233,58 +313,49 @@ export const DiscordConnectModal: React.FC<DiscordConnectModalProps> = ({
     }
   };
 
-  const handleCopyConsoleSnippet = () => {
-    void navigator.clipboard?.writeText(CONSOLE_SNIPPET);
-    setCopiedCode(true);
-    setTimeout(() => setCopiedCode(false), 2000);
-  };
-
   if (!isOpen) return null;
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 animate-in fade-in duration-200"
+      className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-labelledby="discord-connect-modal-title"
     >
       <div
-        className="w-full max-w-lg rounded-2xl border border-[var(--discord-blurple)]/30 bg-[#16181f] text-white shadow-2xl overflow-hidden flex flex-col max-h-[88vh]"
+        className="w-full max-w-2xl rounded-2xl border border-[var(--discord-blurple)]/35 bg-[#16181f] text-white shadow-2xl overflow-hidden flex flex-col max-h-[88vh]"
         onClick={e => e.stopPropagation()}
       >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[#252834] bg-[var(--discord-blurple)]/10 px-5 py-4">
           <div className="flex items-center gap-3">
             <div className="p-2 rounded-xl bg-[var(--discord-blurple)] text-white shadow-md">
-              <Key className="h-5 w-5" />
+              <QrCode className="h-5 w-5" />
             </div>
             <div>
-              <h2 id="discord-connect-modal-title" className="text-base font-bold text-white flex items-center gap-2">
-                <span>Connect Discord Account</span>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-[var(--discord-blurple)]/25 text-[var(--discord-blurple)] font-bold border border-[var(--discord-blurple)]/40">
-                  Easy Setup
-                </span>
+              <h2 id="discord-connect-modal-title" className="text-base font-bold text-white">
+                Connect Discord
               </h2>
               <p className="text-xs text-[#949ba4]">
-                Link your account to browse servers, DMs, voice calls &amp; reactions
+                Scan with Discord Mobile or sign in with 1 click — zero token copy-pasting needed
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-[#949ba4] hover:bg-[#252834] hover:text-white transition-colors"
+            className="rounded-lg p-1.5 text-[#949ba4] hover:bg-[#252834] hover:text-white cursor-pointer"
             aria-label="Close"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        {/* Scrollable Content */}
-        <div className="p-5 overflow-y-auto space-y-5 text-xs">
-          {/* Active Account Status (if connected) */}
+        <div className="p-5 overflow-y-auto space-y-4 text-xs">
+          {/* Connected Account Banner */}
           {activeAccount && (
-            <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between gap-3">
+            <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/35 flex items-center justify-between gap-3 flex-wrap">
               <div className="flex items-center gap-3">
                 {activeAccount.avatarUrl ? (
                   <img
@@ -304,7 +375,7 @@ export const DiscordConnectModal: React.FC<DiscordConnectModalProps> = ({
                     </span>
                     <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-semibold flex items-center gap-1">
                       <ShieldCheck className="w-3 h-3" />
-                      Live Bridge
+                      Connected
                     </span>
                   </div>
                   <span className="text-[11px] text-[#949ba4]">
@@ -317,8 +388,7 @@ export const DiscordConnectModal: React.FC<DiscordConnectModalProps> = ({
                   type="button"
                   disabled={loading}
                   onClick={() => void matrix.syncAllDiscord()}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#252834] hover:bg-[#2d3242] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
-                  title="Resync servers & channels"
+                  className="px-2.5 py-1.5 rounded-lg bg-[#252834] hover:bg-[#323646] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   <span>Resync</span>
@@ -327,7 +397,7 @@ export const DiscordConnectModal: React.FC<DiscordConnectModalProps> = ({
                   type="button"
                   disabled={loading}
                   onClick={() => void handleDisconnect()}
-                  className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                  className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   <span>Disconnect</span>
@@ -336,123 +406,126 @@ export const DiscordConnectModal: React.FC<DiscordConnectModalProps> = ({
             </div>
           )}
 
-          {/* Built-in Sign-In + Quick 1-Click Action */}
-          <div className="p-4 rounded-xl bg-gradient-to-r from-[var(--discord-blurple)]/25 to-indigo-600/15 border border-[var(--discord-blurple)]/50 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-[var(--discord-blurple)] flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5" />
-                Easiest Option: Built-in Discord Sign-In
-              </span>
-            </div>
-            <p className="text-[11.5px] text-[#dbdee1] leading-relaxed">
-              Sign in directly inside Protutech using email/password or QR code. All your Discord servers, channels, and group DMs will appear natively.
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <button
-                type="button"
-                disabled={loading}
-                onClick={() => void handleBuiltInDiscordLogin()}
-                className="w-full py-2.5 px-4 rounded-xl bg-[var(--discord-blurple)] hover:bg-[var(--discord-blurple-hover)] text-white font-bold text-xs flex items-center justify-center gap-2 shadow-lg transition-transform active:scale-[0.99] disabled:opacity-50 cursor-pointer"
-              >
-                <Key className="w-4 h-4" />
-                <span>{loading ? 'Signing in...' : 'Sign In to Discord'}</span>
-              </button>
-              <button
-                type="button"
-                disabled={loading}
-                onClick={() => void handleClipboardPasteAndConnect()}
-                className="w-full py-2.5 px-4 rounded-xl bg-[#252834] hover:bg-[#323646] border border-[#3a3f52] text-white font-bold text-xs flex items-center justify-center gap-2 transition-transform active:scale-[0.99] disabled:opacity-50 cursor-pointer"
-              >
-                <Clipboard className="w-4 h-4" />
-                <span>Paste Token &amp; Connect</span>
-              </button>
-            </div>
-            {onOpenNativeDiscord && (
-              <button
-                type="button"
-                onClick={onOpenNativeDiscord}
-                className="w-full py-2 px-3 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition-colors"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>Open Native Embedded Discord (Vesktop / Equicord Mode)</span>
-              </button>
-            )}
-          </div>
+          {/* Main 2-Column Easy Connect */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Left: Live Discord Remote Auth v2 QR Code */}
+            <div className="p-4 rounded-xl bg-[#101218] border border-[#252834] flex flex-col items-center text-center space-y-3">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-white">
+                <Smartphone className="w-4 h-4 text-[var(--discord-blurple)]" />
+                <span>Log in with QR Code</span>
+              </div>
 
-          {/* Official Discord OAuth2 API */}
-          <div className="rounded-xl border border-[#232734] bg-[#12141a] overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setShowOauthSection(v => !v)}
-              className="w-full px-4 py-2.5 flex items-center justify-between text-xs font-bold text-[#dbdee1] hover:bg-[#1a1d26] cursor-pointer"
-            >
-              <span>Official Discord OAuth2 API (Developer Portal App)</span>
-              <span className="text-[10px] text-[#949ba4]">{showOauthSection ? 'Hide' : 'Configure'}</span>
-            </button>
-            {showOauthSection && (
-              <div className="p-3.5 pt-2 border-t border-[#232734] space-y-2.5">
-                <p className="text-[11px] text-[#949ba4]">
-                  Uses Discord&apos;s official OAuth2 (<code className="text-indigo-300">identify guilds email connections</code>). Set Redirect URI to{' '}
-                  <code className="text-indigo-300">http://127.0.0.1:4175/api/discord/oauth/callback</code>.
-                </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <input
-                    type="text"
-                    value={oauthClientId}
-                    onChange={e => setOauthClientId(e.target.value)}
-                    placeholder="Discord Client ID"
-                    className="rounded-lg border border-[#2d323e] bg-[#101218] px-2.5 py-1.5 text-xs text-white font-mono"
+              <div className="w-[184px] h-[184px] rounded-xl bg-white p-2 flex items-center justify-center shadow-inner relative">
+                {qrState.status === 'loading' && (
+                  <div className="text-slate-600 text-xs font-semibold flex flex-col items-center gap-2">
+                    <RefreshCw className="w-6 h-6 animate-spin text-indigo-600" />
+                    <span>Generating QR...</span>
+                  </div>
+                )}
+                {qrState.status === 'ready' && qrState.qrDataUrl && (
+                  <img
+                    src={qrState.qrDataUrl}
+                    alt="Live Discord QR Login Code"
+                    className="w-full h-full object-contain"
                   />
-                  <input
-                    type="password"
-                    value={oauthClientSecret}
-                    onChange={e => setOauthClientSecret(e.target.value)}
-                    placeholder="Discord Client Secret"
-                    className="rounded-lg border border-[#2d323e] bg-[#101218] px-2.5 py-1.5 text-xs text-white font-mono"
-                  />
+                )}
+                {qrState.status === 'scanned' && (
+                  <div className="text-slate-900 text-xs font-bold flex flex-col items-center gap-2 p-2">
+                    {qrState.scannedUser?.avatarUrl && (
+                      <img
+                        src={qrState.scannedUser.avatarUrl}
+                        alt={qrState.scannedUser.username}
+                        className="w-12 h-12 rounded-full border-2 border-indigo-500"
+                      />
+                    )}
+                    <span>@{qrState.scannedUser?.username || 'Discord User'}</span>
+                    <span className="text-[11px] text-emerald-700">
+                      Tap &quot;Yes, log me in&quot; on your phone!
+                    </span>
+                  </div>
+                )}
+                {qrState.status === 'connected' && (
+                  <div className="text-emerald-700 font-bold flex flex-col items-center gap-1.5">
+                    <Check className="w-8 h-8" />
+                    <span>Signed In!</span>
+                  </div>
+                )}
+                {(qrState.status === 'expired' ||
+                  qrState.status === 'cancelled' ||
+                  qrState.status === 'error' ||
+                  qrState.status === 'idle') && (
+                  <button
+                    type="button"
+                    onClick={() => void startLiveQr()}
+                    className="px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Generate QR</span>
+                  </button>
+                )}
+              </div>
+
+              <p className="text-[11px] text-[#949ba4] leading-snug">
+                {qrState.error
+                  ? qrState.error
+                  : 'Open Discord Mobile → Settings → Scan QR Code to log in instantly.'}
+              </p>
+
+              <button
+                type="button"
+                onClick={() => void startLiveQr()}
+                className="text-[11px] text-indigo-400 hover:underline flex items-center gap-1 cursor-pointer"
+              >
+                <RefreshCw className="w-3 h-3" />
+                <span>Refresh QR Code</span>
+              </button>
+            </div>
+
+            {/* Right: 1-Click Direct Sign-In & Native Discord Mode */}
+            <div className="p-4 rounded-xl bg-[#101218] border border-[#252834] flex flex-col justify-between space-y-3">
+              <div className="space-y-3">
+                <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4 text-emerald-400" />
+                  <span>1-Click Direct Sign-In</span>
                 </div>
+                <p className="text-[11.5px] text-[#949ba4] leading-relaxed">
+                  Prefer email &amp; password or full native Discord? Sign in directly inside Protutech — no tokens required.
+                </p>
+
                 <button
                   type="button"
                   disabled={loading}
-                  onClick={() => void handleStartOfficialOAuth()}
-                  className="w-full py-2 rounded-lg bg-[var(--discord-blurple)] hover:bg-[var(--discord-blurple-hover)] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                  onClick={() => void handleBuiltInDiscordLogin()}
+                  className="w-full py-2.5 px-4 rounded-xl bg-[var(--discord-blurple)] hover:bg-[var(--discord-blurple-hover)] text-white font-bold text-xs flex items-center justify-center gap-2 shadow-lg cursor-pointer disabled:opacity-50"
                 >
-                  Authorize with Official Discord OAuth2
+                  <Key className="w-4 h-4" />
+                  <span>{loading ? 'Signing in...' : 'Sign In with Discord Window'}</span>
                 </button>
-              </div>
-            )}
-          </div>
 
-          {/* Manual Input Field */}
-          <div className="space-y-2">
-            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#949ba4]">
-              Or Paste Token Manually
-            </label>
-            <div className="flex items-center gap-2">
-              <div className="relative flex-1">
-                <input
-                  type={showToken ? 'text' : 'password'}
-                  value={tokenInput}
-                  onChange={e => setTokenInput(e.target.value)}
-                  placeholder="Paste Discord token here..."
-                  className="w-full rounded-lg border border-[#2d323e] bg-[#101218] px-3 py-2 pr-9 text-xs text-white font-mono focus:border-[var(--discord-blurple)] focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowToken(!showToken)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#72767d] hover:text-white"
-                >
-                  {showToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                </button>
+                {onOpenNativeDiscord && (
+                  <button
+                    type="button"
+                    onClick={onOpenNativeDiscord}
+                    className="w-full py-2.5 px-4 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    <span>Open Native Discord Mode</span>
+                  </button>
+                )}
               </div>
-              <button
-                type="button"
-                disabled={loading || !tokenInput.trim()}
-                onClick={() => void handleConnectWithToken(tokenInput)}
-                className="px-4 py-2 rounded-lg bg-[var(--discord-blurple)] hover:bg-[var(--discord-blurple-hover)] text-white font-semibold text-xs disabled:opacity-40 transition-colors"
-              >
-                {loading ? 'Connecting...' : 'Connect'}
-              </button>
+
+              <div className="pt-2 border-t border-[#232734] flex items-center justify-between text-[11px] text-[#949ba4]">
+                <span>Standalone QR Portal</span>
+                <a
+                  href={`${getApiBase()}/discord-qr.html`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-indigo-400 hover:underline flex items-center gap-1"
+                >
+                  <span>Open Page</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
             </div>
           </div>
 
@@ -463,8 +536,8 @@ export const DiscordConnectModal: React.FC<DiscordConnectModalProps> = ({
                 statusMessage.type === 'ok'
                   ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
                   : statusMessage.type === 'error'
-                  ? 'bg-rose-500/15 border-rose-500/30 text-rose-300'
-                  : 'bg-indigo-500/15 border-indigo-500/30 text-indigo-300'
+                    ? 'bg-rose-500/15 border-rose-500/30 text-rose-300'
+                    : 'bg-indigo-500/15 border-indigo-500/30 text-indigo-300'
               }`}
             >
               {statusMessage.type === 'ok' ? (
@@ -476,100 +549,107 @@ export const DiscordConnectModal: React.FC<DiscordConnectModalProps> = ({
             </div>
           )}
 
-          {/* How to Get Your Token in 5 Seconds */}
-          <div className="p-4 rounded-xl bg-[#0f1117] border border-[#232734] space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="font-bold text-white text-xs flex items-center gap-1.5">
-                <Key className="w-3.5 h-3.5 text-amber-400" />
-                How to get your Discord token in 5 seconds:
-              </span>
-              <a
-                href="https://discord.com/app"
-                target="_blank"
-                rel="noreferrer"
-                className="text-[11px] text-[var(--discord-blurple)] hover:underline flex items-center gap-1"
-              >
-                <span>Open Discord Web</span>
-                <ExternalLink className="w-3 h-3" />
-              </a>
-            </div>
-
-            <ol className="list-decimal list-inside space-y-1.5 text-[11px] text-[#949ba4] leading-relaxed">
-              <li>
-                Open <span className="text-white font-semibold">discord.com/app</span> in your browser and sign in.
-              </li>
-              <li>
-                Press <kbd className="px-1.5 py-0.5 rounded bg-[#202430] text-white font-mono text-[10px]">Ctrl + Shift + I</kbd> (or <kbd className="px-1.5 py-0.5 rounded bg-[#202430] text-white font-mono text-[10px]">F12</kbd>) and click the <strong className="text-white">Console</strong> tab.
-              </li>
-              <li>
-                Click the button below to copy the 1-click snippet, paste it in the Console, and press <strong className="text-white">Enter</strong>:
-              </li>
-            </ol>
-
-            <div className="flex items-center gap-2">
-              <div className="flex-1 bg-[#161822] border border-[#2d323e] rounded-lg p-2 font-mono text-[10px] text-indigo-300 truncate select-all">
-                {CONSOLE_SNIPPET}
-              </div>
-              <button
-                type="button"
-                onClick={handleCopyConsoleSnippet}
-                className="px-3 py-2 rounded-lg bg-[#252834] hover:bg-[#323646] text-white text-xs font-semibold flex items-center gap-1.5 flex-shrink-0 transition-colors"
-              >
-                {copiedCode ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Clipboard className="w-3.5 h-3.5" />}
-                <span>{copiedCode ? 'Copied!' : 'Copy Code'}</span>
-              </button>
-            </div>
-
-            <p className="text-[10.5px] text-[#72767d]">
-              The snippet automatically puts your token on your clipboard. Then just click <strong>&quot;Paste from Clipboard &amp; Connect&quot;</strong> above!
-            </p>
-          </div>
-
-          {/* QR Code Option (Always Displays Scannable QR) */}
-          <div className="p-4 rounded-xl bg-[#12141a] border border-[#232734] flex items-center justify-between gap-4 flex-wrap">
-            <div className="flex items-center gap-3">
-              <div className="bg-white p-1.5 rounded-lg flex-shrink-0">
-                <img
-                  src="https://api.qrserver.com/v1/create-qr-code/?size=96x96&data=https%3A%2F%2Fdiscord.com%2Flogin"
-                  alt="Discord Login QR Code"
-                  width={84}
-                  height={84}
-                  className="block rounded"
-                />
-              </div>
-              <div>
-                <span className="font-semibold text-white text-xs flex items-center gap-1.5">
-                  <QrCode className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Scan QR with Discord Mobile App</span>
-                </span>
-                <span className="text-[11px] text-[#949ba4] block mt-0.5">
-                  Scan to open Discord Login on mobile or click to open the QR Portal.
-                </span>
-              </div>
-            </div>
-            <a
-              href="/discord-qr.html"
-              target="_blank"
-              rel="noreferrer"
-              className="px-3 py-1.5 rounded-lg bg-[#252834] hover:bg-[#323646] text-xs font-semibold text-white flex items-center gap-1 transition-colors"
+          {/* Collapsible Advanced Options (Manual Token + Official OAuth2) */}
+          <div className="rounded-xl border border-[#232734] bg-[#12141a] overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowAdvanced(v => !v)}
+              className="w-full px-4 py-2.5 flex items-center justify-between text-xs font-semibold text-[#949ba4] hover:text-white hover:bg-[#1a1d26] cursor-pointer"
             >
-              <span>Open QR Portal</span>
-              <ExternalLink className="w-3 h-3" />
-            </a>
-          </div>
-        </div>
+              <span>Advanced: Manual Token / Clipboard / Official OAuth2</span>
+              {showAdvanced ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+            </button>
+            {showAdvanced && (
+              <div className="p-4 pt-3 border-t border-[#232734] space-y-4">
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <input
+                      type={showToken ? 'text' : 'password'}
+                      value={tokenInput}
+                      onChange={e => setTokenInput(e.target.value)}
+                      placeholder="Paste Discord token..."
+                      className="w-full rounded-lg border border-[#2d323e] bg-[#101218] px-3 py-2 pr-9 text-xs text-white font-mono"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowToken(!showToken)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#72767d] hover:text-white"
+                    >
+                      {showToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => void handleClipboardPasteAndConnect()}
+                    className="px-3 py-2 rounded-lg bg-[#252834] hover:bg-[#323646] text-white font-semibold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Clipboard className="w-3.5 h-3.5" />
+                    <span>Paste</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loading || !tokenInput.trim()}
+                    onClick={() => void handleConnectWithToken(tokenInput)}
+                    className="px-3.5 py-2 rounded-lg bg-[var(--discord-blurple)] hover:bg-[var(--discord-blurple-hover)] text-white font-semibold cursor-pointer disabled:opacity-40"
+                  >
+                    Connect
+                  </button>
+                </div>
 
-        {/* Footer */}
-        <div className="flex items-center justify-end border-t border-[#252834] bg-[#12141a] px-5 py-3.5">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg px-4 py-2 text-xs font-semibold text-white bg-[#252834] hover:bg-[#323646] transition-colors"
-          >
-            Done
-          </button>
+                <div className="flex items-center gap-2">
+                  <div className="flex-1 bg-[#101218] border border-[#2d323e] rounded-lg p-2 font-mono text-[10px] text-indigo-300 truncate select-all">
+                    {CONSOLE_SNIPPET}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(CONSOLE_SNIPPET);
+                      setCopiedCode(true);
+                      setTimeout(() => setCopiedCode(false), 2000);
+                    }}
+                    className="px-3 py-2 rounded-lg bg-[#252834] hover:bg-[#323646] text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                  >
+                    {copiedCode ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Clipboard className="w-3.5 h-3.5" />}
+                    <span>{copiedCode ? 'Copied' : 'Copy Code'}</span>
+                  </button>
+                </div>
+
+                <div className="pt-3 border-t border-[#232734] space-y-2">
+                  <div className="text-[11px] font-bold text-[#dbdee1]">
+                    Official Discord OAuth2 API (Developer Portal)
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      value={oauthClientId}
+                      onChange={e => setOauthClientId(e.target.value)}
+                      placeholder="Discord Client ID"
+                      className="rounded-lg border border-[#2d323e] bg-[#101218] px-2.5 py-1.5 text-xs text-white font-mono"
+                    />
+                    <input
+                      type="password"
+                      value={oauthClientSecret}
+                      onChange={e => setOauthClientSecret(e.target.value)}
+                      placeholder="Discord Client Secret"
+                      className="rounded-lg border border-[#2d323e] bg-[#101218] px-2.5 py-1.5 text-xs text-white font-mono"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => void handleStartOfficialOAuth()}
+                    className="w-full py-2 rounded-lg bg-[#252834] hover:bg-[#323646] text-white text-xs font-bold cursor-pointer"
+                  >
+                    Authorize with Official Discord OAuth2
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
