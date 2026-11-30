@@ -95,7 +95,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
   let currentUser = null;
   const voiceStatesByChannel = new Map();
 
-  async function api(endpoint, options = {}) {
+  async function api(endpoint, options = {}, attempt = 0) {
     const activeToken = options.token || token;
     if (!activeToken) return { ok: false, status: 401, data: null };
     try {
@@ -107,12 +107,18 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
           ...(options.headers || {}),
         },
         body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-        signal: AbortSignal.timeout(6000),
+        signal: AbortSignal.timeout(8000),
       });
       if (res.status === 204) {
         return { ok: true, status: 204, data: null };
       }
       const data = await res.json().catch(() => null);
+      if (res.status === 429 && attempt < 2) {
+        const retrySec = Number(data?.retry_after || 1);
+        const waitMs = Math.max(250, Math.min(3500, Math.ceil(retrySec * 1000) + 100));
+        await new Promise((r) => setTimeout(r, waitMs));
+        return api(endpoint, options, attempt + 1);
+      }
       return { ok: res.ok, status: res.status, data };
     } catch (err) {
       return { ok: false, status: 0, data: { message: err?.message || 'Network error' } };
@@ -153,6 +159,157 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
     return store.db.rooms.find((r) => String(r.discordChannelId || '') === String(channelId)) || null;
   }
 
+  function snowflakeToMs(snowflake) {
+    if (!snowflake) return Date.now();
+    try {
+      return Number((BigInt(String(snowflake)) >> 22n) + 1420070400000n);
+    } catch {
+      return Date.now();
+    }
+  }
+
+  function upsertDiscordGuildFromGateway(g) {
+    if (!g || !g.id) return false;
+    const props = g.properties || g;
+    const gId = `dc_guild_${g.id}`;
+    const iconHash = props.icon || g.icon;
+    const iconUrl = iconHash ? `https://cdn.discordapp.com/icons/${g.id}/${iconHash}.png` : undefined;
+    const guildName = String(props.name || g.name || 'Discord Server');
+    let localGuild = store.db.guilds.find((lg) => lg.id === gId || lg.discordGuildId === String(g.id));
+    if (!localGuild) {
+      localGuild = {
+        id: gId,
+        name: guildName,
+        iconUrl,
+        hasVoice: true,
+        isAlwaysSynced: true,
+        serverKind: 'discord',
+        discordGuildId: String(g.id),
+      };
+      store.db.guilds.push(localGuild);
+    } else {
+      localGuild.name = guildName;
+      if (iconUrl) localGuild.iconUrl = iconUrl;
+      localGuild.isAlwaysSynced = true;
+    }
+
+    const channels = Array.isArray(g.channels) ? g.channels : [];
+    if (channels.length > 0) {
+      const cats = new Map();
+      for (const c of channels) {
+        if (c.type === 4) cats.set(c.id, c.name);
+      }
+      for (const ch of channels) {
+        if (ch.type !== 0 && ch.type !== 2 && ch.type !== 5 && ch.type !== 13 && ch.type !== 15) continue;
+        const roomId = `!dc_${ch.id}:discord.bridge`;
+        const isVoice = ch.type === 2 || ch.type === 13;
+        const existingRoom = store.db.rooms.find(
+          (r) => r.id === roomId || r.discordChannelId === String(ch.id)
+        );
+        const channelMeta = {
+          name: String(ch.name || 'channel'),
+          topic: ch.topic ? String(ch.topic) : undefined,
+          isVoice,
+          guildId: localGuild.id,
+          guildName: localGuild.name,
+          categoryId: ch.parent_id || undefined,
+          categoryName: ch.parent_id ? cats.get(ch.parent_id) : undefined,
+          bitrate: isVoice && ch.bitrate ? Math.max(8, Math.min(384, Math.round(ch.bitrate / 1000))) : undefined,
+          userLimit: isVoice && typeof ch.user_limit === 'number' ? ch.user_limit : undefined,
+          slowmodeSeconds: !isVoice && typeof ch.rate_limit_per_user === 'number' ? ch.rate_limit_per_user : 0,
+          nsfw: Boolean(ch.nsfw),
+        };
+        if (!existingRoom) {
+          store.db.rooms.push({
+            id: roomId,
+            ...channelMeta,
+            isDirect: false,
+            isGroupChat: false,
+            isSynced: true,
+            syncSource: 'discord',
+            serverKind: 'discord',
+            discordGuildId: String(g.id),
+            discordChannelId: String(ch.id),
+            members: [store.db.users['@andrex:local.protutech']].filter(Boolean),
+            unreadCount: 0,
+            lastMessageTimestamp: ch.last_message_id ? snowflakeToMs(ch.last_message_id) : Date.now(),
+          });
+          if (!store.db.messages[roomId]) store.db.messages[roomId] = [];
+        } else {
+          Object.assign(existingRoom, channelMeta);
+        }
+      }
+    }
+    return true;
+  }
+
+  function upsertDiscordPrivateChannel(dm, usersMap) {
+    if (!dm || !dm.id || (dm.type !== 1 && dm.type !== 3)) return false;
+    const isGroup = dm.type === 3;
+    let recipients = Array.isArray(dm.recipients) ? dm.recipients : [];
+    if (recipients.length === 0 && Array.isArray(dm.recipient_ids) && usersMap) {
+      recipients = dm.recipient_ids.map((id) => usersMap.get(String(id))).filter(Boolean);
+    }
+    const primary = recipients[0];
+    const displayName = isGroup
+      ? String(
+          dm.name ||
+            recipients
+              .map((u) => u.global_name || u.username)
+              .filter(Boolean)
+              .join(', ') ||
+            'Discord Group'
+        )
+      : String(primary?.global_name || primary?.username || 'Discord DM');
+    const avatarUrl = isGroup
+      ? dm.icon
+        ? `https://cdn.discordapp.com/channel-icons/${dm.id}/${dm.icon}.png`
+        : undefined
+      : primary?.avatar
+        ? `https://cdn.discordapp.com/avatars/${primary.id}/${primary.avatar}.png`
+        : undefined;
+    const mappedMembers = recipients.map((u) => ({
+      userId: `@dc_${u.id}:discord.bridge`,
+      displayName: String(u.global_name || u.username || 'Discord User'),
+      avatarUrl: u.avatar ? `https://cdn.discordapp.com/avatars/${u.id}/${u.avatar}.png` : undefined,
+      presence: 'online',
+      discordId: String(u.id),
+      isDiscordBridged: true,
+      hasProtutechApp: false,
+    }));
+    const lastTs = dm.last_message_id ? snowflakeToMs(dm.last_message_id) : Date.now();
+    const roomId = `!dc_dm_${dm.id}:discord.bridge`;
+    const existingDm = store.db.rooms.find(
+      (r) => r.id === roomId || r.discordChannelId === String(dm.id)
+    );
+    if (!existingDm) {
+      store.db.rooms.push({
+        id: roomId,
+        name: displayName,
+        avatarUrl,
+        isDirect: !isGroup,
+        isGroupChat: isGroup,
+        isVoice: false,
+        isSynced: true,
+        syncSource: 'discord',
+        serverKind: 'discord',
+        discordChannelId: String(dm.id),
+        members: [store.db.users['@andrex:local.protutech'], ...mappedMembers].filter(Boolean),
+        unreadCount: 0,
+        lastMessageTimestamp: lastTs,
+      });
+      if (!store.db.messages[roomId]) store.db.messages[roomId] = [];
+    } else {
+      existingDm.name = displayName;
+      if (avatarUrl) existingDm.avatarUrl = avatarUrl;
+      existingDm.lastMessageTimestamp = Math.max(existingDm.lastMessageTimestamp || 0, lastTs);
+      if (mappedMembers.length > 0) {
+        existingDm.members = [store.db.users['@andrex:local.protutech'], ...mappedMembers].filter(Boolean);
+      }
+    }
+    return true;
+  }
+
   function handleDispatch(eventName, d) {
     if (!d || typeof d !== 'object') return;
 
@@ -169,7 +326,39 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
             : null,
         };
       }
+
+      // Immediately sync ALL servers, channels, DMs & Group Chats from Gateway READY (zero REST rate limits!)
+      const usersMap = new Map();
+      if (Array.isArray(d.users)) {
+        for (const u of d.users) {
+          if (u?.id) usersMap.set(String(u.id), u);
+        }
+      }
+      let hydratedAny = false;
+      if (Array.isArray(d.guilds)) {
+        for (const g of d.guilds) {
+          if (upsertDiscordGuildFromGateway(g)) hydratedAny = true;
+        }
+      }
+      if (Array.isArray(d.private_channels)) {
+        for (const dm of d.private_channels) {
+          if (upsertDiscordPrivateChannel(dm, usersMap)) hydratedAny = true;
+        }
+      }
+      if (hydratedAny) {
+        store.save();
+        broadcastEvent('rooms_updated', { source: 'gateway_ready' });
+      }
+
       broadcastEvent('discord_status', getStatus());
+      return;
+    }
+
+    if (eventName === 'GUILD_CREATE') {
+      if (upsertDiscordGuildFromGateway(d)) {
+        store.save();
+        broadcastEvent('rooms_updated', { source: 'guild_create', guildId: String(d.id || '') });
+      }
       return;
     }
 

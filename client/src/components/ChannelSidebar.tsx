@@ -141,9 +141,13 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
     }, 900);
   };
 
-  // Filter DMs and Groupchats
-  const dms = rooms.filter(r => r.isDirect);
-  const groupChats = rooms.filter(r => r.isGroupChat);
+  // Filter DMs and Groupchats (sorted most recently active first)
+  const dms = rooms
+    .filter(r => r.isDirect)
+    .sort((a, b) => (b.lastMessageTimestamp || 0) - (a.lastMessageTimestamp || 0));
+  const groupChats = rooms
+    .filter(r => r.isGroupChat)
+    .sort((a, b) => (b.lastMessageTimestamp || 0) - (a.lastMessageTimestamp || 0));
 
   const filteredDMs = dms.filter(dm =>
     dm.name.toLowerCase().includes(searchQuery.toLowerCase())
@@ -491,7 +495,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
             {/* Group Chats Section */}
             <div>
               <div className="flex items-center justify-between px-2 text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider mb-1">
-                <span>Group Chats</span>
+                <span>Group Chats {filteredGroupChats.length > 0 ? `(${filteredGroupChats.length})` : ''}</span>
                 <button
                   type="button"
                   onClick={() => onOpenAddModal?.('group')}
@@ -503,7 +507,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                 </button>
               </div>
 
-              {filteredGroupChats.length > 0 && (
+              {filteredGroupChats.length > 0 ? (
                 <div className="space-y-0.5">
                   {filteredGroupChats.map(gc => {
                     const isActive = activeRoomId === gc.id;
@@ -521,13 +525,28 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                             : 'text-[var(--text-muted)] hover:bg-[var(--bg-item-hover)] hover:text-[var(--text-normal)]'
                         }`}
                       >
-                        <div className="w-8 h-8 rounded-full bg-[var(--discord-blurple)] flex items-center justify-center flex-shrink-0 text-white font-semibold text-xs">
-                          {gc.name.slice(0, 2).toUpperCase()}
-                        </div>
+                        {gc.avatarUrl ? (
+                          <img
+                            src={gc.avatarUrl}
+                            alt={gc.name}
+                            className="w-8 h-8 rounded-full object-cover flex-shrink-0"
+                          />
+                        ) : (
+                          <div className="w-8 h-8 rounded-full bg-[var(--discord-blurple)] flex items-center justify-center flex-shrink-0 text-white font-semibold text-xs">
+                            {gc.name.slice(0, 2).toUpperCase()}
+                          </div>
+                        )}
                         <div className="flex-1 min-w-0">
-                          <div className="truncate font-medium">{gc.name}</div>
+                          <div className="truncate font-medium flex items-center gap-1.5">
+                            <span className="truncate">{gc.name}</span>
+                            {(gc.isSynced || gc.syncSource === 'discord' || gc.discordChannelId) && (
+                              <span className="text-[9px] px-1 py-0.2 rounded bg-indigo-500/20 text-indigo-300 font-bold uppercase flex-shrink-0">
+                                Synced
+                              </span>
+                            )}
+                          </div>
                           <div className="text-[11px] text-[var(--text-muted)]">
-                            {gc.members.length} members
+                            {Math.max(gc.members.length, 2)} members
                           </div>
                         </div>
                         {(gc.isSynced || gc.syncSource === 'discord' || gc.discordChannelId) && (
@@ -547,6 +566,14 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                     );
                   })}
                 </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onOpenAddModal?.('group')}
+                  className="w-full px-2.5 py-2 rounded-md text-xs text-[var(--text-muted)] hover:text-[var(--text-header)] hover:bg-[var(--bg-item-hover)] transition-colors text-left cursor-pointer border border-dashed border-[var(--border-subtle)]"
+                >
+                  + Create or sync a Group Chat
+                </button>
               )}
             </div>
           </>

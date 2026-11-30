@@ -1293,7 +1293,7 @@ export const App: React.FC = () => {
     (id: string | null) => {
       setActiveGuildId(id);
       if (id === null) {
-        const firstDM = rooms.find(r => r.isDirect);
+        const firstDM = rooms.find(r => r.isDirect || r.isGroupChat);
         if (firstDM) selectRoom(firstDM.id);
       } else {
         const guild = guilds.find(g => g.id === id);

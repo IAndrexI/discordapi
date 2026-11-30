@@ -1198,7 +1198,7 @@ export class MatrixClientService {
   ): { rooms: MatrixRoom[]; guilds: DiscordGuild[] } {
     const rooms =
       mode === 'proprietary'
-        ? rawRooms.filter((r) => r.syncSource !== 'discord' || r.isDirect)
+        ? rawRooms.filter((r) => r.syncSource !== 'discord' || r.isDirect || r.isGroupChat)
         : rawRooms;
 
     const guilds = (
@@ -1259,7 +1259,14 @@ export class MatrixClientService {
             localStorage.getItem(DISCORD_TOKEN_KEY)?.trim()
           ) {
             this.didAutoSyncDiscord = true;
-            void this.fetchApi('/api/discord/sync-all', { method: 'POST' }).catch(() => {});
+            void this.fetchApi('/api/discord/sync-all', { method: 'POST' })
+              .then(async (syncRes) => {
+                if (syncRes.ok) {
+                  const refreshed = await this.loadInitialRooms();
+                  this.roomsUpdatedListeners.forEach((cb) => cb(refreshed));
+                }
+              })
+              .catch(() => {});
           }
           return applied;
         }

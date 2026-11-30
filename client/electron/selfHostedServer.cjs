@@ -1709,7 +1709,7 @@ function createRequestHandler(dataDir) {
           : allGuilds;
       const filteredRooms =
         activeMode === 'proprietary'
-          ? db.rooms.filter((r) => r.syncSource !== 'discord' || r.isDirect)
+          ? db.rooms.filter((r) => r.syncSource !== 'discord' || r.isDirect || r.isGroupChat)
           : db.rooms;
 
       sendJson(res, 200, {
