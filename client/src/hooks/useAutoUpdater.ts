@@ -5,6 +5,8 @@ interface VersionPayload {
   version: string;
   buildTime: number;
   updatedAt?: string;
+  source?: 'github' | 'server';
+  downloadUrl?: string;
 }
 
 export interface ManualUpdateCheckResult {
@@ -12,8 +14,10 @@ export interface ManualUpdateCheckResult {
   currentVersion: string;
   latestVersion?: string;
   downloadUrl?: string;
+  source?: 'github' | 'server';
 }
 
+const GITHUB_VERSION_URL = 'https://raw.githubusercontent.com/IAndrexI/discordapi/main/version.json';
 const UPDATER_PREF_KEY = 'protutech_auto_updater_enabled';
 const UPDATER_PREF_EVENT = 'protutech:updater-pref-changed';
 
@@ -59,13 +63,35 @@ export function setAutoUpdaterEnabled(enabled: boolean): void {
 }
 
 async function fetchLatestVersionPayload(): Promise<VersionPayload | null> {
-  const endpoints = [
-    `/version.json?_nocache=${Date.now()}`,
-    `https://chat.protutech.vip/version.json?_nocache=${Date.now()}`,
-  ];
-  for (const url of endpoints) {
+  // 1. In Electron desktop, use native main-process GitHub updater check (no CORS/cache limits)
+  if (typeof window !== 'undefined' && window.electronAPI?.checkForUpdates) {
     try {
-      const res = await fetch(url, {
+      const ipcRes = await window.electronAPI.checkForUpdates();
+      if (ipcRes?.ok && ipcRes.version) {
+        return {
+          version: ipcRes.version,
+          buildTime: Number(ipcRes.buildTime || 0),
+          updatedAt: ipcRes.updatedAt,
+          source: ipcRes.source === 'github' ? 'github' : 'server',
+          downloadUrl: ipcRes.downloadUrl,
+        };
+      }
+    } catch {
+      // Fall through to direct fetch
+    }
+  }
+
+  // 2. Check GitHub first, then Proxmox server, then local /version.json; pick highest version
+  const endpoints: Array<{ url: string; source: 'github' | 'server' }> = [
+    { url: `${GITHUB_VERSION_URL}?_nocache=${Date.now()}`, source: 'github' },
+    { url: `https://chat.protutech.vip/version.json?_nocache=${Date.now()}`, source: 'server' },
+    { url: `/version.json?_nocache=${Date.now()}`, source: 'server' },
+  ];
+
+  let best: VersionPayload | null = null;
+  for (const ep of endpoints) {
+    try {
+      const res = await fetch(ep.url, {
         cache: 'no-store',
         headers: {
           'Cache-Control': 'no-cache, no-store, must-revalidate',
@@ -74,12 +100,27 @@ async function fetchLatestVersionPayload(): Promise<VersionPayload | null> {
       });
       if (!res.ok) continue;
       const data = (await res.json()) as VersionPayload;
-      if (data && data.version) return data;
+      if (!data?.version) continue;
+      const candidate: VersionPayload = {
+        ...data,
+        version: String(data.version).replace(/^v/i, ''),
+        source: ep.source,
+      };
+      if (!best) {
+        best = candidate;
+      } else {
+        const cmp = compareSemver(candidate.version, best.version);
+        if (cmp > 0 || (cmp === 0 && (candidate.buildTime || 0) > (best.buildTime || 0))) {
+          best = candidate;
+        }
+      }
+      // If GitHub returned a valid version, we already have the primary source — return immediately
+      if (ep.source === 'github') return best;
     } catch {
       // Try next endpoint
     }
   }
-  return null;
+  return best;
 }
 
 export function useAutoUpdater() {
@@ -164,7 +205,10 @@ export function useAutoUpdater() {
           status: 'update-available',
           currentVersion: effective,
           latestVersion: data.version,
-          downloadUrl: 'https://chat.protutech.vip/downloads/ProtutechChat-Setup.exe',
+          downloadUrl:
+            data.downloadUrl ||
+            'https://github.com/IAndrexI/discordapi/releases/latest/download/ProtutechChat-Setup.exe',
+          source: data.source,
         };
       }
       setUpdateAvailable(false);
@@ -172,6 +216,7 @@ export function useAutoUpdater() {
         status: 'up-to-date',
         currentVersion: effective,
         latestVersion: data.version,
+        source: data.source,
       };
     } finally {
       setChecking(false);

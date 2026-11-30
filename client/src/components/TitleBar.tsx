@@ -46,6 +46,16 @@ export interface ElectronAPI {
   onToggleDeafen?: (callback: () => void) => () => void;
   onJoinVoice?: (callback: (roomName: string) => void) => () => void;
   relaunchApp?: () => void;
+  checkForUpdates?: () => Promise<{
+    ok: boolean;
+    version?: string;
+    buildTime?: number;
+    updatedAt?: string;
+    source?: string;
+    releaseUrl?: string;
+    downloadUrl?: string;
+    error?: string;
+  }>;
   downloadAndInstallUpdate?: (url?: string) => Promise<{ ok: boolean; path?: string; error?: string }>;
   clearCacheAndReload?: () => void;
   setZoomFactor?: (factor: number) => void;

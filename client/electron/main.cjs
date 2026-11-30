@@ -790,13 +790,124 @@ ipcMain.handle('open-shared-browser', (_, targetUrl) => {
   }
 });
 
-// Instant OTA Bundle Updater (updates client UI in <1s from Proxmox) + Full PE Installer Fallback
+const GITHUB_REPO = 'IAndrexI/discordapi';
+const GITHUB_VERSION_URL = `https://raw.githubusercontent.com/${GITHUB_REPO}/main/version.json`;
+const GITHUB_RELEASES_API = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
+
+async function fetchLatestVersionFromGithub() {
+  let best = null;
+  const consider = (candidate) => {
+    if (!candidate?.version) return;
+    if (!best) {
+      best = candidate;
+      return;
+    }
+    const cmp = compareSemverMain(candidate.version, best.version);
+    if (cmp > 0 || (cmp === 0 && (candidate.buildTime || 0) > (best.buildTime || 0))) {
+      best = candidate;
+    }
+  };
+
+  // 1. Primary: GitHub raw version.json on main branch
+  try {
+    const ghRes = await fetch(`${GITHUB_VERSION_URL}?_t=${Date.now()}`, {
+      cache: 'no-store',
+      headers: { 'User-Agent': 'ProtutechChat-Updater', 'Cache-Control': 'no-cache' },
+    });
+    if (ghRes.ok) {
+      const ghData = await ghRes.json();
+      if (ghData?.version) {
+        consider({
+          version: String(ghData.version).replace(/^v/i, ''),
+          buildTime: Number(ghData.buildTime || 0),
+          updatedAt: ghData.updatedAt,
+          changelog: ghData.changelog,
+          source: 'github',
+          releaseUrl: `https://github.com/${GITHUB_REPO}`,
+        });
+      }
+    }
+  } catch {
+    // Fall through
+  }
+
+  // 2. Also check GitHub Releases API in case a tagged release has a newer version or installer asset
+  try {
+    const relRes = await fetch(GITHUB_RELEASES_API, {
+      cache: 'no-store',
+      headers: {
+        'User-Agent': 'ProtutechChat-Updater',
+        Accept: 'application/vnd.github+json',
+      },
+    });
+    if (relRes.ok) {
+      const rel = await relRes.json();
+      const tagVer = String(rel?.tag_name || '').replace(/^v/i, '');
+      if (/^\d+\.\d+\.\d+/.test(tagVer)) {
+        const exeAsset = Array.isArray(rel.assets)
+          ? rel.assets.find((a) => /Setup\.exe$/i.test(String(a?.name || '')))
+          : null;
+        consider({
+          version: tagVer,
+          buildTime: rel.published_at ? Date.parse(rel.published_at) || 0 : 0,
+          updatedAt: rel.published_at,
+          changelog: rel.name || rel.body,
+          source: 'github',
+          releaseUrl: rel.html_url || `https://github.com/${GITHUB_REPO}/releases`,
+          downloadUrl: exeAsset?.browser_download_url || undefined,
+        });
+      }
+    }
+  } catch {
+    // No GitHub release yet or rate-limited
+  }
+
+  // 3. Fallback: Proxmox server version.json
+  try {
+    const srvRes = await fetch(`https://chat.protutech.vip/version.json?_t=${Date.now()}`, {
+      cache: 'no-store',
+    });
+    if (srvRes.ok) {
+      const srvData = await srvRes.json();
+      if (srvData?.version) {
+        consider({
+          version: String(srvData.version).replace(/^v/i, ''),
+          buildTime: Number(srvData.buildTime || 0),
+          updatedAt: srvData.updatedAt,
+          source: 'server',
+        });
+      }
+    }
+  } catch {
+    // Server offline
+  }
+
+  return best;
+}
+
+ipcMain.handle('check-for-updates', async () => {
+  try {
+    const latest = await fetchLatestVersionFromGithub();
+    if (!latest) return { ok: false, error: 'Could not reach GitHub or update server.' };
+    return { ok: true, ...latest };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Update check failed.' };
+  }
+});
+
+// Instant OTA Bundle Updater (checks GitHub + applies bundle from server) + Full PE Installer Fallback
 async function applyOtaBundleUpdate() {
   try {
+    const ghLatest = await fetchLatestVersionFromGithub();
     const vRes = await fetch(`https://chat.protutech.vip/version.json?_t=${Date.now()}`, { cache: 'no-store' });
     if (!vRes.ok) return { ok: false, error: `Version check failed (HTTP ${vRes.status})` };
     const vData = await vRes.json();
     if (!vData?.version) return { ok: false, error: 'Invalid version.json from server' };
+
+    // If GitHub has a newer version than the Proxmox OTA mirror, let the full installer fallback check GitHub Releases first
+    if (ghLatest?.version && compareSemverMain(ghLatest.version, vData.version) > 0 && ghLatest.downloadUrl) {
+      return { ok: false, error: `Newer GitHub release v${ghLatest.version} available` };
+    }
 
     const htmlRes = await fetch(`https://chat.protutech.vip/chat/index.html?_t=${Date.now()}`, { cache: 'no-store' });
     if (!htmlRes.ok) return { ok: false, error: `Bundle HTML failed (HTTP ${htmlRes.status})` };
@@ -855,15 +966,15 @@ ipcMain.handle('download-and-install-update', async (_, downloadUrl) => {
     const otaRes = await applyOtaBundleUpdate();
     if (otaRes.ok) return otaRes;
 
-    // 2. Fallback: download full PE-verified Windows Setup / Portable .exe
+    // 2. Fallback: download full PE-verified Windows Setup / Portable .exe (GitHub Releases first, then Proxmox mirror)
     const { spawn } = require('child_process');
     const portableExe = process.env.PORTABLE_EXECUTABLE_FILE || '';
     const isPortable = Boolean(portableExe && fs.existsSync(portableExe));
     const fileName = isPortable ? 'ProtutechChat-Portable.exe' : 'ProtutechChat-Setup.exe';
     const candidateUrls = [
       downloadUrl,
+      `https://github.com/${GITHUB_REPO}/releases/latest/download/${fileName}`,
       `https://chat.protutech.vip/downloads/${fileName}`,
-      `https://github.com/IAndrexI/discordapi/releases/latest/download/${fileName}`,
     ].filter(Boolean);
 
     let buffer = null;

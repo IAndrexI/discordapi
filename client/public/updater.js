@@ -32,27 +32,34 @@
   let updateBannerActive = false;
 
   async function checkLatestVersion() {
-    try {
-      const res = await fetch('/version.json?_nocache=' + Date.now(), {
-        cache: 'no-store',
-        headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' }
-      });
-      if (!res.ok) return;
-      const data = await res.json();
-      if (!data || !data.buildTime) return;
+    const endpoints = [
+      'https://raw.githubusercontent.com/IAndrexI/discordapi/main/version.json?_nocache=' + Date.now(),
+      '/version.json?_nocache=' + Date.now(),
+    ];
+    for (let i = 0; i < endpoints.length; i++) {
+      try {
+        const res = await fetch(endpoints[i], {
+          cache: 'no-store',
+          headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' }
+        });
+        if (!res.ok) continue;
+        const data = await res.json();
+        if (!data || !data.buildTime) continue;
 
-      if (currentServerBuild === null) {
-        currentServerBuild = data.buildTime;
-        console.log('[Protutech] Fresh session active. Build: ' + data.version + ' (' + data.buildTime + ')');
+        if (currentServerBuild === null) {
+          currentServerBuild = data.buildTime;
+          console.log('[Protutech] Fresh session active. Build: ' + data.version + ' (' + data.buildTime + ')');
+          return;
+        }
+
+        if (data.buildTime > currentServerBuild) {
+          console.log('[Protutech] Newer build detected: ' + data.buildTime + ' > ' + currentServerBuild);
+          triggerSeamlessReload(data);
+        }
         return;
+      } catch (err) {
+        // Network hiccup or offline; try next endpoint
       }
-
-      if (data.buildTime > currentServerBuild) {
-        console.log('[Protutech] Newer build detected on server: ' + data.buildTime + ' > ' + currentServerBuild);
-        triggerSeamlessReload(data);
-      }
-    } catch (err) {
-      // Network hiccup or offline; retry on next tick
     }
   }
 

@@ -4282,7 +4282,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </span>
                     </div>
                     <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                      Automatically check for new Protutech releases in the background.
+                      Automatically check GitHub (IAndrexI/discordapi) for new Protutech releases in the background.
                     </p>
                   </div>
                   <button
