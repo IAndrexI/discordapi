@@ -10,7 +10,6 @@ import {
   UserCog,
   Crown,
   Check,
-  X,
   Ear,
   Music,
   Camera,
@@ -37,8 +36,6 @@ export interface UserBarProps {
   onOpenCameraPreview?: () => void;
 }
 
-const STATUS_EMOJIS = ['⚡', '🎮', '🎧', '💻', '🔥', '🚀', '☕', '🌙'];
-
 export const UserBar: React.FC<UserBarProps> = ({
   userId,
   displayName,
@@ -62,34 +59,11 @@ export const UserBar: React.FC<UserBarProps> = ({
   );
   const [showStatusPicker, setShowStatusPicker] = useState(false);
   const [rpcSnap, setRpcSnap] = useState<ProxmoxRpcSnapshot>(() => proxmoxRpc.getSnapshot());
-  const [customStatusEmoji, setCustomStatusEmoji] = useState<string>(() => {
-    try {
-      const saved = localStorage.getItem('protutech_custom_status_emoji') || '';
-      return saved === '⚡' ? '' : saved;
-    } catch {
-      return '';
-    }
-  });
-  const updateStatusEmoji = (emoji: string) => {
-    setCustomStatusEmoji(emoji);
-    setStatusEmoji(emoji);
-    try {
-      localStorage.setItem('protutech_custom_status_emoji', emoji);
-    } catch {
-      // Ignore
-    }
-  };
-  const [statusDraft, setStatusDraft] = useState(profile.customStatus);
-  const [statusEmoji, setStatusEmoji] = useState(
-    profile.customStatusEmoji === '⚡' ? '' : profile.customStatusEmoji || ''
-  );
   const popoverRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const unsubProfile = userProfileService.subscribe(next => {
       setProfile(next);
-      setStatusDraft(next.customStatus);
-      setStatusEmoji(next.customStatusEmoji || '');
     });
     const unsubRpc = proxmoxRpc.subscribe(setRpcSnap);
     const unsubOverlay = overlayService.subscribe(nextCfg => {
@@ -120,7 +94,6 @@ export const UserBar: React.FC<UserBarProps> = ({
       }
       if (p.customStatusEmoji !== undefined) {
         patch.customStatusEmoji = p.customStatusEmoji;
-        setCustomStatusEmoji(p.customStatusEmoji);
       }
       if (Object.keys(patch).length > 0) {
         userProfileService.updateProfile(patch);
@@ -212,31 +185,6 @@ export const UserBar: React.FC<UserBarProps> = ({
     setShowStatusPicker(false);
   };
 
-  const handleSaveCustomStatus = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = statusDraft.trim();
-    userProfileService.updateProfile({
-      customStatus: trimmed,
-      customStatusEmoji: statusEmoji,
-    });
-    void matrix.syncDiscordStatus({
-      customStatusText: trimmed,
-      customStatusEmoji: statusEmoji,
-    });
-    setShowStatusPicker(false);
-  };
-
-  const handleClearCustomStatus = () => {
-    setStatusDraft('');
-    userProfileService.updateProfile({ customStatus: '' });
-    void matrix.syncDiscordStatus({ customStatusText: '', customStatusEmoji: '' });
-  };
-
-  const handleCycleEmoji = () => {
-    const idx = STATUS_EMOJIS.indexOf(statusEmoji);
-    setStatusEmoji(STATUS_EMOJIS[(idx + 1) % STATUS_EMOJIS.length]);
-  };
-
   const handleOverlayToggle = () => {
     if (onToggleOverlay) {
       onToggleOverlay();
@@ -265,14 +213,8 @@ export const UserBar: React.FC<UserBarProps> = ({
     }
   };
 
-  const cleanCustomText = profile.customStatus.replace(/^(⚡\s*)+/, '').trim();
-  const statusSubtitle = cleanCustomText
-    ? `${profile.customStatusEmoji ? `${profile.customStatusEmoji} ` : ''}${cleanCustomText}`
-    : presence === 'dnd'
-      ? 'Busy'
-      : presence === 'offline'
-        ? 'Invisible'
-        : presence;
+  const statusSubtitle =
+    presence === 'dnd' ? 'Busy' : presence === 'offline' ? 'Invisible' : presence;
   const activitySubtitle =
     rpcSnap.enabled && rpcSnap.connected && rpcSnap.activeScreen
       ? `${rpcSnap.activeScreen.name}`
@@ -353,87 +295,6 @@ export const UserBar: React.FC<UserBarProps> = ({
               </button>
             ))}
           </div>
-
-          {/* Custom Status Emoji Picker (Preset Strip + Custom Input) */}
-          <div className="pt-2 border-t border-[var(--border-subtle)] space-y-1.5">
-            <div className="flex items-center justify-between text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-wider px-1">
-              <span>Status Emoji</span>
-              <span className="text-sm">{customStatusEmoji}</span>
-            </div>
-            <div className="flex items-center gap-1 flex-wrap px-1">
-              {['⚡', '🎮', '🎵', '💤', '🔥', '🧊', '🚀', 'o7', '¯\\_(ツ)_/¯'].map(em => (
-                <button
-                  key={em}
-                  type="button"
-                  onClick={() => updateStatusEmoji(em)}
-                  className={`px-1.5 py-0.5 rounded text-xs cursor-pointer transition-colors ${
-                    customStatusEmoji === em
-                      ? 'bg-[var(--discord-blurple)] text-white'
-                      : 'bg-[var(--bg-channels)] hover:bg-[var(--bg-item-hover)] text-[var(--text-normal)]'
-                  }`}
-                >
-                  {em}
-                </button>
-              ))}
-            </div>
-            <input
-              type="text"
-              value={customStatusEmoji}
-              onChange={e => updateStatusEmoji(e.target.value)}
-              placeholder="Any emoji or ASCII..."
-              aria-label="Custom status emoji"
-              className="w-full rounded bg-[var(--bg-channels)] border border-[var(--border-subtle)] px-2 py-1 text-xs text-[var(--text-header)] focus:border-[var(--discord-blurple)] focus:outline-none"
-            />
-          </div>
-
-          {/* Custom Status Input */}
-          <form
-            onSubmit={handleSaveCustomStatus}
-            className="pt-2 border-t border-[var(--border-subtle)] space-y-1.5"
-          >
-            <div className="text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-wider px-1">
-              Custom Status
-            </div>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={handleCycleEmoji}
-                aria-label="Change status emoji"
-                title="Change Emoji"
-                className="w-7 h-7 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] hover:border-[var(--discord-blurple)] flex items-center justify-center text-sm cursor-pointer flex-shrink-0"
-              >
-                {statusEmoji}
-              </button>
-              <input
-                type="text"
-                value={statusDraft}
-                onChange={e => setStatusDraft(e.target.value)}
-                aria-label="Custom status text"
-                placeholder="Set status..."
-                maxLength={64}
-                className="flex-1 min-w-0 bg-[var(--bg-message-input)] border border-[var(--border-subtle)] focus:border-[var(--discord-blurple)] rounded px-2 py-1 text-xs text-[var(--text-header)] placeholder:text-[var(--text-muted)] outline-none"
-              />
-              {statusDraft && (
-                <button
-                  type="button"
-                  onClick={handleClearCustomStatus}
-                  aria-label="Clear custom status"
-                  title="Clear"
-                  className="w-6 h-7 rounded hover:bg-[var(--bg-item-hover)] text-[var(--text-muted)] hover:text-[var(--text-header)] flex items-center justify-center cursor-pointer flex-shrink-0"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              )}
-              <button
-                type="submit"
-                aria-label="Save custom status"
-                title="Save"
-                className="w-7 h-7 rounded bg-[var(--discord-blurple)] hover:bg-[var(--discord-blurple-hover)] text-white flex items-center justify-center cursor-pointer flex-shrink-0"
-              >
-                <Check className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </form>
 
           {/* Proxmox Discord RPC Live Activity Card */}
           <div className="pt-2 border-t border-[var(--border-subtle)] space-y-1.5">

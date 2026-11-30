@@ -81,6 +81,9 @@ function createDefaultProfile(): UserProfileCustomizations {
       savedPresence = rawPresence as UserProfileCustomizations['presence'];
     }
     savedStatus = matrix.getSavedStatusMsg?.() ?? localStorage.getItem('protutech_user_status_msg') ?? '';
+    if (savedStatus === 'Self-Hosted Hybrid Active' || /^⚡/.test(savedStatus)) {
+      savedStatus = '';
+    }
     const userId = matrix.getUserId?.();
     if (userId) {
       defaultUsername = userId.split(':')[0].replace(/^@/, '');

@@ -28,6 +28,10 @@ import {
   Pickaxe,
   Terminal,
   MoreVertical,
+  Mic,
+  Square,
+  Clock,
+  BarChart2,
 } from 'lucide-react';
 import type { MatrixMessage, MatrixRoom } from '../types';
 import { EmojiPicker } from './EmojiPicker';
@@ -727,10 +731,174 @@ const ChatInputBar = React.memo<ChatInputBarProps>(
     const [isUploading, setIsUploading] = useState(false);
     const [showEmojiTray, setShowEmojiTray] = useState(false);
     const [showPlusMenu, setShowPlusMenu] = useState(false);
+
+    // Voice Message Recording State
+    const [isRecordingVoice, setIsRecordingVoice] = useState(false);
+    const [voiceSeconds, setVoiceSeconds] = useState(0);
+    const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+    const voiceChunksRef = useRef<Blob[]>([]);
+    const voiceTimerRef = useRef<number | null>(null);
+
+    // Schedule Message Modal State
+    const [showScheduleModal, setShowScheduleModal] = useState(false);
+    const [scheduleText, setScheduleText] = useState('');
+    const [scheduleDelayMin, setScheduleDelayMin] = useState<number>(5);
+    const [scheduleCustomTime, setScheduleCustomTime] = useState('');
+    const [scheduledQueue, setScheduledQueue] = useState<
+      Array<{ id: string; roomId: string; body: string; sendAt: number }>
+    >(() => {
+      try {
+        const raw = localStorage.getItem('protutech_scheduled_messages_v1');
+        return raw ? JSON.parse(raw) : [];
+      } catch {
+        return [];
+      }
+    });
+
+    // Create Poll Modal State
+    const [showPollModal, setShowPollModal] = useState(false);
+    const [pollQuestion, setPollQuestion] = useState('');
+    const [pollOptions, setPollOptions] = useState<string[]>(['', '']);
+
     const fileInputRef = useRef<HTMLInputElement>(null);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const plusMenuRef = useRef<HTMLDivElement>(null);
     const emojiTrayRef = useRef<HTMLDivElement>(null);
+
+    // Process due scheduled messages every second
+    useEffect(() => {
+      const iv = window.setInterval(() => {
+        const now = Date.now();
+        setScheduledQueue(prev => {
+          const due = prev.filter(item => item.roomId === room.id && item.sendAt <= now);
+          if (due.length === 0) return prev;
+          due.forEach(item => onSendMessage(item.body));
+          const remaining = prev.filter(item => !(item.roomId === room.id && item.sendAt <= now));
+          try {
+            localStorage.setItem('protutech_scheduled_messages_v1', JSON.stringify(remaining));
+          } catch {
+            // Ignore
+          }
+          return remaining;
+        });
+      }, 1000);
+      return () => window.clearInterval(iv);
+    }, [room.id, onSendMessage]);
+
+    const startVoiceRecording = async () => {
+      setShowPlusMenu(false);
+      if (isRecordingVoice) return;
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const recorder = new MediaRecorder(stream);
+        voiceChunksRef.current = [];
+        recorder.ondataavailable = ev => {
+          if (ev.data && ev.data.size > 0) voiceChunksRef.current.push(ev.data);
+        };
+        recorder.onstop = async () => {
+          stream.getTracks().forEach(t => t.stop());
+          if (voiceTimerRef.current) {
+            window.clearInterval(voiceTimerRef.current);
+            voiceTimerRef.current = null;
+          }
+          const chunks = voiceChunksRef.current;
+          voiceChunksRef.current = [];
+          if (chunks.length === 0) return;
+          const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+          const voiceFile = new File([blob], `voice-message-${Date.now()}.webm`, {
+            type: blob.type || 'audio/webm',
+          });
+          setIsUploading(true);
+          try {
+            if (!isGuestMode) {
+              const sent = await matrix.sendMediaMessage(room.id, voiceFile);
+              if (sent) {
+                onMediaSent?.(sent);
+                return;
+              }
+            }
+            if (isGuestMode && onSendMediaGuest) {
+              await onSendMediaGuest(room.id, voiceFile);
+              return;
+            }
+            onSendMessage(`🎤 Voice Message (${Math.max(1, voiceSeconds)}s)`);
+          } finally {
+            setIsUploading(false);
+            setVoiceSeconds(0);
+          }
+        };
+        mediaRecorderRef.current = recorder;
+        recorder.start();
+        setVoiceSeconds(0);
+        setIsRecordingVoice(true);
+        voiceTimerRef.current = window.setInterval(() => {
+          setVoiceSeconds(s => s + 1);
+        }, 1000);
+      } catch {
+        window.alert('Microphone permission is required to send voice messages.');
+      }
+    };
+
+    const stopAndSendVoice = () => {
+      setIsRecordingVoice(false);
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop();
+      }
+    };
+
+    const cancelVoiceRecording = () => {
+      voiceChunksRef.current = [];
+      setIsRecordingVoice(false);
+      setVoiceSeconds(0);
+      if (voiceTimerRef.current) {
+        window.clearInterval(voiceTimerRef.current);
+        voiceTimerRef.current = null;
+      }
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.onstop = null;
+        mediaRecorderRef.current.stream.getTracks().forEach(t => t.stop());
+        mediaRecorderRef.current.stop();
+      }
+    };
+
+    const handleScheduleSubmit = (e: React.FormEvent) => {
+      e.preventDefault();
+      const body = scheduleText.trim();
+      if (!body) return;
+      const targetTs = scheduleCustomTime
+        ? Math.max(Date.now() + 5000, Date.parse(scheduleCustomTime) || Date.now() + scheduleDelayMin * 60000)
+        : Date.now() + scheduleDelayMin * 60000;
+      const next = [
+        ...scheduledQueue,
+        { id: `sched_${Date.now()}`, roomId: room.id, body, sendAt: targetTs },
+      ];
+      setScheduledQueue(next);
+      try {
+        localStorage.setItem('protutech_scheduled_messages_v1', JSON.stringify(next));
+      } catch {
+        // Ignore
+      }
+      setScheduleText('');
+      setScheduleCustomTime('');
+      setShowScheduleModal(false);
+    };
+
+    const handlePollSubmit = (e: React.FormEvent) => {
+      e.preventDefault();
+      const q = pollQuestion.trim();
+      const opts = pollOptions.map(o => o.trim()).filter(Boolean);
+      if (!q || opts.length < 2) return;
+      const numberEmojis = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣', '6️⃣'];
+      const formatted = [
+        `📊 **POLL: ${q}**`,
+        ...opts.map((opt, idx) => `${numberEmojis[idx] || `${idx + 1}.`} ${opt}`),
+        '_React with the matching number emoji to vote!_',
+      ].join('\n');
+      onSendMessage(formatted);
+      setPollQuestion('');
+      setPollOptions(['', '']);
+      setShowPollModal(false);
+    };
 
     useEffect(() => {
       if (replyingTo) {
@@ -825,6 +993,10 @@ const ChatInputBar = React.memo<ChatInputBarProps>(
           !room.id.startsWith('guest_') &&
           !room.id.startsWith('temp_');
 
+        if (file.size > 15 * 1024 * 1024 && onOpenLargeFileShare) {
+          onOpenLargeFileShare();
+          return;
+        }
         if (canUseMatrixMedia) {
           const sent = await matrix.sendMediaMessage(room.id, file);
           if (sent) {
@@ -851,14 +1023,68 @@ const ChatInputBar = React.memo<ChatInputBarProps>(
       }
     };
 
-    const handleInjectCommand = () => {
-      setShowPlusMenu(false);
-      setInputText(prev => (prev.startsWith('/') ? prev : `/${prev}`));
-      textareaRef.current?.focus();
-    };
+    const roomScheduled = scheduledQueue.filter(s => s.roomId === room.id);
 
     return (
       <div className="px-4 pb-5 pt-1 flex-shrink-0">
+        {roomScheduled.length > 0 && (
+          <div className="mb-1.5 px-3 py-1.5 rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-xs text-indigo-200 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Clock className="w-3.5 h-3.5 text-indigo-400 flex-shrink-0" />
+              <span className="truncate">
+                Scheduled ({roomScheduled.length}): &quot;{roomScheduled[0].body}&quot; at{' '}
+                {new Date(roomScheduled[0].sendAt).toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const next = scheduledQueue.filter(s => s.id !== roomScheduled[0].id);
+                setScheduledQueue(next);
+                try {
+                  localStorage.setItem('protutech_scheduled_messages_v1', JSON.stringify(next));
+                } catch {
+                  // Ignore
+                }
+              }}
+              className="text-[11px] text-rose-300 hover:underline cursor-pointer flex-shrink-0"
+            >
+              Cancel
+            </button>
+          </div>
+        )}
+
+        {isRecordingVoice && (
+          <div className="mb-1.5 px-3 py-2 rounded-lg bg-rose-500/15 border border-rose-500/40 text-xs text-rose-200 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse" />
+              <span className="font-semibold">
+                Recording Voice Message — {Math.floor(voiceSeconds / 60)}:
+                {String(voiceSeconds % 60).padStart(2, '0')}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={cancelVoiceRecording}
+                className="px-2 py-1 rounded bg-white/10 hover:bg-white/20 text-white text-[11px] font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={stopAndSendVoice}
+                className="px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <Square className="w-3 h-3 fill-current" />
+                <span>Send Voice</span>
+              </button>
+            </div>
+          </div>
+        )}
         {replyingTo && (
           <div className="bg-[var(--bg-channels)] border border-[var(--border-subtle)] border-b-0 rounded-t-lg px-3.5 py-1.5 flex items-center justify-between text-xs">
             <div className="flex items-center gap-2 min-w-0">
@@ -912,45 +1138,73 @@ const ChatInputBar = React.memo<ChatInputBarProps>(
 
             {showPlusMenu && (
               <div
-                className="absolute left-0 bottom-full mb-2.5 w-48 max-w-[calc(100vw/var(--app-zoom,1)-24px)] bg-[var(--bg-popout)] border border-[var(--border-subtle)] rounded-md shadow-2xl p-1.5 z-[9999] max-h-[calc(60vh/var(--app-zoom,1))] overflow-y-auto text-xs text-[var(--text-normal)]"
+                className="absolute left-0 bottom-full mb-2.5 w-56 max-w-[calc(100vw/var(--app-zoom,1)-24px)] bg-[var(--bg-popout)] border border-[var(--border-subtle)] rounded-md shadow-2xl p-1.5 z-[9999] max-h-[calc(60vh/var(--app-zoom,1))] overflow-y-auto text-xs text-[var(--text-normal)] space-y-0.5"
                 role="menu"
               >
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setShowPlusMenu(false);
-                    fileInputRef.current?.click();
-                  }}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded hover:bg-[var(--discord-blurple)] hover:text-white transition-colors cursor-pointer text-left"
-                >
-                  <Paperclip className="w-3.5 h-3.5" />
-                  <span>Upload File</span>
-                </button>
-
-                {onOpenLargeFileShare && (
+                {/* Merged Upload Files (Standard + Large Zero-Cap) */}
+                <div className="flex items-center gap-1">
                   <button
                     type="button"
                     role="menuitem"
                     onClick={() => {
                       setShowPlusMenu(false);
-                      onOpenLargeFileShare();
+                      fileInputRef.current?.click();
                     }}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded hover:bg-[var(--discord-blurple)] hover:text-white transition-colors cursor-pointer text-left"
+                    className="flex-1 flex items-center gap-2 px-2.5 py-1.5 rounded hover:bg-[var(--discord-blurple)] hover:text-white transition-colors cursor-pointer text-left"
                   >
-                    <Package className="w-3.5 h-3.5" />
-                    <span>Large Files</span>
+                    <Paperclip className="w-3.5 h-3.5" />
+                    <span>Upload Files</span>
                   </button>
-                )}
+                  {onOpenLargeFileShare && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowPlusMenu(false);
+                        onOpenLargeFileShare();
+                      }}
+                      title="Open Zero-Cap Large File Transfer"
+                      className="px-1.5 py-1 rounded bg-[var(--bg-channels)] hover:bg-[var(--discord-blurple)] hover:text-white text-[10px] font-bold cursor-pointer"
+                    >
+                      Zero-Cap
+                    </button>
+                  )}
+                </div>
 
                 <button
                   type="button"
                   role="menuitem"
-                  onClick={handleInjectCommand}
+                  onClick={() => {
+                    setShowPlusMenu(false);
+                    setShowPollModal(true);
+                  }}
                   className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded hover:bg-[var(--discord-blurple)] hover:text-white transition-colors cursor-pointer text-left"
                 >
-                  <Terminal className="w-3.5 h-3.5" />
-                  <span>Run Command</span>
+                  <BarChart2 className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>Create Poll</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setShowPlusMenu(false);
+                    setScheduleText(inputText);
+                    setShowScheduleModal(true);
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded hover:bg-[var(--discord-blurple)] hover:text-white transition-colors cursor-pointer text-left"
+                >
+                  <Clock className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Schedule Message</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => void startVoiceRecording()}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded hover:bg-[var(--discord-blurple)] hover:text-white transition-colors cursor-pointer text-left"
+                >
+                  <Mic className="w-3.5 h-3.5 text-rose-400" />
+                  <span>Send Voice Message</span>
                 </button>
               </div>
             )}
@@ -1000,18 +1254,20 @@ const ChatInputBar = React.memo<ChatInputBarProps>(
             )}
           </div>
 
-          {/* Quick Large File Button */}
-          {onOpenLargeFileShare && (
-            <button
-              type="button"
-              onClick={onOpenLargeFileShare}
-              aria-label="Large Files"
-              className="text-[var(--text-muted)] hover:text-[var(--text-header)] transition-colors cursor-pointer flex-shrink-0"
-              title="Large Files"
-            >
-              <Package className="w-5 h-5" />
-            </button>
-          )}
+          {/* Voice Message Quick Button */}
+          <button
+            type="button"
+            onClick={() => (isRecordingVoice ? stopAndSendVoice() : void startVoiceRecording())}
+            aria-label={isRecordingVoice ? 'Stop & Send Voice Message' : 'Send Voice Message'}
+            className={`transition-colors cursor-pointer flex-shrink-0 ${
+              isRecordingVoice
+                ? 'text-rose-400 animate-pulse'
+                : 'text-[var(--text-muted)] hover:text-[var(--text-header)]'
+            }`}
+            title={isRecordingVoice ? 'Stop & Send Voice Message' : 'Send Voice Message'}
+          >
+            {isRecordingVoice ? <Square className="w-5 h-5 fill-current" /> : <Mic className="w-5 h-5" />}
+          </button>
 
           {/* Send Message Button */}
           <button
@@ -1029,6 +1285,172 @@ const ChatInputBar = React.memo<ChatInputBarProps>(
             <Send className="w-4 h-4" />
           </button>
         </div>
+
+        {/* Schedule Message Modal */}
+        {showScheduleModal && (
+          <div
+            className="fixed inset-0 z-[9999] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => setShowScheduleModal(false)}
+          >
+            <form
+              onSubmit={handleScheduleSubmit}
+              onClick={e => e.stopPropagation()}
+              className="w-full max-w-md rounded-xl bg-[var(--bg-popout)] border border-[var(--border-subtle)] shadow-2xl p-4 space-y-3 text-xs"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-[var(--text-header)] flex items-center gap-1.5">
+                  <Clock className="w-4 h-4 text-amber-400" />
+                  <span>Schedule Message</span>
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowScheduleModal(false)}
+                  className="text-[var(--text-muted)] hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <textarea
+                rows={3}
+                value={scheduleText}
+                onChange={e => setScheduleText(e.target.value)}
+                placeholder={`Message to send in #${room.name}...`}
+                className="w-full rounded-lg bg-[var(--bg-message-input)] border border-[var(--border-subtle)] p-2.5 text-sm text-[var(--text-header)] outline-none focus:border-[var(--discord-blurple)]"
+                required
+              />
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {[1, 5, 15, 60].map(m => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => {
+                      setScheduleDelayMin(m);
+                      setScheduleCustomTime('');
+                    }}
+                    className={`px-2.5 py-1 rounded font-semibold cursor-pointer ${
+                      !scheduleCustomTime && scheduleDelayMin === m
+                        ? 'bg-[var(--discord-blurple)] text-white'
+                        : 'bg-[var(--bg-channels)] text-[var(--text-normal)] hover:bg-[var(--bg-item-hover)]'
+                    }`}
+                  >
+                    In {m >= 60 ? '1 hour' : `${m}m`}
+                  </button>
+                ))}
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-[var(--text-muted)] mb-1">
+                  Or pick exact date &amp; time
+                </label>
+                <input
+                  type="datetime-local"
+                  value={scheduleCustomTime}
+                  onChange={e => setScheduleCustomTime(e.target.value)}
+                  className="w-full rounded-lg bg-[var(--bg-channels)] border border-[var(--border-subtle)] px-2.5 py-1.5 text-xs text-[var(--text-header)]"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowScheduleModal(false)}
+                  className="px-3 py-1.5 rounded-lg bg-[var(--bg-channels)] text-[var(--text-normal)] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-3.5 py-1.5 rounded-lg bg-[var(--discord-blurple)] hover:bg-[var(--discord-blurple-hover)] text-white font-bold cursor-pointer"
+                >
+                  Schedule
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {/* Create Poll Modal */}
+        {showPollModal && (
+          <div
+            className="fixed inset-0 z-[9999] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => setShowPollModal(false)}
+          >
+            <form
+              onSubmit={handlePollSubmit}
+              onClick={e => e.stopPropagation()}
+              className="w-full max-w-md rounded-xl bg-[var(--bg-popout)] border border-[var(--border-subtle)] shadow-2xl p-4 space-y-3 text-xs"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-[var(--text-header)] flex items-center gap-1.5">
+                  <BarChart2 className="w-4 h-4 text-cyan-400" />
+                  <span>Create Poll</span>
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowPollModal(false)}
+                  className="text-[var(--text-muted)] hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <input
+                type="text"
+                value={pollQuestion}
+                onChange={e => setPollQuestion(e.target.value)}
+                placeholder="Ask a question..."
+                className="w-full rounded-lg bg-[var(--bg-message-input)] border border-[var(--border-subtle)] px-3 py-2 text-sm text-[var(--text-header)] outline-none focus:border-[var(--discord-blurple)]"
+                required
+              />
+              <div className="space-y-1.5">
+                {pollOptions.map((opt, idx) => (
+                  <div key={idx} className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={opt}
+                      onChange={e =>
+                        setPollOptions(prev => prev.map((v, i) => (i === idx ? e.target.value : v)))
+                      }
+                      placeholder={`Option ${idx + 1}`}
+                      className="flex-1 rounded-lg bg-[var(--bg-channels)] border border-[var(--border-subtle)] px-2.5 py-1.5 text-xs text-[var(--text-header)] outline-none focus:border-[var(--discord-blurple)]"
+                      required={idx < 2}
+                    />
+                    {pollOptions.length > 2 && (
+                      <button
+                        type="button"
+                        onClick={() => setPollOptions(prev => prev.filter((_, i) => i !== idx))}
+                        className="p-1 text-[var(--text-muted)] hover:text-rose-400 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+                {pollOptions.length < 6 && (
+                  <button
+                    type="button"
+                    onClick={() => setPollOptions(prev => [...prev, ''])}
+                    className="text-[11px] font-semibold text-[var(--text-link)] hover:underline cursor-pointer"
+                  >
+                    + Add another option
+                  </button>
+                )}
+              </div>
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowPollModal(false)}
+                  className="px-3 py-1.5 rounded-lg bg-[var(--bg-channels)] text-[var(--text-normal)] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-3.5 py-1.5 rounded-lg bg-[var(--discord-blurple)] hover:bg-[var(--discord-blurple-hover)] text-white font-bold cursor-pointer"
+                >
+                  Post Poll
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
       </div>
     );
   }
