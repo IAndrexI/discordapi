@@ -2350,6 +2350,12 @@ function createRequestHandler(dataDir) {
               .reverse()
               .map((m) => discordBridge.normalizeDiscordMessage(m, roomId));
             db.messages[roomId] = normalized;
+            if (normalized.length > 0 && targetRoom) {
+              const newestTs = normalized[normalized.length - 1]?.timestamp || 0;
+              if (newestTs > (targetRoom.lastMessageTimestamp || 0)) {
+                targetRoom.lastMessageTimestamp = newestTs;
+              }
+            }
             store.save();
             sendJson(res, 200, { roomId, messages: normalized, source: 'discord_api' });
             return;
@@ -2830,19 +2836,23 @@ startQr();
             : primaryRecipient?.avatar
               ? `https://cdn.discordapp.com/avatars/${primaryRecipient.id}/${primaryRecipient.avatar}.png`
               : undefined;
-          const mappedMembers = recipients.map((u) => ({
-            userId: `@dc_${u.id}:discord.bridge`,
-            displayName: String(u.global_name || u.username || 'Discord User'),
-            avatarUrl: u.avatar
-              ? `https://cdn.discordapp.com/avatars/${u.id}/${u.avatar}.png`
-              : undefined,
-            presence: 'online',
-            discordId: String(u.id),
-            isDiscordBridged: true,
-            hasProtutechApp: false,
-          }));
+          const mappedMembers = recipients.map((u) => {
+            const cachedP = discordBridge.getFriendPresence?.(u.id);
+            return {
+              userId: `@dc_${u.id}:discord.bridge`,
+              displayName: String(u.global_name || u.username || 'Discord User'),
+              avatarUrl: u.avatar
+                ? `https://cdn.discordapp.com/avatars/${u.id}/${u.avatar}.png`
+                : undefined,
+              presence: cachedP?.presence || 'offline',
+              statusMsg: cachedP?.statusMsg,
+              discordId: String(u.id),
+              isDiscordBridged: true,
+              hasProtutechApp: false,
+            };
+          });
 
-          const lastTs = dm.last_message_id ? snowflakeToMs(dm.last_message_id) : Date.now();
+          const lastTs = dm.last_message_id ? snowflakeToMs(dm.last_message_id) : 0;
           const roomId = `!dc_dm_${dm.id}:discord.bridge`;
           const existingDm = db.rooms.find(
             (r) => r.id === roomId || r.discordChannelId === String(dm.id)

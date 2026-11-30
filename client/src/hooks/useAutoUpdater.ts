@@ -91,13 +91,8 @@ async function fetchLatestVersionPayload(): Promise<VersionPayload | null> {
   let best: VersionPayload | null = null;
   for (const ep of endpoints) {
     try {
-      const res = await fetch(ep.url, {
-        cache: 'no-store',
-        headers: {
-          'Cache-Control': 'no-cache, no-store, must-revalidate',
-          Pragma: 'no-cache',
-        },
-      });
+      // Use a CORS simple request (no custom Cache-Control/Pragma headers) so raw.githubusercontent.com succeeds without preflight
+      const res = await fetch(ep.url, { cache: 'no-store' });
       if (!res.ok) continue;
       const data = (await res.json()) as VersionPayload;
       if (!data?.version) continue;

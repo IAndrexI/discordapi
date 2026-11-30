@@ -27,6 +27,16 @@ import {
 } from 'lucide-react';
 import type { MatrixRoom, DiscordGuild, MatrixUser, VoiceParticipant } from '../types';
 import { voiceProxy } from '../services/voiceProxy';
+import { matrix } from '../services/matrix';
+
+function isDiscordRoom(room: MatrixRoom): boolean {
+  return Boolean(
+    room.isSynced ||
+      room.syncSource === 'discord' ||
+      room.discordChannelId ||
+      room.serverKind === 'discord'
+  );
+}
 
 export interface ChannelSidebarProps {
   activeGuild: DiscordGuild | null; // null = DMs / Home
@@ -419,10 +429,23 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
               <div className="space-y-0.5">
                 {filteredDMs.map(dm => {
                   const isActive = activeRoomId === dm.id;
-                  const otherUser: MatrixUser | undefined = dm.members.find(
-                    m => !m.userId.includes('discordbot')
-                  );
-                  const presence = otherUser?.presence || 'online';
+                  const myUserId = matrix.getUserId() || '@andrex:local.protutech';
+                  const isDiscord = isDiscordRoom(dm);
+                  const otherUser: MatrixUser | undefined =
+                    dm.members.find(
+                      m =>
+                        m.userId !== myUserId &&
+                        m.userId !== '@andrex:local.protutech' &&
+                        !m.userId.includes('discordbot') &&
+                        (!isDiscord || m.isDiscordBridged || Boolean(m.discordId))
+                    ) ||
+                    dm.members.find(
+                      m =>
+                        m.userId !== myUserId &&
+                        m.userId !== '@andrex:local.protutech' &&
+                        !m.userId.includes('discordbot')
+                    );
+                  const presence = otherUser?.presence || 'offline';
 
                   return (
                     <div
@@ -452,6 +475,15 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                         )}
 
                         <span
+                          title={
+                            presence === 'online'
+                              ? 'Online'
+                              : presence === 'idle'
+                                ? 'Idle'
+                                : presence === 'dnd'
+                                  ? 'Do Not Disturb'
+                                  : 'Offline'
+                          }
                           className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full ring-2 ring-[var(--bg-channels)] ${
                             presence === 'online'
                               ? 'bg-[var(--status-online)]'
@@ -465,10 +497,21 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                       </div>
 
                       <div className="flex-1 min-w-0">
-                        <div className="truncate font-medium">{dm.name}</div>
-                        {dm.topic && (
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="truncate font-medium">{dm.name}</span>
+                          <span
+                            className={`text-[9px] px-1 py-0.2 rounded font-bold uppercase flex-shrink-0 ${
+                              isDiscord
+                                ? 'bg-[#5865F2]/20 text-[#9aa4ff]'
+                                : 'bg-cyan-500/15 text-cyan-300'
+                            }`}
+                          >
+                            {isDiscord ? 'Discord' : 'Protutech'}
+                          </span>
+                        </div>
+                        {(otherUser?.statusMsg || dm.topic) && (
                           <div className="text-[11px] text-[var(--text-muted)] truncate">
-                            {dm.topic}
+                            {otherUser?.statusMsg || dm.topic}
                           </div>
                         )}
                       </div>
@@ -539,11 +582,15 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                         <div className="flex-1 min-w-0">
                           <div className="truncate font-medium flex items-center gap-1.5">
                             <span className="truncate">{gc.name}</span>
-                            {(gc.isSynced || gc.syncSource === 'discord' || gc.discordChannelId) && (
-                              <span className="text-[9px] px-1 py-0.2 rounded bg-indigo-500/20 text-indigo-300 font-bold uppercase flex-shrink-0">
-                                Synced
-                              </span>
-                            )}
+                            <span
+                              className={`text-[9px] px-1 py-0.2 rounded font-bold uppercase flex-shrink-0 ${
+                                isDiscordRoom(gc)
+                                  ? 'bg-[#5865F2]/20 text-[#9aa4ff]'
+                                  : 'bg-cyan-500/15 text-cyan-300'
+                              }`}
+                            >
+                              {isDiscordRoom(gc) ? 'Discord' : 'Protutech'}
+                            </span>
                           </div>
                           <div className="text-[11px] text-[var(--text-muted)]">
                             {Math.max(gc.members.length, 2)} members

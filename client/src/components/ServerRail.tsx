@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, Compass, MessageSquare } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Plus, Compass, MessageSquare, Folder, FolderOpen, FolderPlus, Trash2, Edit3, Palette } from 'lucide-react';
 import type { DiscordGuild, EngineMode } from '../types';
 import { appIconService, DEFAULT_APP_ICON_FALLBACK } from '../services/appIcon';
 
@@ -14,6 +15,36 @@ export interface ServerRailProps {
   onOpenEquicord?: () => void;
   isNativeDiscordView?: boolean;
   onToggleNativeDiscordView?: () => void;
+}
+
+interface ServerFolder {
+  id: string;
+  name: string;
+  color: string;
+  guildIds: string[];
+  collapsed: boolean;
+}
+
+const FOLDERS_STORAGE_KEY = 'protutech_server_folders_v1';
+const FOLDER_COLORS = ['#5865F2', '#06b6d4', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6'];
+
+function loadFolders(): ServerFolder[] {
+  try {
+    const raw = localStorage.getItem(FOLDERS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveFolders(folders: ServerFolder[]): void {
+  try {
+    localStorage.setItem(FOLDERS_STORAGE_KEY, JSON.stringify(folders));
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 function getServerInitials(guild: DiscordGuild): string {
@@ -51,15 +82,203 @@ export const ServerRail: React.FC<ServerRailProps> = ({
   onToggleNativeDiscordView,
 }) => {
   const [appIcon, setAppIcon] = useState(() => appIconService.getIcon());
+  const [folders, setFolders] = useState<ServerFolder[]>(() => loadFolders());
+  const [draggedGuildId, setDraggedGuildId] = useState<string | null>(null);
+  const [dropTargetId, setDropTargetId] = useState<string | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    kind: 'guild' | 'folder';
+    id: string;
+  } | null>(null);
 
   useEffect(() => {
     return appIconService.subscribe(setAppIcon);
   }, []);
 
+  useEffect(() => {
+    if (!contextMenu) return;
+    const close = () => setContextMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setContextMenu(null);
+    };
+    window.addEventListener('mousedown', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [contextMenu]);
+
+  const updateFolders = (updater: (prev: ServerFolder[]) => ServerFolder[]) => {
+    setFolders(prev => {
+      const next = updater(prev).filter(f => f.guildIds.length > 0);
+      saveFolders(next);
+      return next;
+    });
+  };
+
   const visibleGuilds =
     engineMode === 'proprietary'
       ? guilds.filter(g => !isDiscordBridgedGuild(g))
       : guilds;
+
+  const guildById = new Map(visibleGuilds.map(g => [g.id, g]));
+  const folderedGuildIds = new Set(folders.flatMap(f => f.guildIds));
+  const standaloneGuilds = visibleGuilds.filter(g => !folderedGuildIds.has(g.id));
+
+  const createFolderWithGuilds = (guildIds: string[], defaultName = 'Server Folder') => {
+    const unique = [...new Set(guildIds)];
+    if (unique.length === 0) return;
+    updateFolders(prev => {
+      const cleaned = prev.map(f => ({
+        ...f,
+        guildIds: f.guildIds.filter(id => !unique.includes(id)),
+      }));
+      return [
+        ...cleaned,
+        {
+          id: `folder_${Date.now()}`,
+          name: defaultName,
+          color: FOLDER_COLORS[prev.length % FOLDER_COLORS.length],
+          guildIds: unique,
+          collapsed: false,
+        },
+      ];
+    });
+  };
+
+  const moveGuildToFolder = (guildId: string, folderId: string) => {
+    updateFolders(prev =>
+      prev.map(f => {
+        const filtered = f.guildIds.filter(id => id !== guildId);
+        if (f.id === folderId) {
+          return { ...f, guildIds: [...filtered, guildId], collapsed: false };
+        }
+        return { ...f, guildIds: filtered };
+      })
+    );
+  };
+
+  const removeGuildFromFolder = (guildId: string) => {
+    updateFolders(prev =>
+      prev.map(f => ({ ...f, guildIds: f.guildIds.filter(id => id !== guildId) }))
+    );
+  };
+
+  const toggleFolderCollapsed = (folderId: string) => {
+    updateFolders(prev =>
+      prev.map(f => (f.id === folderId ? { ...f, collapsed: !f.collapsed } : f))
+    );
+  };
+
+  const renameFolder = (folderId: string) => {
+    const target = folders.find(f => f.id === folderId);
+    if (!target) return;
+    const nextName = window.prompt('Folder name:', target.name);
+    if (nextName && nextName.trim()) {
+      updateFolders(prev =>
+        prev.map(f => (f.id === folderId ? { ...f, name: nextName.trim() } : f))
+      );
+    }
+  };
+
+  const cycleFolderColor = (folderId: string) => {
+    updateFolders(prev =>
+      prev.map(f => {
+        if (f.id !== folderId) return f;
+        const idx = FOLDER_COLORS.indexOf(f.color);
+        return { ...f, color: FOLDER_COLORS[(idx + 1) % FOLDER_COLORS.length] };
+      })
+    );
+  };
+
+  const ungroupFolder = (folderId: string) => {
+    updateFolders(prev => prev.filter(f => f.id !== folderId));
+  };
+
+  const renderGuildButton = (guild: DiscordGuild) => {
+    const isActive = activeGuildId === guild.id;
+    const initials = getServerInitials(guild);
+    const isDropTarget = dropTargetId === guild.id && draggedGuildId !== guild.id;
+
+    return (
+      <div
+        key={guild.id}
+        className="relative group flex items-center justify-center w-full flex-shrink-0"
+        draggable
+        onDragStart={e => {
+          setDraggedGuildId(guild.id);
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', guild.id);
+        }}
+        onDragOver={e => {
+          if (draggedGuildId && draggedGuildId !== guild.id) {
+            e.preventDefault();
+            setDropTargetId(guild.id);
+          }
+        }}
+        onDragLeave={() => {
+          if (dropTargetId === guild.id) setDropTargetId(null);
+        }}
+        onDrop={e => {
+          e.preventDefault();
+          setDropTargetId(null);
+          const sourceId = draggedGuildId || e.dataTransfer.getData('text/plain');
+          setDraggedGuildId(null);
+          if (!sourceId || sourceId === guild.id) return;
+          const existingFolder = folders.find(f => f.guildIds.includes(guild.id));
+          if (existingFolder) {
+            moveGuildToFolder(sourceId, existingFolder.id);
+          } else {
+            createFolderWithGuilds([guild.id, sourceId], `${guild.name.slice(0, 14)} Folder`);
+          }
+        }}
+        onDragEnd={() => {
+          setDraggedGuildId(null);
+          setDropTargetId(null);
+        }}
+        onContextMenu={e => {
+          e.preventDefault();
+          setContextMenu({ x: e.clientX, y: e.clientY, kind: 'guild', id: guild.id });
+        }}
+      >
+        {/* Left Active / Hover Pill */}
+        <div
+          className={`absolute left-0 w-1 bg-[var(--accent-cyan)] rounded-r-full transition-all duration-200 ${
+            isActive
+              ? 'h-8'
+              : 'h-2 scale-0 group-hover:scale-100 group-hover:h-4'
+          }`}
+        />
+
+        <button
+          type="button"
+          onClick={() => onSelectGuild(guild.id)}
+          aria-label={guild.name}
+          aria-current={isActive ? 'page' : undefined}
+          className={`w-11 h-11 flex items-center justify-center font-semibold text-sm transition-all duration-200 overflow-hidden cursor-pointer ${
+            isDropTarget
+              ? 'ring-2 ring-cyan-400 scale-105 rounded-[14px]'
+              : isActive
+                ? 'bg-[var(--discord-blurple)] text-white rounded-[14px]'
+                : 'bg-[var(--bg-card)] text-[var(--text-normal)] rounded-[22px] hover:rounded-[14px] hover:bg-[var(--discord-blurple)] hover:text-white'
+          }`}
+          title={`${guild.name} (Drag onto another server or right-click to group)`}
+        >
+          {guild.iconUrl ? (
+            <img
+              src={guild.iconUrl}
+              alt={guild.name}
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            <span>{initials || 'S'}</span>
+          )}
+        </button>
+      </div>
+    );
+  };
 
   return (
     <aside
@@ -109,48 +328,124 @@ export const ServerRail: React.FC<ServerRailProps> = ({
       {/* Divider */}
       <div className="w-8 h-[2px] bg-[var(--border-subtle)] rounded-full mb-2 flex-shrink-0" />
 
-      {/* Server Icons List */}
+      {/* Server Icons & Folders List */}
       <div className="w-full flex flex-col items-center gap-2">
-        {visibleGuilds.map(guild => {
-          const isActive = activeGuildId === guild.id;
-          const initials = getServerInitials(guild);
+        {/* Standalone Servers */}
+        {standaloneGuilds.map(guild => renderGuildButton(guild))}
+
+        {/* Server Folders */}
+        {folders.map(folder => {
+          const folderGuilds = folder.guildIds
+            .map(id => guildById.get(id))
+            .filter((g): g is DiscordGuild => Boolean(g));
+          if (folderGuilds.length === 0) return null;
+          const hasActiveChild = folderGuilds.some(g => g.id === activeGuildId);
+          const isFolderDropTarget = dropTargetId === folder.id;
+
+          if (folder.collapsed) {
+            return (
+              <div
+                key={folder.id}
+                className="relative group flex items-center justify-center w-full flex-shrink-0"
+                onDragOver={e => {
+                  if (draggedGuildId) {
+                    e.preventDefault();
+                    setDropTargetId(folder.id);
+                  }
+                }}
+                onDragLeave={() => {
+                  if (dropTargetId === folder.id) setDropTargetId(null);
+                }}
+                onDrop={e => {
+                  e.preventDefault();
+                  setDropTargetId(null);
+                  const sourceId = draggedGuildId || e.dataTransfer.getData('text/plain');
+                  setDraggedGuildId(null);
+                  if (sourceId) moveGuildToFolder(sourceId, folder.id);
+                }}
+                onContextMenu={e => {
+                  e.preventDefault();
+                  setContextMenu({ x: e.clientX, y: e.clientY, kind: 'folder', id: folder.id });
+                }}
+              >
+                <div
+                  className={`absolute left-0 w-1 rounded-r-full transition-all duration-200 ${
+                    hasActiveChild
+                      ? 'h-8 bg-[var(--accent-cyan)]'
+                      : 'h-2 scale-0 group-hover:scale-100 group-hover:h-4 bg-white/70'
+                  }`}
+                />
+                <button
+                  type="button"
+                  onClick={() => toggleFolderCollapsed(folder.id)}
+                  aria-label={`Expand folder ${folder.name}`}
+                  title={`${folder.name} (${folderGuilds.length} servers) — click to expand, right-click to edit`}
+                  style={{ backgroundColor: `${folder.color}33`, borderColor: `${folder.color}66` }}
+                  className={`w-11 h-11 p-1.5 rounded-[16px] border grid grid-cols-2 gap-0.5 items-center justify-center cursor-pointer transition-all hover:rounded-[12px] ${
+                    isFolderDropTarget ? 'ring-2 ring-cyan-400 scale-105' : ''
+                  }`}
+                >
+                  {folderGuilds.slice(0, 4).map(g =>
+                    g.iconUrl ? (
+                      <img
+                        key={g.id}
+                        src={g.iconUrl}
+                        alt={g.name}
+                        className="w-3.5 h-3.5 rounded-full object-cover"
+                      />
+                    ) : (
+                      <span
+                        key={g.id}
+                        className="w-3.5 h-3.5 rounded-full bg-[var(--bg-card)] text-[7px] font-bold text-white flex items-center justify-center"
+                      >
+                        {getServerInitials(g).slice(0, 1)}
+                      </span>
+                    )
+                  )}
+                </button>
+              </div>
+            );
+          }
 
           return (
             <div
-              key={guild.id}
-              className="relative group flex items-center justify-center w-full flex-shrink-0"
+              key={folder.id}
+              style={{ backgroundColor: `${folder.color}22`, borderColor: `${folder.color}44` }}
+              className={`w-[54px] rounded-2xl border py-1.5 flex flex-col items-center gap-2 transition-all ${
+                isFolderDropTarget ? 'ring-2 ring-cyan-400' : ''
+              }`}
+              onDragOver={e => {
+                if (draggedGuildId) {
+                  e.preventDefault();
+                  setDropTargetId(folder.id);
+                }
+              }}
+              onDragLeave={() => {
+                if (dropTargetId === folder.id) setDropTargetId(null);
+              }}
+              onDrop={e => {
+                e.preventDefault();
+                setDropTargetId(null);
+                const sourceId = draggedGuildId || e.dataTransfer.getData('text/plain');
+                setDraggedGuildId(null);
+                if (sourceId) moveGuildToFolder(sourceId, folder.id);
+              }}
+              onContextMenu={e => {
+                e.preventDefault();
+                setContextMenu({ x: e.clientX, y: e.clientY, kind: 'folder', id: folder.id });
+              }}
             >
-              {/* Left Active / Hover Pill */}
-              <div
-                className={`absolute left-0 w-1 bg-[var(--accent-cyan)] rounded-r-full transition-all duration-200 ${
-                  isActive
-                    ? 'h-8'
-                    : 'h-2 scale-0 group-hover:scale-100 group-hover:h-4'
-                }`}
-              />
-
               <button
                 type="button"
-                onClick={() => onSelectGuild(guild.id)}
-                aria-label={guild.name}
-                aria-current={isActive ? 'page' : undefined}
-                className={`w-11 h-11 flex items-center justify-center font-semibold text-sm transition-all duration-200 overflow-hidden cursor-pointer ${
-                  isActive
-                    ? 'bg-[var(--discord-blurple)] text-white rounded-[14px]'
-                    : 'bg-[var(--bg-card)] text-[var(--text-normal)] rounded-[22px] hover:rounded-[14px] hover:bg-[var(--discord-blurple)] hover:text-white'
-                }`}
-                title={guild.name}
+                onClick={() => toggleFolderCollapsed(folder.id)}
+                aria-label={`Collapse folder ${folder.name}`}
+                title={`${folder.name} — click to collapse, right-click to rename/ungroup`}
+                style={{ color: folder.color }}
+                className="w-9 h-7 rounded-lg hover:bg-white/10 flex items-center justify-center cursor-pointer transition-colors"
               >
-                {guild.iconUrl ? (
-                  <img
-                    src={guild.iconUrl}
-                    alt={guild.name}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <span>{initials || 'S'}</span>
-                )}
+                <FolderOpen className="w-4 h-4" />
               </button>
+              {folderGuilds.map(g => renderGuildButton(g))}
             </div>
           );
         })}
@@ -186,25 +481,123 @@ export const ServerRail: React.FC<ServerRailProps> = ({
           <>
             <div className="w-7 h-px bg-[var(--border-subtle)] my-1 flex-shrink-0" />
             <div className="relative group flex items-center justify-center w-full pb-2 flex-shrink-0">
-            <button
-              type="button"
-              onClick={onToggleNativeDiscordView}
-              aria-label="Native Discord Client"
-              aria-pressed={isNativeDiscordView}
-              data-testid="rail-native-discord-btn"
-              className={`w-11 h-11 flex items-center justify-center transition-all duration-200 cursor-pointer ${
-                isNativeDiscordView
-                  ? 'bg-[var(--discord-blurple)] text-white rounded-[14px] shadow-lg'
-                  : 'bg-[var(--bg-card)] text-[var(--discord-blurple)] rounded-[22px] hover:rounded-[14px] hover:bg-[var(--discord-blurple)] hover:text-white'
-              }`}
-              title="Native Discord Client (Vesktop / Equicord Mode)"
-            >
-              <MessageSquare className="w-5 h-5" />
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={onToggleNativeDiscordView}
+                aria-label="Native Discord Client"
+                aria-pressed={isNativeDiscordView}
+                data-testid="rail-native-discord-btn"
+                className={`w-11 h-11 flex items-center justify-center transition-all duration-200 cursor-pointer ${
+                  isNativeDiscordView
+                    ? 'bg-[var(--discord-blurple)] text-white rounded-[14px] shadow-lg'
+                    : 'bg-[var(--bg-card)] text-[var(--discord-blurple)] rounded-[22px] hover:rounded-[14px] hover:bg-[var(--discord-blurple)] hover:text-white'
+                }`}
+                title="Native Discord Client (Vesktop / Equicord Mode)"
+              >
+                <MessageSquare className="w-5 h-5" />
+              </button>
+            </div>
           </>
         )}
       </div>
+
+      {/* Right-Click Context Menu for Server Folders */}
+      {contextMenu &&
+        createPortal(
+          <div
+            style={{
+              position: 'fixed',
+              left: Math.min(contextMenu.x, window.innerWidth - 220),
+              top: Math.min(contextMenu.y, window.innerHeight - 220),
+            }}
+            onMouseDown={e => e.stopPropagation()}
+            className="z-[9999] w-52 rounded-xl bg-[#11131a] border border-white/15 shadow-2xl p-1.5 text-xs text-white space-y-0.5"
+          >
+            {contextMenu.kind === 'guild' ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const g = guildById.get(contextMenu.id);
+                    const name = window.prompt('New folder name:', g ? `${g.name} Group` : 'Server Folder');
+                    if (name && name.trim()) {
+                      createFolderWithGuilds([contextMenu.id], name.trim());
+                    }
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg hover:bg-[var(--discord-blurple)] flex items-center gap-2 text-left cursor-pointer"
+                >
+                  <FolderPlus className="w-3.5 h-3.5" />
+                  <span>Group into New Folder</span>
+                </button>
+                {folders.map(f => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => {
+                      moveGuildToFolder(contextMenu.id, f.id);
+                      setContextMenu(null);
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-lg hover:bg-white/10 flex items-center gap-2 text-left cursor-pointer"
+                  >
+                    <Folder className="w-3.5 h-3.5" style={{ color: f.color }} />
+                    <span className="truncate">Move to {f.name}</span>
+                  </button>
+                ))}
+                {folderedGuildIds.has(contextMenu.id) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      removeGuildFromFolder(contextMenu.id);
+                      setContextMenu(null);
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-lg hover:bg-rose-500/20 text-rose-300 flex items-center gap-2 text-left cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Remove from Folder</span>
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    renameFolder(contextMenu.id);
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg hover:bg-white/10 flex items-center gap-2 text-left cursor-pointer"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  <span>Rename Folder</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    cycleFolderColor(contextMenu.id);
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg hover:bg-white/10 flex items-center gap-2 text-left cursor-pointer"
+                >
+                  <Palette className="w-3.5 h-3.5" />
+                  <span>Change Folder Color</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    ungroupFolder(contextMenu.id);
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg hover:bg-rose-500/20 text-rose-300 flex items-center gap-2 text-left cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Ungroup Folder</span>
+                </button>
+              </>
+            )}
+          </div>,
+          document.body
+        )}
     </aside>
   );
 };

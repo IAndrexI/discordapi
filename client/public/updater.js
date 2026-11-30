@@ -38,10 +38,7 @@
     ];
     for (let i = 0; i < endpoints.length; i++) {
       try {
-        const res = await fetch(endpoints[i], {
-          cache: 'no-store',
-          headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' }
-        });
+        const res = await fetch(endpoints[i], { cache: 'no-store' });
         if (!res.ok) continue;
         const data = await res.json();
         if (!data || !data.buildTime) continue;

@@ -98,6 +98,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
     customStatusText: '',
     customStatusEmoji: '',
   };
+  const friendPresenceMap = new Map(); // discordUserId -> { presence, statusMsg }
   const voiceStatesByChannel = new Map();
 
   function normalizePresenceStatus(raw) {
@@ -139,19 +140,24 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
     }
   }
 
-  function applyFriendDiscordPresence(discordUserId, rawStatus, activities) {
+  function applyFriendDiscordPresence(discordUserId, rawStatus, activities, shouldBroadcast = true) {
     if (!discordUserId) return;
+    const key = String(discordUserId);
     const mappedStatus = normalizePresenceStatus(rawStatus);
     const customAct = Array.isArray(activities) ? activities.find((a) => a && a.type === 4) : null;
     const statusMsg = customAct
       ? [customAct.emoji?.name, customAct.state].filter(Boolean).join(' ').trim()
       : undefined;
-    const targetMxid = `@dc_${discordUserId}:discord.bridge`;
+    friendPresenceMap.set(key, {
+      presence: mappedStatus,
+      statusMsg: statusMsg !== undefined ? statusMsg : friendPresenceMap.get(key)?.statusMsg,
+    });
+    const targetMxid = `@dc_${key}:discord.bridge`;
     let changed = false;
     for (const room of store.db.rooms || []) {
       if (!Array.isArray(room.members)) continue;
       for (const m of room.members) {
-        if (String(m.discordId || '') === String(discordUserId) || m.userId === targetMxid) {
+        if (String(m.discordId || '') === key || m.userId === targetMxid) {
           if (m.presence !== mappedStatus) {
             m.presence = mappedStatus;
             changed = true;
@@ -163,7 +169,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
         }
       }
     }
-    if (changed) {
+    if (changed && shouldBroadcast) {
       broadcastEvent('presence', {
         userId: targetMxid,
         presence: mappedStatus,
@@ -345,16 +351,20 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       : primary?.avatar
         ? `https://cdn.discordapp.com/avatars/${primary.id}/${primary.avatar}.png`
         : undefined;
-    const mappedMembers = recipients.map((u) => ({
-      userId: `@dc_${u.id}:discord.bridge`,
-      displayName: String(u.global_name || u.username || 'Discord User'),
-      avatarUrl: u.avatar ? `https://cdn.discordapp.com/avatars/${u.id}/${u.avatar}.png` : undefined,
-      presence: 'online',
-      discordId: String(u.id),
-      isDiscordBridged: true,
-      hasProtutechApp: false,
-    }));
-    const lastTs = dm.last_message_id ? snowflakeToMs(dm.last_message_id) : Date.now();
+    const mappedMembers = recipients.map((u) => {
+      const cachedP = friendPresenceMap.get(String(u.id));
+      return {
+        userId: `@dc_${u.id}:discord.bridge`,
+        displayName: String(u.global_name || u.username || 'Discord User'),
+        avatarUrl: u.avatar ? `https://cdn.discordapp.com/avatars/${u.id}/${u.avatar}.png` : undefined,
+        presence: cachedP?.presence || 'offline',
+        statusMsg: cachedP?.statusMsg,
+        discordId: String(u.id),
+        isDiscordBridged: true,
+        hasProtutechApp: false,
+      };
+    });
+    const lastTs = dm.last_message_id ? snowflakeToMs(dm.last_message_id) : 0;
     const roomId = `!dc_dm_${dm.id}:discord.bridge`;
     const existingDm = store.db.rooms.find(
       (r) => r.id === roomId || r.discordChannelId === String(dm.id)
@@ -438,14 +448,17 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       });
 
       // Sync friends' & DM contacts' real Discord presences from Gateway READY
+      // Anyone NOT present in Discord's active presence list is offline
       const readyPresences = [
         ...(Array.isArray(d.presences) ? d.presences : []),
         ...(Array.isArray(d.merged_presences?.friends) ? d.merged_presences.friends : []),
       ];
       for (const p of readyPresences) {
         const uid = p?.user?.id || p?.user_id;
-        if (uid) applyFriendDiscordPresence(uid, p.status, p.activities);
+        if (uid) applyFriendDiscordPresence(uid, p.status, p.activities, false);
       }
+      store.save();
+      broadcastEvent('rooms_updated', { source: 'gateway_presences' });
 
       broadcastEvent('discord_status', getStatus());
       return;
@@ -931,6 +944,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
     normalizeDiscordMessage,
     sendVoiceStateUpdate,
     updateDiscordPresence,
+    getFriendPresence: (discordUserId) => friendPresenceMap.get(String(discordUserId)) || null,
     getVoiceStatesForChannel: (channelId) =>
       Array.from((voiceStatesByChannel.get(String(channelId)) || new Map()).values()),
   };

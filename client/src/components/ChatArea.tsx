@@ -1242,6 +1242,24 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           <span className="font-semibold text-[var(--text-header)] text-[15px] truncate">
             {room.name}
           </span>
+          {room.isSynced ||
+          room.syncSource === 'discord' ||
+          room.discordChannelId ||
+          room.serverKind === 'discord' ? (
+            <span
+              className="text-[10px] px-1.5 py-0.5 rounded-full bg-[#5865F2]/20 text-[#9aa4ff] border border-[#5865F2]/35 font-bold uppercase tracking-wide flex-shrink-0"
+              title="Synced Discord Conversation"
+            >
+              Discord
+            </span>
+          ) : (
+            <span
+              className="text-[10px] px-1.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-bold uppercase tracking-wide flex-shrink-0"
+              title="Protutech Exclusive Native Conversation"
+            >
+              Protutech Exclusive
+            </span>
+          )}
           {room.topic && (
             <>
               <div className="w-[1px] h-5 bg-[var(--border-subtle)] mx-1 flex-shrink-0 hidden sm:block" />

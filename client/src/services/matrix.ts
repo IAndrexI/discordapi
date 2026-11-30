@@ -2494,6 +2494,17 @@ export class MatrixClientService {
             vencord.playSound('ping');
           }
           this.upsertCachedMessage(payload.roomId, msg);
+          const cachedRoom = this.roomsCache.get(payload.roomId);
+          if (cachedRoom && msg.timestamp > (cachedRoom.lastMessageTimestamp || 0)) {
+            cachedRoom.lastMessageTimestamp = msg.timestamp;
+            this.persistRoomsCache();
+            this.roomsUpdatedListeners.forEach((cb) =>
+              cb({
+                rooms: Array.from(this.roomsCache.values()),
+                guilds: Array.from(this.guildsCache.values()),
+              })
+            );
+          }
           this.persistMessagesCache();
           this.messageListeners.forEach((cb) => cb(payload.roomId!, msg));
         } catch {
