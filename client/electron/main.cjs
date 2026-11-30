@@ -225,6 +225,41 @@ function saveDesktopPrefs(next) {
   return merged;
 }
 
+function compareSemverMain(a, b) {
+  const pa = String(a || '0.0.0').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+  const pb = String(b || '0.0.0').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    const diff = (pa[i] || 0) - (pb[i] || 0);
+    if (diff > 0) return 1;
+    if (diff < 0) return -1;
+  }
+  return 0;
+}
+
+function getValidOtaIndexPath() {
+  try {
+    const otaDir = path.join(app.getPath('userData'), 'ota-dist');
+    const otaIndex = path.join(otaDir, 'index.html');
+    const otaVersionPath = path.join(otaDir, 'version.json');
+    const otaAssetsDir = path.join(otaDir, 'assets');
+    if (!fs.existsSync(otaIndex) || !fs.existsSync(otaVersionPath) || !fs.existsSync(otaAssetsDir)) {
+      return null;
+    }
+    const assetFiles = fs.readdirSync(otaAssetsDir);
+    if (!assetFiles.some(f => f.endsWith('.js'))) {
+      return null;
+    }
+    const otaVer = JSON.parse(fs.readFileSync(otaVersionPath, 'utf8'))?.version;
+    const bundledVer = app.getVersion();
+    if (otaVer && compareSemverMain(otaVer, bundledVer) > 0) {
+      return otaIndex;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 function createWindow() {
   const iconPath = path.join(__dirname, 'icon.png');
   const initialBounds = resolveInitialBounds();
@@ -251,11 +286,11 @@ function createWindow() {
     },
   });
 
-  const otaIndex = path.join(app.getPath('userData'), 'ota-dist', 'index.html');
+  const otaIndex = getValidOtaIndexPath();
   const distIndex = path.join(__dirname, '../dist/index.html');
   if (process.env.VITE_DEV_SERVER_URL) {
     mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL);
-  } else if (fs.existsSync(otaIndex)) {
+  } else if (otaIndex) {
     mainWindow.loadFile(otaIndex);
   } else if (fs.existsSync(distIndex)) {
     mainWindow.loadFile(distIndex);
@@ -759,38 +794,58 @@ ipcMain.handle('open-shared-browser', (_, targetUrl) => {
 async function applyOtaBundleUpdate() {
   try {
     const vRes = await fetch(`https://chat.protutech.vip/version.json?_t=${Date.now()}`, { cache: 'no-store' });
-    if (!vRes.ok) return { ok: false };
+    if (!vRes.ok) return { ok: false, error: `Version check failed (HTTP ${vRes.status})` };
     const vData = await vRes.json();
-    if (!vData?.version) return { ok: false };
+    if (!vData?.version) return { ok: false, error: 'Invalid version.json from server' };
 
     const htmlRes = await fetch(`https://chat.protutech.vip/chat/index.html?_t=${Date.now()}`, { cache: 'no-store' });
-    if (!htmlRes.ok) return { ok: false };
+    if (!htmlRes.ok) return { ok: false, error: `Bundle HTML failed (HTTP ${htmlRes.status})` };
     let html = await htmlRes.text();
-    if (!html.includes('<div id="root">')) return { ok: false };
+    if (!html.includes('<div id="root">')) return { ok: false, error: 'Invalid index.html from server' };
+
+    // Match ./assets/..., /chat/assets/..., or /assets/...
+    const assetMatches = [...html.matchAll(/(?:src|href)=["'](?:\.\/|\/chat\/|\/)?assets\/([^"']+)["']/g)];
+    const uniqueAssets = [...new Set(assetMatches.map(m => m[1]))];
+    if (uniqueAssets.length === 0 || !uniqueAssets.some(f => f.endsWith('.js'))) {
+      return { ok: false, error: 'No JS bundle assets found in remote index.html' };
+    }
 
     const otaDir = path.join(app.getPath('userData'), 'ota-dist');
-    const assetsDir = path.join(otaDir, 'assets');
-    fs.mkdirSync(assetsDir, { recursive: true });
+    const stagingDir = path.join(app.getPath('userData'), `ota-staging-${Date.now()}`);
+    const stagingAssets = path.join(stagingDir, 'assets');
+    fs.mkdirSync(stagingAssets, { recursive: true });
 
-    const assetMatches = [...html.matchAll(/(?:src|href)=["']\/chat\/assets\/([^"']+)["']/g)];
-    for (const m of assetMatches) {
-      const fileName = m[1];
+    for (const fileName of uniqueAssets) {
       const aRes = await fetch(`https://chat.protutech.vip/chat/assets/${fileName}`, { cache: 'no-store' });
-      if (!aRes.ok) return { ok: false };
+      if (!aRes.ok) {
+        fs.rmSync(stagingDir, { recursive: true, force: true });
+        return { ok: false, error: `Failed to download asset ${fileName} (HTTP ${aRes.status})` };
+      }
       const buf = Buffer.from(await aRes.arrayBuffer());
-      fs.writeFileSync(path.join(assetsDir, fileName), buf);
+      fs.writeFileSync(path.join(stagingAssets, fileName), buf);
     }
 
-    html = html.replace(/(src|href)=["']\/chat\/assets\//g, '$1="./assets/');
-    fs.writeFileSync(path.join(otaDir, 'index.html'), html, 'utf8');
-    fs.writeFileSync(path.join(otaDir, 'version.json'), JSON.stringify(vData, null, 2), 'utf8');
+    // Also copy local icon.png if available
+    const localIcon = path.join(__dirname, 'icon.png');
+    if (fs.existsSync(localIcon)) {
+      fs.copyFileSync(localIcon, path.join(stagingDir, 'icon.png'));
+    }
+
+    html = html.replace(/(src|href)=["'](?:\.\/|\/chat\/|\/)?assets\//g, '$1="./assets/');
+    fs.writeFileSync(path.join(stagingDir, 'index.html'), html, 'utf8');
+    fs.writeFileSync(path.join(stagingDir, 'version.json'), JSON.stringify(vData, null, 2), 'utf8');
+
+    // Atomic swap staging -> ota-dist
+    fs.rmSync(otaDir, { recursive: true, force: true });
+    fs.renameSync(stagingDir, otaDir);
 
     if (mainWindow && !mainWindow.isDestroyed()) {
+      await mainWindow.webContents.session.clearCache();
       await mainWindow.loadFile(path.join(otaDir, 'index.html'));
     }
-    return { ok: true, mode: 'ota', version: vData.version };
-  } catch {
-    return { ok: false };
+    return { ok: true, mode: 'ota', version: vData.version, assetCount: uniqueAssets.length };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'OTA update failed' };
   }
 }
 

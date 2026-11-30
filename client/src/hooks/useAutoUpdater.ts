@@ -113,14 +113,14 @@ export function useAutoUpdater() {
 
     const checkVersion = async () => {
       const data = await fetchLatestVersionPayload();
-      if (!data || !data.buildTime || isDisposed) return;
+      if (!data || !data.version || isDisposed) return;
 
-      if (initialBuildTimeRef.current === null) {
+      const effective = getEffectiveAppVersion();
+      if (initialBuildTimeRef.current === null && data.buildTime) {
         initialBuildTimeRef.current = data.buildTime;
-        return;
       }
 
-      if (data.buildTime > initialBuildTimeRef.current && !isDisposed) {
+      if (compareSemver(data.version, effective) > 0 && !isDisposed) {
         setUpdateAvailable(true);
         setNewVersion(data.version);
       }
@@ -221,7 +221,7 @@ export function useAutoUpdater() {
   }, []);
 
   return {
-    currentVersion: CURRENT_APP_VERSION,
+    currentVersion: getEffectiveAppVersion(),
     autoUpdaterEnabled,
     setAutoUpdaterEnabled,
     updateAvailable,
