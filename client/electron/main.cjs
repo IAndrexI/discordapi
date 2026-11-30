@@ -895,24 +895,78 @@ ipcMain.handle('check-for-updates', async () => {
   }
 });
 
-// Instant OTA Bundle Updater (checks GitHub + applies bundle from server) + Full PE Installer Fallback
+function getCurrentEffectiveVersion() {
+  let effective = app.getVersion() || '1.0.0';
+  try {
+    const otaVerPath = path.join(app.getPath('userData'), 'ota-dist', 'version.json');
+    if (fs.existsSync(otaVerPath)) {
+      const otaData = JSON.parse(fs.readFileSync(otaVerPath, 'utf8'));
+      if (otaData?.version && compareSemverMain(otaData.version, effective) > 0) {
+        effective = String(otaData.version).replace(/^v/i, '');
+      }
+    }
+  } catch {
+    // Ignore
+  }
+  return effective;
+}
+
+// Instant OTA Bundle Updater (pulls directly from GitHub /ota-bundle first, never downgrades!)
 async function applyOtaBundleUpdate() {
   try {
-    const ghLatest = await fetchLatestVersionFromGithub();
-    const vRes = await fetch(`https://chat.protutech.vip/version.json?_t=${Date.now()}`, { cache: 'no-store' });
-    if (!vRes.ok) return { ok: false, error: `Version check failed (HTTP ${vRes.status})` };
-    const vData = await vRes.json();
-    if (!vData?.version) return { ok: false, error: 'Invalid version.json from server' };
+    const currentEffective = getCurrentEffectiveVersion();
+    const otaSources = [
+      {
+        name: 'github',
+        versionUrl: `https://raw.githubusercontent.com/${GITHUB_REPO}/main/ota-bundle/version.json`,
+        htmlUrl: `https://raw.githubusercontent.com/${GITHUB_REPO}/main/ota-bundle/index.html`,
+        assetsBaseUrl: `https://raw.githubusercontent.com/${GITHUB_REPO}/main/ota-bundle/assets`,
+      },
+      {
+        name: 'server',
+        versionUrl: 'https://chat.protutech.vip/version.json',
+        htmlUrl: 'https://chat.protutech.vip/chat/index.html',
+        assetsBaseUrl: 'https://chat.protutech.vip/chat/assets',
+      },
+    ];
 
-    // If GitHub has a newer version than the Proxmox OTA mirror, let the full installer fallback check GitHub Releases first
-    if (ghLatest?.version && compareSemverMain(ghLatest.version, vData.version) > 0 && ghLatest.downloadUrl) {
-      return { ok: false, error: `Newer GitHub release v${ghLatest.version} available` };
+    let bestSource = null;
+    let bestVersionData = null;
+
+    for (const src of otaSources) {
+      try {
+        const vRes = await fetch(`${src.versionUrl}?_t=${Date.now()}`, { cache: 'no-store' });
+        if (!vRes.ok) continue;
+        const vData = await vRes.json();
+        if (!vData?.version) continue;
+        const cleanVer = String(vData.version).replace(/^v/i, '');
+        if (!bestVersionData || compareSemverMain(cleanVer, bestVersionData.version) > 0) {
+          bestSource = src;
+          bestVersionData = { ...vData, version: cleanVer };
+        }
+      } catch {
+        // Try next OTA mirror
+      }
     }
 
-    const htmlRes = await fetch(`https://chat.protutech.vip/chat/index.html?_t=${Date.now()}`, { cache: 'no-store' });
-    if (!htmlRes.ok) return { ok: false, error: `Bundle HTML failed (HTTP ${htmlRes.status})` };
+    if (!bestSource || !bestVersionData?.version) {
+      return { ok: false, error: 'Could not reach GitHub or update server for OTA bundle.' };
+    }
+
+    // Strict anti-downgrade guard: NEVER revert to an older or identical version
+    if (compareSemverMain(bestVersionData.version, currentEffective) <= 0) {
+      return {
+        ok: true,
+        alreadyUpToDate: true,
+        mode: 'up-to-date',
+        version: currentEffective,
+      };
+    }
+
+    const htmlRes = await fetch(`${bestSource.htmlUrl}?_t=${Date.now()}`, { cache: 'no-store' });
+    if (!htmlRes.ok) return { ok: false, error: `Bundle HTML failed from ${bestSource.name} (HTTP ${htmlRes.status})` };
     let html = await htmlRes.text();
-    if (!html.includes('<div id="root">')) return { ok: false, error: 'Invalid index.html from server' };
+    if (!html.includes('<div id="root">')) return { ok: false, error: `Invalid index.html from ${bestSource.name}` };
 
     // Match ./assets/..., /chat/assets/..., or /assets/...
     const assetMatches = [...html.matchAll(/(?:src|href)=["'](?:\.\/|\/chat\/|\/)?assets\/([^"']+)["']/g)];
@@ -927,10 +981,10 @@ async function applyOtaBundleUpdate() {
     fs.mkdirSync(stagingAssets, { recursive: true });
 
     for (const fileName of uniqueAssets) {
-      const aRes = await fetch(`https://chat.protutech.vip/chat/assets/${fileName}`, { cache: 'no-store' });
+      const aRes = await fetch(`${bestSource.assetsBaseUrl}/${fileName}`, { cache: 'no-store' });
       if (!aRes.ok) {
         fs.rmSync(stagingDir, { recursive: true, force: true });
-        return { ok: false, error: `Failed to download asset ${fileName} (HTTP ${aRes.status})` };
+        return { ok: false, error: `Failed to download asset ${fileName} from ${bestSource.name} (HTTP ${aRes.status})` };
       }
       const buf = Buffer.from(await aRes.arrayBuffer());
       fs.writeFileSync(path.join(stagingAssets, fileName), buf);
@@ -944,7 +998,7 @@ async function applyOtaBundleUpdate() {
 
     html = html.replace(/(src|href)=["'](?:\.\/|\/chat\/|\/)?assets\//g, '$1="./assets/');
     fs.writeFileSync(path.join(stagingDir, 'index.html'), html, 'utf8');
-    fs.writeFileSync(path.join(stagingDir, 'version.json'), JSON.stringify(vData, null, 2), 'utf8');
+    fs.writeFileSync(path.join(stagingDir, 'version.json'), JSON.stringify(bestVersionData, null, 2), 'utf8');
 
     // Atomic swap staging -> ota-dist
     fs.rmSync(otaDir, { recursive: true, force: true });
@@ -954,7 +1008,13 @@ async function applyOtaBundleUpdate() {
       await mainWindow.webContents.session.clearCache();
       await mainWindow.loadFile(path.join(otaDir, 'index.html'));
     }
-    return { ok: true, mode: 'ota', version: vData.version, assetCount: uniqueAssets.length };
+    return {
+      ok: true,
+      mode: 'ota',
+      source: bestSource.name,
+      version: bestVersionData.version,
+      assetCount: uniqueAssets.length,
+    };
   } catch (err) {
     return { ok: false, error: err?.message || 'OTA update failed' };
   }
@@ -962,20 +1022,33 @@ async function applyOtaBundleUpdate() {
 
 ipcMain.handle('download-and-install-update', async (_, downloadUrl) => {
   try {
-    // 1. Try instant OTA bundle update first (updates UI immediately without 100MB download)
+    // 1. Try instant OTA bundle update first (GitHub /ota-bundle primary, never downgrades)
     const otaRes = await applyOtaBundleUpdate();
     if (otaRes.ok) return otaRes;
 
-    // 2. Fallback: download full PE-verified Windows Setup / Portable .exe (GitHub Releases first, then Proxmox mirror)
+    // 2. Fallback: download full PE-verified Windows Setup / Portable .exe (GitHub Releases only unless Proxmox is newer)
     const { spawn } = require('child_process');
+    const currentEffective = getCurrentEffectiveVersion();
     const portableExe = process.env.PORTABLE_EXECUTABLE_FILE || '';
     const isPortable = Boolean(portableExe && fs.existsSync(portableExe));
     const fileName = isPortable ? 'ProtutechChat-Portable.exe' : 'ProtutechChat-Setup.exe';
     const candidateUrls = [
       downloadUrl,
       `https://github.com/${GITHUB_REPO}/releases/latest/download/${fileName}`,
-      `https://chat.protutech.vip/downloads/${fileName}`,
     ].filter(Boolean);
+
+    // Only include Proxmox mirror if Proxmox is actually newer than the installed version
+    try {
+      const srvRes = await fetch(`https://chat.protutech.vip/version.json?_t=${Date.now()}`, { cache: 'no-store' });
+      if (srvRes.ok) {
+        const srvData = await srvRes.json();
+        if (srvData?.version && compareSemverMain(srvData.version, currentEffective) > 0) {
+          candidateUrls.push(`https://chat.protutech.vip/downloads/${fileName}`);
+        }
+      }
+    } catch {
+      // Ignore
+    }
 
     let buffer = null;
     let lastStatus = 0;

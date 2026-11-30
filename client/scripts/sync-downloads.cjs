@@ -54,4 +54,28 @@ const versionManifest = {
 
 fs.writeFileSync(path.join(downloadsDir, 'version.json'), JSON.stringify(versionManifest, null, 2));
 console.log('✅ Generated downloads/version.json manifest.');
+
+// Also publish lightweight GitHub OTA UI bundle (<2MB) to repo root /ota-bundle so desktop OTA updates directly from GitHub
+const clientDistDir = path.resolve(__dirname, '..', 'dist');
+const otaBundleDir = path.resolve(__dirname, '..', '..', 'ota-bundle');
+if (fs.existsSync(path.join(clientDistDir, 'index.html')) && fs.existsSync(path.join(clientDistDir, 'assets'))) {
+  fs.rmSync(otaBundleDir, { recursive: true, force: true });
+  fs.mkdirSync(path.join(otaBundleDir, 'assets'), { recursive: true });
+  fs.copyFileSync(path.join(clientDistDir, 'index.html'), path.join(otaBundleDir, 'index.html'));
+  const assetFiles = fs.readdirSync(path.join(clientDistDir, 'assets'));
+  for (const f of assetFiles) {
+    const src = path.join(clientDistDir, 'assets', f);
+    if (fs.statSync(src).isFile()) {
+      fs.copyFileSync(src, path.join(otaBundleDir, 'assets', f));
+    }
+  }
+  const otaVersionPayload = {
+    version: packageJson.version,
+    updatedAt: new Date().toISOString(),
+    buildTime: Date.now(),
+  };
+  fs.writeFileSync(path.join(otaBundleDir, 'version.json'), JSON.stringify(otaVersionPayload, null, 2));
+  console.log(`✅ Synced GitHub OTA bundle v${packageJson.version} (${assetFiles.length} assets) -> ${otaBundleDir}`);
+}
+
 console.log(`🎉 Total binaries synced: ${syncedCount}`);
