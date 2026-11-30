@@ -77,7 +77,7 @@ export interface ChatAreaProps {
   onSendMediaGuest?: (roomId: string, file: File) => Promise<void> | void;
   onEditMessage?: (roomId: string, messageId: string, newText: string) => void;
   onAddReaction?: (roomId: string, messageId: string, emoji: string) => void;
-  onJoinVoice: (room: MatrixRoom) => void;
+  onJoinVoice: (room: MatrixRoom, options?: { silent?: boolean }) => void;
   isVoiceActive: boolean;
   onToggleMemberList: () => void;
   showMemberList: boolean;
@@ -1308,10 +1308,25 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 ? 'text-[var(--status-online)]'
                 : 'hover:text-[var(--text-header)]'
             }`}
-            title="Voice Call"
+            title="Start Voice Call"
           >
             <PhoneCall className="w-[18px] h-[18px]" />
           </button>
+
+          {/* Silent Call (Start Call Without Ringing Everyone) */}
+          {(room.isGroupChat || room.isDirect) && (
+            <button
+              type="button"
+              onClick={() => onJoinVoice(room, { silent: true })}
+              aria-label="Start Silent Call (No Ring)"
+              data-testid="chat-silent-call-btn"
+              className="px-2 h-8 rounded hover:bg-[var(--bg-item-hover)] hover:text-[var(--text-header)] flex items-center gap-1 text-[11px] font-semibold transition-colors cursor-pointer"
+              title="Start Call Silently (Join without ringing everyone in the group)"
+            >
+              <BellOff className="w-3.5 h-3.5 text-amber-400" />
+              <span className="hidden md:inline">Silent Call</span>
+            </button>
+          )}
 
           {/* Notification Bell */}
           <button

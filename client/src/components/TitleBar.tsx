@@ -251,19 +251,30 @@ export const TitleBar: React.FC<TitleBarProps> = ({
           className="flex items-center gap-1.5 px-2.5 flex-shrink-0 min-w-0"
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         >
-          <img
-            src={currentIcon}
-            alt="Protutech"
-            onError={e => {
-              if (e.currentTarget.src !== DEFAULT_APP_ICON_FALLBACK) {
-                e.currentTarget.src = DEFAULT_APP_ICON_FALLBACK;
-              }
+          <button
+            type="button"
+            onClick={() => {
+              window.dispatchEvent(new CustomEvent('protutech:open-settings'));
             }}
-            className="w-3.5 h-3.5 rounded-sm object-cover flex-shrink-0"
-          />
-          <span className="text-[11px] font-semibold text-[var(--text-header)] tracking-tight whitespace-nowrap">
-            Protutech
-          </span>
+            data-testid="topbar-brand-settings-btn"
+            aria-label="Open Protutech Settings"
+            title="Click to open Settings"
+            className="flex items-center gap-1.5 px-1.5 py-0.5 -ml-1 rounded hover:bg-white/10 transition-colors cursor-pointer flex-shrink-0"
+          >
+            <img
+              src={currentIcon}
+              alt="Protutech"
+              onError={e => {
+                if (e.currentTarget.src !== DEFAULT_APP_ICON_FALLBACK) {
+                  e.currentTarget.src = DEFAULT_APP_ICON_FALLBACK;
+                }
+              }}
+              className="w-3.5 h-3.5 rounded-sm object-cover flex-shrink-0"
+            />
+            <span className="text-[11px] font-semibold text-[var(--text-header)] tracking-tight whitespace-nowrap">
+              Protutech
+            </span>
+          </button>
           <span
             data-testid="topbar-app-version"
             className="px-1.5 py-0.5 rounded bg-white/[0.06] text-[var(--text-muted)] text-[9px] font-mono font-semibold whitespace-nowrap"
@@ -538,6 +549,30 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                     </span>
                   </button>
                 )}
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="topbar-ublock-browser-btn"
+                  onClick={() =>
+                    runMenuAction(() => {
+                      if (window.electronAPI?.openSharedBrowser) {
+                        void window.electronAPI.openSharedBrowser('https://www.youtube.com');
+                      } else {
+                        window.open('https://duckduckgo.com', '_blank', 'noopener,noreferrer');
+                      }
+                    })
+                  }
+                  className="w-full flex items-center justify-between px-2.5 py-1.5 rounded hover:bg-[var(--discord-blurple)] hover:text-white transition-colors cursor-pointer text-left"
+                >
+                  <span className="flex items-center gap-2">
+                    <Globe className="w-3.5 h-3.5 text-rose-400" />
+                    <span>Web Browser (uBlock)</span>
+                  </span>
+                  <span className="text-[9px] px-1 py-0.2 rounded bg-rose-500/20 text-rose-300 font-bold">
+                    uBlock
+                  </span>
+                </button>
 
                 {onOpenCoBrowse && (
                   <button

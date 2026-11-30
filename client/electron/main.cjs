@@ -8,6 +8,7 @@ const {
   Tray,
   globalShortcut,
   screen,
+  session,
 } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -18,6 +19,21 @@ const ZOOM_FACTORS = [0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0]
 
 // Microsoft Store & Windows taskbar identity
 app.setAppUserModelId('vip.protutech.chat');
+
+// Enforce strict single-instance app (prevents multiple system tray icons / duplicate instances)
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+  process.exit(0);
+}
+
+app.on('second-instance', () => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    if (!mainWindow.isVisible()) mainWindow.show();
+    mainWindow.focus();
+  }
+});
 
 // Optimize Chromium audio/video flags for ultra-low latency WebRTC LiveKit & Screen Capture
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
@@ -430,6 +446,7 @@ function createWindow() {
 }
 
 function createTray() {
+  if (tray && !tray.isDestroyed()) return;
   const iconPath = path.join(__dirname, process.platform === 'win32' ? 'icon.ico' : 'icon.png');
   tray = new Tray(iconPath);
   tray.setToolTip('Protutech');
@@ -755,35 +772,126 @@ ipcMain.handle('open-discord-login', () => {
   });
 });
 
-// Real Chromium Shared Browser Host Window
+// Built-in Chromium Web Browser with uBlock Origin Ad & Tracker Blocker
 let sharedBrowserWindow = null;
+let ublockEnabled = true;
+let ublockBlockedCount = 0;
+let ublockInitialized = false;
+
+const UBLOCK_BLOCK_PATTERNS = [
+  /doubleclick\.net/i,
+  /googlesyndication\.com/i,
+  /googleadservices\.com/i,
+  /adservice\.google\./i,
+  /pagead2\.googlesyndication\.com/i,
+  /google-analytics\.com/i,
+  /googletagmanager\.com/i,
+  /youtube\.com\/(api\/stats\/ads|pagead\/|ptracking|get_midroll_info)/i,
+  /googlevideo\.com\/videoplayback.*[&?]ctier=L/i,
+  /adnxs\.com/i,
+  /taboola\.com/i,
+  /outbrain\.com/i,
+  /amazon-adsystem\.com/i,
+  /scorecardresearch\.com/i,
+  /quantserve\.com/i,
+  /criteo\.(com|net)/i,
+  /pubmatic\.com/i,
+  /rubiconproject\.com/i,
+  /openx\.net/i,
+  /adsrvr\.org/i,
+  /moatads\.com/i,
+  /popads\.net/i,
+  /exoclick\.com/i,
+  /adroll\.com/i,
+  /hotjar\.com/i,
+  /connect\.facebook\.net\/.*\/fbevents\.js/i,
+  /ads\.twitter\.com/i,
+  /static\.ads-twitter\.com/i,
+  /analytics\.tiktok\.com/i,
+  /serving-sys\.com/i,
+];
+
+function ensureUblockBrowserSession() {
+  if (ublockInitialized) return;
+  ublockInitialized = true;
+  const browserSession = session.fromPartition('persist:protutech-browser');
+
+  // Auto-load unpacked uBlock Origin extension if present in userData/extensions/ublock-origin
+  try {
+    const extPath = path.join(app.getPath('userData'), 'extensions', 'ublock-origin');
+    if (fs.existsSync(path.join(extPath, 'manifest.json'))) {
+      void browserSession.loadExtension(extPath, { allowFileAccess: true }).catch(() => {});
+    }
+  } catch {
+    // Ignore extension load errors
+  }
+
+  browserSession.webRequest.onBeforeRequest({ urls: ['*://*/*'] }, (details, callback) => {
+    if (!ublockEnabled) {
+      callback({ cancel: false });
+      return;
+    }
+    const url = String(details.url || '');
+    const isBlocked = UBLOCK_BLOCK_PATTERNS.some((rx) => rx.test(url));
+    if (isBlocked) {
+      ublockBlockedCount += 1;
+      if (sharedBrowserWindow && !sharedBrowserWindow.isDestroyed()) {
+        sharedBrowserWindow.webContents.send('ublock-stats', {
+          enabled: ublockEnabled,
+          blockedCount: ublockBlockedCount,
+        });
+      }
+      callback({ cancel: true });
+      return;
+    }
+    callback({ cancel: false });
+  });
+}
+
+ipcMain.handle('ublock-get-stats', () => ({
+  enabled: ublockEnabled,
+  blockedCount: ublockBlockedCount,
+}));
+
+ipcMain.handle('ublock-toggle', () => {
+  ublockEnabled = !ublockEnabled;
+  const stats = { enabled: ublockEnabled, blockedCount: ublockBlockedCount };
+  if (sharedBrowserWindow && !sharedBrowserWindow.isDestroyed()) {
+    sharedBrowserWindow.webContents.send('ublock-stats', stats);
+  }
+  return stats;
+});
+
 ipcMain.handle('open-shared-browser', (_, targetUrl) => {
   try {
+    ensureUblockBrowserSession();
     const raw = String(targetUrl || 'https://www.youtube.com');
     const urlStr = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
     if (sharedBrowserWindow && !sharedBrowserWindow.isDestroyed()) {
-      sharedBrowserWindow.loadURL(urlStr);
+      sharedBrowserWindow.webContents.send('browser-navigate', urlStr);
       sharedBrowserWindow.focus();
       return { ok: true };
     }
     sharedBrowserWindow = new BrowserWindow({
-      width: 1200,
-      height: 780,
-      title: 'Protutech — Shared Chromium Browser',
+      width: 1240,
+      height: 820,
+      title: 'Protutech Browser — uBlock Origin Protected',
       icon: path.join(__dirname, 'icon.png'),
       backgroundColor: '#0b0e14',
       autoHideMenuBar: true,
       webPreferences: {
         nodeIntegration: false,
         contextIsolation: true,
-        sandbox: true,
-        partition: 'persist:shared-browser',
+        webviewTag: true,
+        preload: path.join(__dirname, 'browserPreload.cjs'),
       },
     });
     sharedBrowserWindow.on('closed', () => {
       sharedBrowserWindow = null;
     });
-    sharedBrowserWindow.loadURL(urlStr);
+    sharedBrowserWindow.loadFile(path.join(__dirname, 'browser.html'), {
+      query: { url: urlStr },
+    });
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err?.message || 'Failed to launch Chromium browser.' };
@@ -1143,6 +1251,14 @@ app.whenReady().then(() => {
 app.on('before-quit', () => {
   saveWindowBoundsNow();
   isQuitting = true;
+  if (tray && !tray.isDestroyed()) {
+    try {
+      tray.destroy();
+    } catch {
+      // Ignore
+    }
+    tray = null;
+  }
 });
 
 app.on('will-quit', () => {

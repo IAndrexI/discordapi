@@ -24,6 +24,7 @@ import {
   Clock,
   Lock,
   Key,
+  BellOff,
 } from 'lucide-react';
 import type { MatrixRoom, DiscordGuild, MatrixUser, VoiceParticipant } from '../types';
 import { voiceProxy } from '../services/voiceProxy';
@@ -43,7 +44,7 @@ export interface ChannelSidebarProps {
   rooms: MatrixRoom[];
   activeRoomId: string | null;
   onSelectRoom: (roomId: string) => void;
-  onJoinVoice: (room: MatrixRoom) => void;
+  onJoinVoice: (room: MatrixRoom, options?: { silent?: boolean }) => void;
   onJoinDiscordCall?: (room: MatrixRoom) => void | Promise<void>;
   activeVoiceRoomId: string | null;
   onOpenAddModal?: (tab?: 'server' | 'group' | 'dm') => void;
@@ -479,19 +480,34 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                             {Math.max(conv.members.length, 2)} Members
                           </div>
                         </div>
-                        {isDiscord && (
+                        <div className="flex items-center gap-0.5 flex-shrink-0">
                           <button
                             type="button"
-                            onClick={e => handleQuickDiscordCall(e, conv)}
+                            onClick={e => {
+                              e.stopPropagation();
+                              onJoinVoice(conv, { silent: true });
+                            }}
                             onKeyDown={e => e.stopPropagation()}
-                            disabled={joiningDiscordId === conv.id}
-                            aria-label={`Join bridged call in ${conv.name}`}
-                            title="Join Bridged Call"
-                            className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded hover:bg-white/10 text-[var(--text-muted)] hover:text-[var(--text-header)] transition-opacity cursor-pointer flex-shrink-0"
+                            aria-label={`Start silent call in ${conv.name}`}
+                            title="Start Call Silently (No Ring)"
+                            className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded hover:bg-white/10 text-amber-400 hover:text-amber-300 transition-opacity cursor-pointer"
                           >
-                            <PhoneCall className="w-3.5 h-3.5" />
+                            <BellOff className="w-3.5 h-3.5" />
                           </button>
-                        )}
+                          {isDiscord && (
+                            <button
+                              type="button"
+                              onClick={e => handleQuickDiscordCall(e, conv)}
+                              onKeyDown={e => e.stopPropagation()}
+                              disabled={joiningDiscordId === conv.id}
+                              aria-label={`Join bridged call in ${conv.name}`}
+                              title="Join Bridged Call"
+                              className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded hover:bg-white/10 text-[var(--text-muted)] hover:text-[var(--text-header)] transition-opacity cursor-pointer"
+                            >
+                              <PhoneCall className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </div>
                     );
                   }

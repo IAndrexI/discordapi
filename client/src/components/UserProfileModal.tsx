@@ -14,6 +14,7 @@ import {
 import type { MatrixUser } from '../types';
 import { steamService, POPULAR_STEAM_GAMES } from '../services/steam';
 import { matrix } from '../services/matrix';
+import { proxmoxRpc, type ProxmoxRpcSnapshot } from '../services/proxmoxRpc';
 import {
   userProfileService,
   type UserProfileCustomizations,
@@ -40,12 +41,53 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   const [ownProfile, setOwnProfile] = useState<UserProfileCustomizations>(() =>
     userProfileService.getProfile()
   );
+  const [rpcSnap, setRpcSnap] = useState<ProxmoxRpcSnapshot>(() => proxmoxRpc.getSnapshot());
+  const [remoteDiscordProfile, setRemoteDiscordProfile] = useState<{
+    id: string;
+    username: string;
+    globalName: string;
+    avatarUrl?: string;
+    bannerUrl?: string;
+    accentColor?: string;
+    bio?: string;
+    pronouns?: string;
+    createdAt?: number | null;
+    badges: string[];
+    connectedAccounts: Array<{ type: string; name: string; verified: boolean }>;
+    mutualGuilds: Array<{ id: string; name: string; iconUrl?: string; nick?: string }>;
+    mutualFriendsCount: number;
+    presence?: 'online' | 'idle' | 'dnd' | 'offline';
+    statusMsg?: string;
+  } | null>(null);
   const [fallbackNow] = useState<number>(() => Date.now());
 
   useEffect(() => {
     const unsub = userProfileService.subscribe(setOwnProfile);
-    return unsub;
+    const unsubRpc = proxmoxRpc.subscribe(setRpcSnap);
+    return () => {
+      unsub();
+      unsubRpc();
+    };
   }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    const rawDcId =
+      (user as MatrixUser & { discordId?: string }).discordId ||
+      (user.userId.match(/^@(?:_discord_|dc_)(\d+):/)?.[1] ?? '');
+    if (!rawDcId) {
+      return;
+    }
+    void matrix.getDiscordUserProfile(rawDcId).then(prof => {
+      if (!cancelled && prof) {
+        setRemoteDiscordProfile(prof);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
 
   useEffect(() => {
     if (!user) return;
@@ -62,34 +104,64 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   const extUser = user as MatrixUser &
     Partial<UserProfileCustomizations> & { isDiscordBridged?: boolean };
 
-  const displayName = (isSelf && ownProfile.displayName.trim()) || extUser.displayName;
-  const avatarUrl = (isSelf && ownProfile.avatarUrl.trim()) || extUser.avatarUrl;
-  const presence = (isSelf ? ownProfile.presence : extUser.presence) || 'online';
-  const pronouns = (isSelf && ownProfile.pronouns.trim()) || extUser.pronouns || '';
-  const bio = (isSelf && ownProfile.bio.trim()) || extUser.bio || '';
-  const customStatus = (isSelf && ownProfile.customStatus.trim()) || extUser.statusMsg || '';
+  const matchedRemote =
+    remoteDiscordProfile &&
+    (remoteDiscordProfile.id === (user as MatrixUser & { discordId?: string }).discordId ||
+      user.userId.includes(remoteDiscordProfile.id))
+      ? remoteDiscordProfile
+      : null;
+
+  const displayName =
+    (isSelf && ownProfile.displayName.trim()) ||
+    matchedRemote?.globalName ||
+    extUser.displayName;
+  const avatarUrl =
+    (isSelf && ownProfile.avatarUrl.trim()) ||
+    matchedRemote?.avatarUrl ||
+    extUser.avatarUrl;
+  const presence =
+    (isSelf ? ownProfile.presence : matchedRemote?.presence || extUser.presence) || 'offline';
+  const pronouns =
+    (isSelf && ownProfile.pronouns.trim()) || matchedRemote?.pronouns || extUser.pronouns || '';
+  const bio = (isSelf && ownProfile.bio.trim()) || matchedRemote?.bio || extUser.bio || '';
+  const customStatus =
+    (isSelf && ownProfile.customStatus.trim()) ||
+    matchedRemote?.statusMsg ||
+    extUser.statusMsg ||
+    '';
   const customStatusEmoji = isSelf
     ? ownProfile.customStatusEmoji
     : extUser.customStatusEmoji || '';
-  const bannerColor = (isSelf && ownProfile.bannerColor) || extUser.bannerColor || '';
-  const bannerUrl = (isSelf && ownProfile.bannerUrl.trim()) || extUser.bannerUrl || '';
-  const accentColor = (isSelf && ownProfile.accentColor) || extUser.accentColor || '';
+  const bannerColor =
+    (isSelf && ownProfile.bannerColor) || matchedRemote?.accentColor || extUser.bannerColor || '';
+  const bannerUrl =
+    (isSelf && ownProfile.bannerUrl.trim()) || matchedRemote?.bannerUrl || extUser.bannerUrl || '';
+  const accentColor =
+    (isSelf && ownProfile.accentColor) || matchedRemote?.accentColor || extUser.accentColor || '';
   const avatarDecoration =
     (isSelf ? ownProfile.avatarDecoration : extUser.avatarDecoration) || 'none';
-  const badges =
-    (isSelf && ownProfile.badges.length > 0 ? ownProfile.badges : extUser.badges) || [];
+  const badges = [
+    ...new Set([
+      ...((isSelf && ownProfile.badges.length > 0 ? ownProfile.badges : extUser.badges) || []),
+      ...(matchedRemote?.badges || []),
+    ]),
+  ];
   const isDiscordBridged = Boolean(
     extUser.isDiscordBridged ||
+      matchedRemote ||
       user.userId.includes('_discord_') ||
-      user.userId.includes('discord_')
+      user.userId.includes('discord_') ||
+      user.userId.startsWith('@dc_')
   );
 
   const decorationClass = userProfileService.getDecorationClass(avatarDecoration);
 
-  // Discord account creation calculation or seed
-  const discordCreated = user.discordJoinDate
-    ? new Date(user.discordJoinDate)
-    : new Date(fallbackNow - 1000 * 60 * 60 * 24 * 365 * 2.5);
+  // Discord account creation calculation or snowflake date
+  const discordCreated = matchedRemote?.createdAt
+    ? new Date(matchedRemote.createdAt)
+    : user.discordJoinDate
+      ? new Date(user.discordJoinDate)
+      : new Date(fallbackNow - 1000 * 60 * 60 * 24 * 365 * 2.5);
 
   // Server join date
   const serverJoined = user.serverJoinDate
@@ -264,13 +336,108 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               <div className="text-xs text-[var(--text-muted)] font-mono">{user.userId}</div>
             </div>
 
-            {/* Custom Status Pill */}
+            {/* Custom Status Pill (Separate from Activity) */}
             {customStatus && (
               <div className="mb-3 px-3 py-2 rounded-xl bg-[var(--bg-userpanel)] border border-[var(--border-subtle)] text-xs text-[var(--text-normal)] flex items-center gap-2">
                 {customStatusEmoji && <span className="text-sm">{customStatusEmoji}</span>}
                 <span className="truncate">{customStatus}</span>
               </div>
             )}
+
+            {/* Separate Live Activity & Player Stats Widgets (Proxmox Discord RPC) */}
+            {isSelf && rpcSnap.enabled && rpcSnap.connected && rpcSnap.activeScreen && (
+              <div className="mb-3 p-3.5 rounded-xl bg-gradient-to-br from-indigo-500/15 via-[var(--bg-userpanel)] to-cyan-500/10 border border-indigo-500/30 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-400">
+                    Live Activity • {rpcSnap.activeScreen.name}
+                  </span>
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold">
+                    RPC Active
+                  </span>
+                </div>
+                <div className="flex items-center gap-3">
+                  {rpcSnap.activeScreen.large_image && (
+                    <img
+                      src={rpcSnap.activeScreen.large_image}
+                      alt={rpcSnap.activeScreen.name}
+                      className="w-12 h-12 rounded-xl object-cover flex-shrink-0 border border-white/10"
+                    />
+                  )}
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="text-xs font-bold text-[var(--text-header)] truncate">
+                      {rpcSnap.activeScreen.details}
+                    </div>
+                    <div className="text-[11px] text-[var(--text-muted)] truncate">
+                      {rpcSnap.activeScreen.state}
+                    </div>
+                  </div>
+                </div>
+                {rpcSnap.screens.length > 1 && (
+                  <div className="grid grid-cols-2 gap-1.5 pt-1.5 border-t border-white/10">
+                    {rpcSnap.screens.slice(0, 4).map(sc => (
+                      <div
+                        key={sc.name}
+                        className="p-2 rounded-lg bg-black/25 border border-white/5 space-y-0.5"
+                      >
+                        <div className="text-[10px] font-bold text-[var(--text-link)] truncate">
+                          {sc.name}
+                        </div>
+                        <div className="text-[10px] text-[var(--text-normal)] truncate">
+                          {sc.details}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Mutual Servers & Connected Accounts (Full Discord Profile) */}
+            {matchedRemote &&
+              (matchedRemote.mutualGuilds.length > 0 ||
+                matchedRemote.connectedAccounts.length > 0 ||
+                matchedRemote.mutualFriendsCount > 0) && (
+                <div className="mb-3 p-3.5 rounded-xl bg-[var(--bg-userpanel)] border border-[var(--border-subtle)] space-y-2.5">
+                  <div className="flex items-center justify-between text-[11px] font-bold text-[var(--text-muted)] uppercase tracking-wider">
+                    <span>Discord Connections &amp; Mutuals</span>
+                    <span>
+                      {matchedRemote.mutualGuilds.length} Servers • {matchedRemote.mutualFriendsCount} Mutual Friends
+                    </span>
+                  </div>
+                  {matchedRemote.mutualGuilds.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {matchedRemote.mutualGuilds.slice(0, 8).map(mg => (
+                        <span
+                          key={mg.id}
+                          className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-[var(--bg-channels)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-normal)]"
+                        >
+                          {mg.iconUrl && (
+                            <img src={mg.iconUrl} alt={mg.name} className="w-3.5 h-3.5 rounded-full" />
+                          )}
+                          <span className="truncate max-w-[120px]">{mg.name}</span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {matchedRemote.connectedAccounts.length > 0 && (
+                    <div className="grid grid-cols-2 gap-1.5 pt-1">
+                      {matchedRemote.connectedAccounts.map(acc => (
+                        <div
+                          key={`${acc.type}_${acc.name}`}
+                          className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-channels)] border border-[var(--border-subtle)] flex items-center justify-between text-[11px]"
+                        >
+                          <span className="truncate font-semibold text-[var(--text-header)]">
+                            {acc.name}
+                          </span>
+                          <span className="text-[9px] uppercase font-bold text-[var(--text-muted)] ml-1">
+                            {acc.type}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
             {/* Bio / About Me */}
             {bio && (

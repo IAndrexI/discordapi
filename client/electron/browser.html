@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Protutech Browser — uBlock Origin Protected</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: #0b0e14; color: #f1f5f9;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      display: flex; flex-direction: column;
+    }
+    .toolbar {
+      display: flex; align-items: center; gap: 6px;
+      padding: 8px 10px; background: #111521;
+      border-bottom: 1px solid #1e2538; flex-shrink: 0;
+    }
+    .nav-btn {
+      width: 30px; height: 30px; border: 1px solid #262f47;
+      border-radius: 8px; background: #171c2b; color: #cbd5e1;
+      cursor: pointer; font-size: 14px; display: flex; align-items: center; justify-content: center;
+    }
+    .nav-btn:hover { background: #232b42; color: #fff; }
+    .url-form { flex: 1; display: flex; }
+    .url-input {
+      width: 100%; height: 32px; border-radius: 8px;
+      border: 1px solid #2b3550; background: #0a0d14;
+      color: #f8fafc; padding: 0 12px; font-size: 13px; outline: none;
+    }
+    .url-input:focus { border-color: #5865F2; }
+    .ublock-btn {
+      height: 30px; padding: 0 10px; border-radius: 8px;
+      border: 1px solid rgba(220, 38, 38, 0.55);
+      background: rgba(153, 27, 27, 0.28); color: #fca5a5;
+      font-size: 11px; font-weight: 700; cursor: pointer;
+      display: flex; align-items: center; gap: 6px; white-space: nowrap;
+    }
+    .ublock-btn.off {
+      border-color: #334155; background: #1e293b; color: #94a3b8;
+    }
+    .ublock-badge {
+      background: #dc2626; color: #fff; padding: 1px 5px;
+      border-radius: 999px; font-size: 10px; font-weight: 800;
+    }
+    .ublock-btn.off .ublock-badge { background: #475569; }
+    .bookmarks {
+      display: flex; align-items: center; gap: 6px; padding: 5px 10px;
+      background: #0d111b; border-bottom: 1px solid #1b2234; flex-shrink: 0;
+      overflow-x: auto;
+    }
+    .bm {
+      padding: 3px 9px; border-radius: 6px; border: 1px solid #232b40;
+      background: #141927; color: #cbd5e1; font-size: 11px; font-weight: 600;
+      cursor: pointer; white-space: nowrap;
+    }
+    .bm:hover { background: #5865F2; border-color: #5865F2; color: #fff; }
+    webview { flex: 1; width: 100%; height: 100%; border: none; background: #fff; }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <button class="nav-btn" id="btn-back" title="Back">&#8592;</button>
+    <button class="nav-btn" id="btn-fwd" title="Forward">&#8594;</button>
+    <button class="nav-btn" id="btn-reload" title="Reload">&#8635;</button>
+    <form class="url-form" id="url-form">
+      <input class="url-input" id="url-input" type="text" placeholder="Enter URL or search DuckDuckGo..." />
+    </form>
+    <button class="ublock-btn" id="ublock-btn" title="uBlock Origin Ad & Tracker Blocker — Click to toggle">
+      <span>&#128737; uBlock Origin</span>
+      <span class="ublock-badge" id="ublock-count">0</span>
+    </button>
+  </div>
+  <div class="bookmarks">
+    <button class="bm" data-url="https://www.youtube.com">YouTube</button>
+    <button class="bm" data-url="https://www.twitch.tv">Twitch</button>
+    <button class="bm" data-url="https://www.reddit.com">Reddit</button>
+    <button class="bm" data-url="https://duckduckgo.com">DuckDuckGo</button>
+    <button class="bm" data-url="https://www.google.com">Google</button>
+    <button class="bm" data-url="http://127.0.0.1:8989">DiscordRPC</button>
+    <button class="bm" data-url="https://github.com/IAndrexI/discordapi">GitHub</button>
+  </div>
+  <webview id="view" partition="persist:protutech-browser" allowpopups></webview>
+
+  <script>
+    const view = document.getElementById('view');
+    const urlInput = document.getElementById('url-input');
+    const ublockBtn = document.getElementById('ublock-btn');
+    const ublockCount = document.getElementById('ublock-count');
+
+    const COSMETIC_AD_CSS = `
+      .ytp-ad-module, .ytp-ad-overlay-container, .ytp-ad-player-overlay,
+      ytd-ad-slot-renderer, ytd-in-feed-ad-layout-renderer, ytd-banner-promo-renderer,
+      ytd-promoted-sparkles-web-renderer, #masthead-ad, #player-ads,
+      ins.adsbygoogle, [id^="google_ads_iframe"], [class*="ad-banner"],
+      iframe[src*="doubleclick.net"], iframe[src*="googlesyndication.com"] {
+        display: none !important; visibility: hidden !important;
+      }
+    `;
+
+    function normalizeUrl(raw) {
+      const s = String(raw || '').trim();
+      if (!s) return 'https://www.youtube.com';
+      if (/^https?:\/\//i.test(s)) return s;
+      if (/^[\w-]+(\.[\w-]+)+/.test(s) && !s.includes(' ')) return 'https://' + s;
+      return 'https://duckduckgo.com/?q=' + encodeURIComponent(s);
+    }
+
+    function navigate(raw) {
+      const target = normalizeUrl(raw);
+      urlInput.value = target;
+      view.src = target;
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    navigate(params.get('url') || 'https://www.youtube.com');
+
+    document.getElementById('url-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      navigate(urlInput.value);
+    });
+    document.getElementById('btn-back').addEventListener('click', () => {
+      if (view.canGoBack()) view.goBack();
+    });
+    document.getElementById('btn-fwd').addEventListener('click', () => {
+      if (view.canGoForward()) view.goForward();
+    });
+    document.getElementById('btn-reload').addEventListener('click', () => {
+      view.reload();
+    });
+    document.querySelectorAll('.bm').forEach((btn) => {
+      btn.addEventListener('click', () => navigate(btn.dataset.url));
+    });
+
+    view.addEventListener('did-navigate', (e) => { urlInput.value = e.url; });
+    view.addEventListener('did-navigate-in-page', (e) => { urlInput.value = e.url; });
+    view.addEventListener('dom-ready', () => {
+      try {
+        view.insertCSS(COSMETIC_AD_CSS);
+        // Auto-skip YouTube video ad slots cleanly
+        view.executeJavaScript(`
+          if (location.hostname.includes('youtube.com') && !window.__ptUblockSkip) {
+            window.__ptUblockSkip = setInterval(() => {
+              const skip = document.querySelector('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button');
+              if (skip) skip.click();
+              const adShowing = document.querySelector('.ad-showing video');
+              if (adShowing && Number.isFinite(adShowing.duration) && adShowing.duration > 0) {
+                adShowing.currentTime = adShowing.duration;
+              }
+            }, 500);
+          }
+        `).catch(() => {});
+      } catch {}
+    });
+
+    function renderUblock(stats) {
+      if (!stats) return;
+      ublockCount.textContent = String(stats.blockedCount || 0);
+      ublockBtn.classList.toggle('off', !stats.enabled);
+    }
+
+    if (window.protutechBrowser) {
+      window.protutechBrowser.getUblockStats().then(renderUblock);
+      window.protutechBrowser.onUblockStats(renderUblock);
+      window.protutechBrowser.onNavigate((u) => navigate(u));
+      ublockBtn.addEventListener('click', async () => {
+        const next = await window.protutechBrowser.toggleUblock();
+        renderUblock(next);
+        view.reload();
+      });
+    }
+  </script>
+</body>
+</html>

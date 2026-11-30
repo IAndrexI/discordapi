@@ -794,7 +794,7 @@ function createSeedDatabase() {
     discordTokenConnected: false,
     status: 'online',
     customStatusText: 'Self-Hosted Hybrid Active',
-    customStatusEmoji: '⚡',
+    customStatusEmoji: '',
     displayName: 'andrex',
     pronouns: '',
     bio: 'Self-hosted + Hybrid Protutech user',
@@ -2078,13 +2078,90 @@ function createRequestHandler(dataDir) {
         store.save();
       }
       broadcastEvent('presence', { userId, presence, statusMsg: body.status_msg });
-      if (discordBridge.getStatus?.()?.connected && typeof discordBridge.updateDiscordPresence === 'function') {
-        void discordBridge.updateDiscordPresence({
-          status: presence,
-          ...(body.status_msg !== undefined ? { customStatusText: String(body.status_msg) } : {}),
-        });
-      }
       sendJson(res, 200, {});
+      return;
+    }
+
+    const dcProfileMatch = pathname.match(/^\/api\/discord\/user\/([^/]+)\/profile$/);
+    if (dcProfileMatch && method === 'GET') {
+      const targetId = decodeURIComponent(dcProfileMatch[1]).replace(/[^0-9]/g, '');
+      const activeDcToken = discordToken || discordBridge.getToken();
+      if (!targetId || !activeDcToken) {
+        sendJson(res, 400, { ok: false, error: 'Discord user ID and token required.' });
+        return;
+      }
+      const profRes = await discordBridge.api(
+        `/users/${encodeURIComponent(targetId)}/profile?with_mutual_guilds=true&with_mutual_friends_count=true`,
+        { token: activeDcToken }
+      );
+      if (profRes.ok && profRes.data) {
+        const d = profRes.data;
+        const u = d.user || {};
+        const up = d.user_profile || {};
+        let createdAt = null;
+        try {
+          createdAt = Number((BigInt(targetId) >> 22n) + 1420070400000n);
+        } catch {
+          createdAt = null;
+        }
+        const bannerHash = up.banner || u.banner;
+        const bannerUrl = bannerHash
+          ? `https://cdn.discordapp.com/banners/${targetId}/${bannerHash}.${String(bannerHash).startsWith('a_') ? 'gif' : 'png'}?size=600`
+          : undefined;
+        const avatarUrl = u.avatar
+          ? `https://cdn.discordapp.com/avatars/${targetId}/${u.avatar}.png?size=256`
+          : undefined;
+        const accentHex =
+          typeof up.accent_color === 'number'
+            ? `#${up.accent_color.toString(16).padStart(6, '0')}`
+            : typeof u.accent_color === 'number'
+              ? `#${u.accent_color.toString(16).padStart(6, '0')}`
+              : undefined;
+        const badges = Array.isArray(d.badges)
+          ? d.badges.map((b) => String(b.description || b.id || '')).filter(Boolean)
+          : [];
+        const connectedAccounts = Array.isArray(d.connected_accounts)
+          ? d.connected_accounts.map((a) => ({
+              type: String(a.type || ''),
+              name: String(a.name || ''),
+              verified: Boolean(a.verified),
+            }))
+          : [];
+        const mutualGuilds = Array.isArray(d.mutual_guilds)
+          ? d.mutual_guilds.map((mg) => {
+              const local = db.guilds.find((g) => g.discordGuildId === String(mg.id));
+              return {
+                id: String(mg.id),
+                name: local?.name || `Server ${String(mg.id).slice(-4)}`,
+                iconUrl: local?.iconUrl,
+                nick: mg.nick || undefined,
+              };
+            })
+          : [];
+        const liveP = discordBridge.getFriendPresence?.(targetId);
+        sendJson(res, 200, {
+          ok: true,
+          profile: {
+            id: targetId,
+            username: u.username || '',
+            globalName: u.global_name || u.username || '',
+            avatarUrl,
+            bannerUrl,
+            accentColor: accentHex,
+            bio: up.bio || u.bio || '',
+            pronouns: up.pronouns || '',
+            createdAt,
+            badges,
+            connectedAccounts,
+            mutualGuilds,
+            mutualFriendsCount: typeof d.mutual_friends_count === 'number' ? d.mutual_friends_count : 0,
+            presence: liveP?.presence,
+            statusMsg: liveP?.statusMsg,
+          },
+        });
+        return;
+      }
+      sendJson(res, 200, { ok: false, error: 'Could not fetch full Discord profile.' });
       return;
     }
 

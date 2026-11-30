@@ -87,6 +87,10 @@ import type { ThemeConfig, UserAccountInfo } from '../types';
 export type SettingsTab =
   | 'profile'
   | 'account'
+  | 'privacy'
+  | 'notifications'
+  | 'text-images'
+  | 'keybinds'
   | 'voice'
   | 'overlay'
   | 'themes'
@@ -94,6 +98,62 @@ export type SettingsTab =
   | 'add-plugins'
   | 'desktop'
   | 'app-icon';
+
+interface DiscordClonedSettings {
+  dmSpamFilter: 'keep_safe' | 'friends_nice' | 'none';
+  allowServerDms: boolean;
+  friendRequestsEveryone: boolean;
+  friendRequestsMutual: boolean;
+  activityPrivacyShowRpc: boolean;
+  desktopNotifications: boolean;
+  unreadBadge: boolean;
+  taskbarFlash: boolean;
+  ttsNotifications: boolean;
+  soundMessage: boolean;
+  soundCallRing: boolean;
+  inlineImages: boolean;
+  autoPlayGifs: boolean;
+  animatedEmojis: boolean;
+  showReactions: boolean;
+  linkPreviews: boolean;
+  spoilers: 'on_click' | 'always' | 'moderate';
+  developerMode: boolean;
+  hardwareAcceleration: boolean;
+  compactMode: boolean;
+  reducedMotion: boolean;
+  streamerMode: boolean;
+  streamerHidePersonalInfo: boolean;
+  streamerDisableSounds: boolean;
+}
+
+const DEFAULT_CLONED_SETTINGS: DiscordClonedSettings = {
+  dmSpamFilter: 'keep_safe',
+  allowServerDms: true,
+  friendRequestsEveryone: true,
+  friendRequestsMutual: true,
+  activityPrivacyShowRpc: true,
+  desktopNotifications: true,
+  unreadBadge: true,
+  taskbarFlash: true,
+  ttsNotifications: false,
+  soundMessage: true,
+  soundCallRing: true,
+  inlineImages: true,
+  autoPlayGifs: true,
+  animatedEmojis: true,
+  showReactions: true,
+  linkPreviews: true,
+  spoilers: 'on_click',
+  developerMode: true,
+  hardwareAcceleration: true,
+  compactMode: false,
+  reducedMotion: false,
+  streamerMode: false,
+  streamerHidePersonalInfo: true,
+  streamerDisableSounds: true,
+};
+
+const CLONED_SETTINGS_KEY = 'protutech_discord_cloned_settings_v1';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -142,6 +202,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     tabOverride && tabOverride.key === openTabKey ? tabOverride.tab : initialTab || 'themes';
   const setActiveTab = (tab: SettingsTab) => {
     setTabOverride({ key: openTabKey, tab });
+  };
+  const [clonedSettings, setClonedSettings] = useState<DiscordClonedSettings>(() => {
+    try {
+      const raw = localStorage.getItem(CLONED_SETTINGS_KEY);
+      return raw ? { ...DEFAULT_CLONED_SETTINGS, ...JSON.parse(raw) } : DEFAULT_CLONED_SETTINGS;
+    } catch {
+      return DEFAULT_CLONED_SETTINGS;
+    }
+  });
+  const updateClonedSetting = <K extends keyof DiscordClonedSettings>(
+    key: K,
+    value: DiscordClonedSettings[K]
+  ) => {
+    setClonedSettings(prev => {
+      const next = { ...prev, [key]: value };
+      try {
+        localStorage.setItem(CLONED_SETTINGS_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage error
+      }
+      return next;
+    });
   };
   const [currentIcon, setCurrentIcon] = useState<string>(appIconService.getIcon());
   const [customIconError, setCustomIconError] = useState<string | null>(null);
@@ -924,17 +1006,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <div className="space-y-5">
           {/* User Settings Category */}
           <div>
-            <div className="text-[11px] font-bold text-[var(--text-muted)] uppercase tracking-wider px-2.5 mb-1.5">
+            <div className="text-[10px] font-extrabold text-[var(--text-muted)]/75 uppercase tracking-[0.12em] px-2 pb-1 mb-2 border-b border-[var(--border-subtle)]/70 pointer-events-none select-none">
               User Settings
             </div>
-            <div className="space-y-0.5">
+            <div className="space-y-1">
               <button
                 type="button"
                 onClick={() => setActiveTab('profile')}
-                className={`w-full text-left px-3 py-1.5 rounded text-sm font-medium transition-colors flex items-center justify-between cursor-pointer ${
+                className={`w-full text-left px-3 py-1.5 rounded-md text-sm font-medium transition-colors flex items-center justify-between cursor-pointer border-l-2 ${
                   activeTab === 'profile'
-                    ? 'bg-[var(--bg-item-active)] text-[var(--text-header)]'
-                    : 'text-[var(--text-muted)] hover:bg-[var(--bg-item-hover)] hover:text-[var(--text-normal)]'
+                    ? 'bg-[var(--bg-item-active)] text-[var(--text-header)] border-[var(--discord-blurple)]'
+                    : 'border-transparent text-[var(--text-normal)]/80 hover:bg-[var(--bg-item-hover)] hover:text-[var(--text-header)]'
                 }`}
               >
                 <div className="flex items-center gap-2">
@@ -948,32 +1030,85 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveTab('account')}
-                className={`w-full text-left px-3 py-1.5 rounded text-sm font-medium transition-colors cursor-pointer ${
+                className={`w-full text-left px-3 py-1.5 rounded-md text-sm font-medium transition-colors cursor-pointer border-l-2 ${
                   activeTab === 'account'
-                    ? 'bg-[var(--bg-item-active)] text-[var(--text-header)]'
-                    : 'text-[var(--text-muted)] hover:bg-[var(--bg-item-hover)] hover:text-[var(--text-normal)]'
+                    ? 'bg-[var(--bg-item-active)] text-[var(--text-header)] border-[var(--discord-blurple)]'
+                    : 'border-transparent text-[var(--text-normal)]/80 hover:bg-[var(--bg-item-hover)] hover:text-[var(--text-header)]'
                 }`}
               >
                 My Account
               </button>
               <button
                 type="button"
+                onClick={() => setActiveTab('privacy')}
+                className={`w-full text-left px-3 py-1.5 rounded-md text-sm font-medium transition-colors cursor-pointer border-l-2 ${
+                  activeTab === 'privacy'
+                    ? 'bg-[var(--bg-item-active)] text-[var(--text-header)] border-[var(--discord-blurple)]'
+                    : 'border-transparent text-[var(--text-normal)]/80 hover:bg-[var(--bg-item-hover)] hover:text-[var(--text-header)]'
+                }`}
+              >
+                Privacy &amp; Safety
+              </button>
+            </div>
+          </div>
+
+          {/* App Settings Category (Cloned Discord Settings) */}
+          <div>
+            <div className="text-[10px] font-extrabold text-[var(--text-muted)]/75 uppercase tracking-[0.12em] px-2 pb-1 mb-2 border-b border-[var(--border-subtle)]/70 pointer-events-none select-none">
+              App Settings
+            </div>
+            <div className="space-y-1">
+              <button
+                type="button"
                 onClick={() => setActiveTab('voice')}
-                className={`w-full text-left px-3 py-1.5 rounded text-sm font-medium transition-colors cursor-pointer ${
+                className={`w-full text-left px-3 py-1.5 rounded-md text-sm font-medium transition-colors cursor-pointer border-l-2 ${
                   activeTab === 'voice'
-                    ? 'bg-[var(--bg-item-active)] text-[var(--text-header)]'
-                    : 'text-[var(--text-muted)] hover:bg-[var(--bg-item-hover)] hover:text-[var(--text-normal)]'
+                    ? 'bg-[var(--bg-item-active)] text-[var(--text-header)] border-[var(--discord-blurple)]'
+                    : 'border-transparent text-[var(--text-normal)]/80 hover:bg-[var(--bg-item-hover)] hover:text-[var(--text-header)]'
                 }`}
               >
                 Voice &amp; Video
               </button>
               <button
                 type="button"
+                onClick={() => setActiveTab('notifications')}
+                className={`w-full text-left px-3 py-1.5 rounded-md text-sm font-medium transition-colors cursor-pointer border-l-2 ${
+                  activeTab === 'notifications'
+                    ? 'bg-[var(--bg-item-active)] text-[var(--text-header)] border-[var(--discord-blurple)]'
+                    : 'border-transparent text-[var(--text-normal)]/80 hover:bg-[var(--bg-item-hover)] hover:text-[var(--text-header)]'
+                }`}
+              >
+                Notifications
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('text-images')}
+                className={`w-full text-left px-3 py-1.5 rounded-md text-sm font-medium transition-colors cursor-pointer border-l-2 ${
+                  activeTab === 'text-images'
+                    ? 'bg-[var(--bg-item-active)] text-[var(--text-header)] border-[var(--discord-blurple)]'
+                    : 'border-transparent text-[var(--text-normal)]/80 hover:bg-[var(--bg-item-hover)] hover:text-[var(--text-header)]'
+                }`}
+              >
+                Text &amp; Images
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('keybinds')}
+                className={`w-full text-left px-3 py-1.5 rounded-md text-sm font-medium transition-colors cursor-pointer border-l-2 ${
+                  activeTab === 'keybinds'
+                    ? 'bg-[var(--bg-item-active)] text-[var(--text-header)] border-[var(--discord-blurple)]'
+                    : 'border-transparent text-[var(--text-normal)]/80 hover:bg-[var(--bg-item-hover)] hover:text-[var(--text-header)]'
+                }`}
+              >
+                Keybinds &amp; Streamer
+              </button>
+              <button
+                type="button"
                 onClick={() => setActiveTab('overlay')}
-                className={`w-full text-left px-3 py-1.5 rounded text-sm font-medium transition-colors flex items-center justify-between cursor-pointer ${
+                className={`w-full text-left px-3 py-1.5 rounded-md text-sm font-medium transition-colors flex items-center justify-between cursor-pointer border-l-2 ${
                   activeTab === 'overlay'
-                    ? 'bg-[var(--bg-item-active)] text-[var(--text-header)]'
-                    : 'text-[var(--text-muted)] hover:bg-[var(--bg-item-hover)] hover:text-[var(--text-normal)]'
+                    ? 'bg-[var(--bg-item-active)] text-[var(--text-header)] border-[var(--discord-blurple)]'
+                    : 'border-transparent text-[var(--text-normal)]/80 hover:bg-[var(--bg-item-hover)] hover:text-[var(--text-header)]'
                 }`}
               >
                 <div className="flex items-center gap-2">
@@ -995,8 +1130,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {/* Appearance & Extensions Category */}
           <div>
-            <div className="text-[11px] font-bold text-[var(--text-muted)] uppercase tracking-wider px-2.5 mb-1.5 flex items-center gap-1.5">
-              <Puzzle className="w-3.5 h-3.5 text-[var(--discord-blurple)]" />
+            <div className="text-[10px] font-extrabold text-[var(--text-muted)]/75 uppercase tracking-[0.12em] px-2 pb-1 mb-2 border-b border-[var(--border-subtle)]/70 flex items-center gap-1.5 pointer-events-none select-none">
+              <Puzzle className="w-3 h-3 text-[var(--discord-blurple)]" />
               <span>Appearance &amp; Plugins</span>
             </div>
             <div className="space-y-0.5">
@@ -1080,8 +1215,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {/* Community Hub & Equicord Shortcuts */}
           <div>
-            <div className="text-[11px] font-bold text-[var(--text-muted)] uppercase tracking-wider px-2.5 mb-1.5 flex items-center gap-1.5">
-              <Trophy className="w-3.5 h-3.5 text-[var(--status-idle)]" />
+            <div className="text-[10px] font-extrabold text-[var(--text-muted)]/75 uppercase tracking-[0.12em] px-2 pb-1 mb-2 border-b border-[var(--border-subtle)]/70 flex items-center gap-1.5 pointer-events-none select-none">
+              <Trophy className="w-3 h-3 text-[var(--status-idle)]" />
               <span>Community</span>
             </div>
             <div className="space-y-1">
@@ -4743,6 +4878,236 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="hidden"
                   />
                 </label>
+              </div>
+            </div>
+          )}
+
+          {/* Cloned Discord Tab: Privacy & Safety */}
+          {activeTab === 'privacy' && (
+            <div className="space-y-5">
+              <div>
+                <h2 className="text-xl font-bold text-[var(--text-header)]">Privacy &amp; Safety</h2>
+                <p className="text-xs text-[var(--text-muted)] mt-1">
+                  Control direct message scanning, server DMs, friend requests, and activity visibility.
+                </p>
+              </div>
+              <div className="p-4 rounded-xl bg-[var(--bg-userpanel)] border border-[var(--border-subtle)] space-y-3">
+                <div className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                  Direct Message Spam Filter
+                </div>
+                {(
+                  [
+                    ['keep_safe', 'Keep me safe', 'Automatically scan and filter DMs from non-friends.'],
+                    ['friends_nice', 'My friends are nice', 'Scan DMs from everyone except friends.'],
+                    ['none', 'Do not scan', 'Direct messages will not be scanned.'],
+                  ] as const
+                ).map(([val, title, desc]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => updateClonedSetting('dmSpamFilter', val)}
+                    className={`w-full text-left p-3 rounded-lg border transition-colors cursor-pointer ${
+                      clonedSettings.dmSpamFilter === val
+                        ? 'bg-[var(--discord-blurple)]/15 border-[var(--discord-blurple)] text-white'
+                        : 'bg-[var(--bg-channels)] border-[var(--border-subtle)] text-[var(--text-normal)] hover:bg-[var(--bg-item-hover)]'
+                    }`}
+                  >
+                    <div className="text-sm font-semibold">{title}</div>
+                    <div className="text-xs text-[var(--text-muted)]">{desc}</div>
+                  </button>
+                ))}
+              </div>
+              <div className="p-4 rounded-xl bg-[var(--bg-userpanel)] border border-[var(--border-subtle)] space-y-3">
+                {(
+                  [
+                    ['allowServerDms', 'Allow direct messages from server members', 'Applies to newly joined servers and synced channels.'],
+                    ['friendRequestsEveryone', 'Friend requests from Everyone', 'Allow anyone to send you a friend request.'],
+                    ['friendRequestsMutual', 'Friend requests from Mutual Servers / Friends', 'Allow people sharing a server or friend to add you.'],
+                    ['activityPrivacyShowRpc', 'Display current activity (Proxmox Discord RPC)', 'Show your live activity separately from your custom status.'],
+                  ] as const
+                ).map(([key, label, desc]) => (
+                  <div key={key} className="flex items-center justify-between gap-3 py-1">
+                    <div>
+                      <div className="text-sm font-semibold text-[var(--text-header)]">{label}</div>
+                      <div className="text-xs text-[var(--text-muted)]">{desc}</div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={clonedSettings[key]}
+                      onClick={() => updateClonedSetting(key, !clonedSettings[key])}
+                      className={`w-11 h-6 rounded-full transition-colors relative cursor-pointer flex-shrink-0 ${
+                        clonedSettings[key] ? 'bg-[var(--discord-blurple)]' : 'bg-[#353842]'
+                      }`}
+                    >
+                      <span
+                        className={`block w-4 h-4 rounded-full bg-white transition-transform absolute top-1 ${
+                          clonedSettings[key] ? 'left-6' : 'left-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Cloned Discord Tab: Notifications */}
+          {activeTab === 'notifications' && (
+            <div className="space-y-5">
+              <div>
+                <h2 className="text-xl font-bold text-[var(--text-header)]">Notifications</h2>
+                <p className="text-xs text-[var(--text-muted)] mt-1">
+                  Customize desktop alerts, unread badges, taskbar flashes, and notification sounds.
+                </p>
+              </div>
+              <div className="p-4 rounded-xl bg-[var(--bg-userpanel)] border border-[var(--border-subtle)] space-y-3">
+                {(
+                  [
+                    ['desktopNotifications', 'Enable Desktop Notifications', 'Show native Windows toast alerts for incoming mentions & DMs.'],
+                    ['unreadBadge', 'Enable Unread Message Badge', 'Show a red counter badge on the app icon and tray.'],
+                    ['taskbarFlash', 'Enable Taskbar Flashing', 'Flash the Windows taskbar icon when a new mention arrives.'],
+                    ['ttsNotifications', 'Text-to-Speech Notifications', 'Read incoming /tts messages aloud.'],
+                    ['soundMessage', 'Message Sound', 'Play a ping sound when receiving new messages.'],
+                    ['soundCallRing', 'Incoming Call Ring', 'Play ringtone on incoming DM or Group calls (Silent Calls bypass this).'],
+                  ] as const
+                ).map(([key, label, desc]) => (
+                  <div key={key} className="flex items-center justify-between gap-3 py-1">
+                    <div>
+                      <div className="text-sm font-semibold text-[var(--text-header)]">{label}</div>
+                      <div className="text-xs text-[var(--text-muted)]">{desc}</div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={clonedSettings[key]}
+                      onClick={() => updateClonedSetting(key, !clonedSettings[key])}
+                      className={`w-11 h-6 rounded-full transition-colors relative cursor-pointer flex-shrink-0 ${
+                        clonedSettings[key] ? 'bg-[var(--discord-blurple)]' : 'bg-[#353842]'
+                      }`}
+                    >
+                      <span
+                        className={`block w-4 h-4 rounded-full bg-white transition-transform absolute top-1 ${
+                          clonedSettings[key] ? 'left-6' : 'left-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Cloned Discord Tab: Text & Images */}
+          {activeTab === 'text-images' && (
+            <div className="space-y-5">
+              <div>
+                <h2 className="text-xl font-bold text-[var(--text-header)]">Text &amp; Images</h2>
+                <p className="text-xs text-[var(--text-muted)] mt-1">
+                  Configure media embeds, GIF playback, spoilers, message density, and developer mode.
+                </p>
+              </div>
+              <div className="p-4 rounded-xl bg-[var(--bg-userpanel)] border border-[var(--border-subtle)] space-y-3">
+                {(
+                  [
+                    ['inlineImages', 'Display images & videos inline', 'Render uploaded media directly inside chat.'],
+                    ['autoPlayGifs', 'Automatically play GIFs when focused', 'Pause GIFs when the app loses focus to save CPU.'],
+                    ['animatedEmojis', 'Play animated emojis', 'Animate custom Discord & Protutech emojis.'],
+                    ['showReactions', 'Show emoji reactions on messages', 'Display reaction pills below messages.'],
+                    ['linkPreviews', 'Show website preview info from links', 'Render rich embed cards for pasted URLs.'],
+                    ['compactMode', 'Compact Message Display', 'Fit more messages on screen at once.'],
+                    ['developerMode', 'Developer Mode', 'Enable Copy User ID / Channel ID / Message ID actions.'],
+                    ['hardwareAcceleration', 'Hardware Acceleration', 'Use GPU acceleration for smoother scrolling & video.'],
+                  ] as const
+                ).map(([key, label, desc]) => (
+                  <div key={key} className="flex items-center justify-between gap-3 py-1">
+                    <div>
+                      <div className="text-sm font-semibold text-[var(--text-header)]">{label}</div>
+                      <div className="text-xs text-[var(--text-muted)]">{desc}</div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={clonedSettings[key]}
+                      onClick={() => updateClonedSetting(key, !clonedSettings[key])}
+                      className={`w-11 h-6 rounded-full transition-colors relative cursor-pointer flex-shrink-0 ${
+                        clonedSettings[key] ? 'bg-[var(--discord-blurple)]' : 'bg-[#353842]'
+                      }`}
+                    >
+                      <span
+                        className={`block w-4 h-4 rounded-full bg-white transition-transform absolute top-1 ${
+                          clonedSettings[key] ? 'left-6' : 'left-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Cloned Discord Tab: Keybinds & Streamer Mode */}
+          {activeTab === 'keybinds' && (
+            <div className="space-y-5">
+              <div>
+                <h2 className="text-xl font-bold text-[var(--text-header)]">Keybinds, Accessibility &amp; Streamer Mode</h2>
+                <p className="text-xs text-[var(--text-muted)] mt-1">
+                  Global shortcuts, reduced motion, and privacy protection while streaming.
+                </p>
+              </div>
+              <div className="p-4 rounded-xl bg-[var(--bg-userpanel)] border border-[var(--border-subtle)] space-y-2">
+                <div className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)] mb-2">
+                  Active Global Shortcuts
+                </div>
+                {[
+                  ['Toggle Mute', 'Ctrl + Shift + M'],
+                  ['Toggle Deafen', 'Ctrl + Shift + D'],
+                  ['Toggle In-Game Overlay', 'Ctrl + Shift + O'],
+                  ['Save Video Clip', 'Ctrl + Shift + S'],
+                  ['Zoom In / Out / Reset', 'Ctrl + Scroll  •  Ctrl + + / - / 0'],
+                ].map(([action, keys]) => (
+                  <div
+                    key={action}
+                    className="flex items-center justify-between px-3 py-2 rounded-lg bg-[var(--bg-channels)] border border-[var(--border-subtle)] text-xs"
+                  >
+                    <span className="font-semibold text-[var(--text-header)]">{action}</span>
+                    <kbd className="px-2 py-0.5 rounded bg-black/40 border border-white/15 font-mono text-[11px] text-cyan-300">
+                      {keys}
+                    </kbd>
+                  </div>
+                ))}
+              </div>
+              <div className="p-4 rounded-xl bg-[var(--bg-userpanel)] border border-[var(--border-subtle)] space-y-3">
+                {(
+                  [
+                    ['reducedMotion', 'Enable Reduced Motion', 'Minimize UI animations and transitions.'],
+                    ['streamerMode', 'Enable Streamer Mode', 'Protect sensitive info automatically when OBS or streaming is active.'],
+                    ['streamerHidePersonalInfo', 'Hide Personal Information & Invite Links', 'Mask email, tokens, and server invites in Streamer Mode.'],
+                    ['streamerDisableSounds', 'Disable Sounds & Notifications in Streamer Mode', 'Silence desktop pings and ringtones while live.'],
+                  ] as const
+                ).map(([key, label, desc]) => (
+                  <div key={key} className="flex items-center justify-between gap-3 py-1">
+                    <div>
+                      <div className="text-sm font-semibold text-[var(--text-header)]">{label}</div>
+                      <div className="text-xs text-[var(--text-muted)]">{desc}</div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={clonedSettings[key]}
+                      onClick={() => updateClonedSetting(key, !clonedSettings[key])}
+                      className={`w-11 h-6 rounded-full transition-colors relative cursor-pointer flex-shrink-0 ${
+                        clonedSettings[key] ? 'bg-[var(--discord-blurple)]' : 'bg-[#353842]'
+                      }`}
+                    >
+                      <span
+                        className={`block w-4 h-4 rounded-full bg-white transition-transform absolute top-1 ${
+                          clonedSettings[key] ? 'left-6' : 'left-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                ))}
               </div>
             </div>
           )}

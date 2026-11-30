@@ -983,6 +983,50 @@ export class MatrixClientService {
     }
   }
 
+  public async getDiscordUserProfile(discordUserId: string): Promise<{
+    id: string;
+    username: string;
+    globalName: string;
+    avatarUrl?: string;
+    bannerUrl?: string;
+    accentColor?: string;
+    bio?: string;
+    pronouns?: string;
+    createdAt?: number | null;
+    badges: string[];
+    connectedAccounts: Array<{ type: string; name: string; verified: boolean }>;
+    mutualGuilds: Array<{ id: string; name: string; iconUrl?: string; nick?: string }>;
+    mutualFriendsCount: number;
+    presence?: 'online' | 'idle' | 'dnd' | 'offline';
+    statusMsg?: string;
+  } | null> {
+    try {
+      const res = await this.fetchApi(`/api/discord/user/${encodeURIComponent(discordUserId)}/profile`);
+      if (!res.ok) return null;
+      const data = (await res.json()) as { ok?: boolean; profile?: unknown };
+      if (!data.ok || !data.profile) return null;
+      return data.profile as {
+        id: string;
+        username: string;
+        globalName: string;
+        avatarUrl?: string;
+        bannerUrl?: string;
+        accentColor?: string;
+        bio?: string;
+        pronouns?: string;
+        createdAt?: number | null;
+        badges: string[];
+        connectedAccounts: Array<{ type: string; name: string; verified: boolean }>;
+        mutualGuilds: Array<{ id: string; name: string; iconUrl?: string; nick?: string }>;
+        mutualFriendsCount: number;
+        presence?: 'online' | 'idle' | 'dnd' | 'offline';
+        statusMsg?: string;
+      };
+    } catch {
+      return null;
+    }
+  }
+
   public async syncDiscordStatus(payload: {
     status?: 'online' | 'idle' | 'dnd' | 'offline';
     customStatusText?: string;

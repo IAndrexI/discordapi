@@ -95,7 +95,7 @@ function createDefaultProfile(): UserProfileCustomizations {
     pronouns: '',
     bio: '',
     customStatus: savedStatus,
-    customStatusEmoji: '⚡',
+    customStatusEmoji: '',
     presence: savedPresence,
     avatarUrl: '',
     bannerColor: '#0e7490',

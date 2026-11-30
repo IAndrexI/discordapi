@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { livekit } from '../services/livekit';
 import { matrix } from '../services/matrix';
+import { proxmoxRpc, type ProxmoxRpcSnapshot } from '../services/proxmoxRpc';
 import {
   userProfileService,
   type UserProfileCustomizations,
@@ -60,15 +61,18 @@ export const UserBar: React.FC<UserBarProps> = ({
     overlayService.getConfig()
   );
   const [showStatusPicker, setShowStatusPicker] = useState(false);
+  const [rpcSnap, setRpcSnap] = useState<ProxmoxRpcSnapshot>(() => proxmoxRpc.getSnapshot());
   const [customStatusEmoji, setCustomStatusEmoji] = useState<string>(() => {
     try {
-      return localStorage.getItem('protutech_custom_status_emoji') || '⚡';
+      const saved = localStorage.getItem('protutech_custom_status_emoji') || '';
+      return saved === '⚡' ? '' : saved;
     } catch {
-      return '⚡';
+      return '';
     }
   });
   const updateStatusEmoji = (emoji: string) => {
     setCustomStatusEmoji(emoji);
+    setStatusEmoji(emoji);
     try {
       localStorage.setItem('protutech_custom_status_emoji', emoji);
     } catch {
@@ -76,15 +80,18 @@ export const UserBar: React.FC<UserBarProps> = ({
     }
   };
   const [statusDraft, setStatusDraft] = useState(profile.customStatus);
-  const [statusEmoji, setStatusEmoji] = useState(profile.customStatusEmoji || '⚡');
+  const [statusEmoji, setStatusEmoji] = useState(
+    profile.customStatusEmoji === '⚡' ? '' : profile.customStatusEmoji || ''
+  );
   const popoverRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const unsubProfile = userProfileService.subscribe(next => {
       setProfile(next);
       setStatusDraft(next.customStatus);
-      setStatusEmoji(next.customStatusEmoji || '⚡');
+      setStatusEmoji(next.customStatusEmoji || '');
     });
+    const unsubRpc = proxmoxRpc.subscribe(setRpcSnap);
     const unsubOverlay = overlayService.subscribe(nextCfg => {
       setOverlayConfig(nextCfg);
     });
@@ -109,9 +116,9 @@ export const UserBar: React.FC<UserBarProps> = ({
         patch.presence = p.status;
       }
       if (p.customStatusText !== undefined) {
-        patch.customStatus = p.customStatusText;
+        patch.customStatus = p.customStatusText.replace(/^(⚡\s*)+/, '').trim();
       }
-      if (p.customStatusEmoji !== undefined && p.customStatusEmoji) {
+      if (p.customStatusEmoji !== undefined) {
         patch.customStatusEmoji = p.customStatusEmoji;
         setCustomStatusEmoji(p.customStatusEmoji);
       }
@@ -138,6 +145,7 @@ export const UserBar: React.FC<UserBarProps> = ({
 
     return () => {
       unsubProfile();
+      unsubRpc();
       unsubOverlay();
       unsubVoice();
       unsubAudio();
@@ -257,13 +265,18 @@ export const UserBar: React.FC<UserBarProps> = ({
     }
   };
 
-  const statusSubtitle = profile.customStatus.trim()
-    ? `${profile.customStatusEmoji ? `${profile.customStatusEmoji} ` : ''}${profile.customStatus.trim()}`
+  const cleanCustomText = profile.customStatus.replace(/^(⚡\s*)+/, '').trim();
+  const statusSubtitle = cleanCustomText
+    ? `${profile.customStatusEmoji ? `${profile.customStatusEmoji} ` : ''}${cleanCustomText}`
     : presence === 'dnd'
-    ? 'Busy'
-    : presence === 'offline'
-    ? 'Invisible'
-    : presence;
+      ? 'Busy'
+      : presence === 'offline'
+        ? 'Invisible'
+        : presence;
+  const activitySubtitle =
+    rpcSnap.enabled && rpcSnap.connected && rpcSnap.activeScreen
+      ? `${rpcSnap.activeScreen.name}`
+      : '';
 
   return (
     <div
@@ -422,6 +435,76 @@ export const UserBar: React.FC<UserBarProps> = ({
             </div>
           </form>
 
+          {/* Proxmox Discord RPC Live Activity Card */}
+          <div className="pt-2 border-t border-[var(--border-subtle)] space-y-1.5">
+            <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+              <span className="flex items-center gap-1.5">
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    rpcSnap.enabled && rpcSnap.connected
+                      ? 'bg-emerald-400'
+                      : 'bg-zinc-500'
+                  }`}
+                />
+                <span>Proxmox Discord RPC</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => proxmoxRpc.setEnabled(!rpcSnap.enabled)}
+                className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                  rpcSnap.enabled
+                    ? 'bg-emerald-500/20 text-emerald-300'
+                    : 'bg-zinc-700/50 text-zinc-400'
+                }`}
+              >
+                {rpcSnap.enabled ? 'ON' : 'OFF'}
+              </button>
+            </div>
+            {rpcSnap.enabled && rpcSnap.connected && rpcSnap.activeScreen ? (
+              <div className="p-2 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] flex items-start gap-2">
+                {rpcSnap.activeScreen.large_image && (
+                  <img
+                    src={rpcSnap.activeScreen.large_image}
+                    alt={rpcSnap.activeScreen.name}
+                    className="w-8 h-8 rounded object-cover flex-shrink-0"
+                  />
+                )}
+                <div className="min-w-0 flex-1 leading-tight">
+                  <div className="text-[11px] font-bold text-[var(--text-header)] truncate">
+                    {rpcSnap.activeScreen.name}
+                  </div>
+                  <div className="text-[10px] text-[var(--text-normal)] truncate">
+                    {rpcSnap.activeScreen.details}
+                  </div>
+                  <div className="text-[10px] text-[var(--text-muted)] truncate">
+                    {rpcSnap.activeScreen.state}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="text-[10px] text-[var(--text-muted)]">
+                {rpcSnap.enabled
+                  ? 'Waiting for Proxmox RPC (port 8989)...'
+                  : 'Discord RPC display paused'}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                const url = proxmoxRpc.getDashboardUrl();
+                if (window.electronAPI?.openSharedBrowser) {
+                  void window.electronAPI.openSharedBrowser(url);
+                } else {
+                  window.open(url, '_blank', 'noopener,noreferrer');
+                }
+                setShowStatusPicker(false);
+              }}
+              className="w-full py-1 rounded text-[10px] font-semibold bg-[var(--discord-blurple)]/20 hover:bg-[var(--discord-blurple)]/35 text-indigo-300 cursor-pointer transition-colors"
+            >
+              Open DiscordRPC Dashboard
+            </button>
+          </div>
+
           {/* Quick Utilities */}
           <div className="pt-2 border-t border-[var(--border-subtle)] flex items-center gap-1.5">
             <button
@@ -503,6 +586,14 @@ export const UserBar: React.FC<UserBarProps> = ({
           <span className="text-[10px] text-[var(--text-muted)] truncate capitalize">
             {statusSubtitle}
           </span>
+          {activitySubtitle && (
+            <span
+              className="text-[9px] text-emerald-400 font-semibold truncate"
+              title={`Activity: ${rpcSnap.activeScreen?.details || activitySubtitle}`}
+            >
+              Playing {activitySubtitle}
+            </span>
+          )}
         </div>
       </button>
 

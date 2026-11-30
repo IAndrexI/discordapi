@@ -338,9 +338,12 @@ export const App: React.FC = () => {
     const handleOpenCameraPreview = () => {
       setIsCameraPreviewOpen(true);
     };
+    const handleOpenSettingsEvent = () => setIsSettingsOpen(true);
     window.addEventListener('protutech:open-camera-preview', handleOpenCameraPreview);
+    window.addEventListener('protutech:open-settings', handleOpenSettingsEvent);
     return () => {
       window.removeEventListener('protutech:open-camera-preview', handleOpenCameraPreview);
+      window.removeEventListener('protutech:open-settings', handleOpenSettingsEvent);
     };
   }, []);
 
@@ -1192,7 +1195,7 @@ export const App: React.FC = () => {
     };
   }, [activeVoiceRoom, activeGuildId, guilds, rooms]);
 
-  const handleJoinVoice = async (room: MatrixRoom) => {
+  const handleJoinVoice = async (room: MatrixRoom, options?: { silent?: boolean }) => {
     if (
       room.userLimit &&
       room.userLimit > 0 &&
@@ -1204,6 +1207,10 @@ export const App: React.FC = () => {
     }
     if (room.bitrate) {
       livekit.setChannelBitrate(room.bitrate);
+    }
+    if (options?.silent && room.discordChannelId) {
+      // Join Discord voice silently via Gateway op 4 without calling POST /call/ring
+      void matrix.joinDiscordVoice(room.discordGuildId || null, room.discordChannelId, false, false);
     }
     await livekit.joinVoice(room.name, effectiveUserId, effectiveDisplayName);
     if (room.isAfkChannel) {
