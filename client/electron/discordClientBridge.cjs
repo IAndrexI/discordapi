@@ -93,7 +93,84 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
   let gatewayStatus = 'disconnected'; // 'disconnected' | 'connecting' | 'connected' | 'error'
   let lastError = null;
   let currentUser = null;
+  let currentPresence = {
+    status: 'online', // 'online' | 'idle' | 'dnd' | 'offline'
+    customStatusText: '',
+    customStatusEmoji: '',
+  };
   const voiceStatesByChannel = new Map();
+
+  function normalizePresenceStatus(raw) {
+    const s = String(raw || '').toLowerCase();
+    if (s === 'dnd') return 'dnd';
+    if (s === 'idle') return 'idle';
+    if (s === 'invisible' || s === 'offline') return 'offline';
+    return 'online';
+  }
+
+  function applyOwnDiscordStatus({ status, customStatusText, customStatusEmoji }, shouldBroadcast = true) {
+    if (status !== undefined) {
+      currentPresence.status = normalizePresenceStatus(status);
+    }
+    if (customStatusText !== undefined) {
+      currentPresence.customStatusText = String(customStatusText || '');
+    }
+    if (customStatusEmoji !== undefined) {
+      currentPresence.customStatusEmoji = String(customStatusEmoji || '');
+    }
+    if (store.db.settings) {
+      store.db.settings.status = currentPresence.status;
+      store.db.settings.customStatusText = currentPresence.customStatusText;
+      store.db.settings.customStatusEmoji = currentPresence.customStatusEmoji;
+    }
+    const localUser = store.db.users['@andrex:local.protutech'];
+    if (localUser) {
+      localUser.presence = currentPresence.status;
+      localUser.statusMsg = currentPresence.customStatusText;
+    }
+    store.save();
+    if (shouldBroadcast) {
+      broadcastEvent('discord_user_status', { ...currentPresence });
+      broadcastEvent('presence', {
+        userId: '@andrex:local.protutech',
+        presence: currentPresence.status,
+        statusMsg: currentPresence.customStatusText,
+      });
+    }
+  }
+
+  function applyFriendDiscordPresence(discordUserId, rawStatus, activities) {
+    if (!discordUserId) return;
+    const mappedStatus = normalizePresenceStatus(rawStatus);
+    const customAct = Array.isArray(activities) ? activities.find((a) => a && a.type === 4) : null;
+    const statusMsg = customAct
+      ? [customAct.emoji?.name, customAct.state].filter(Boolean).join(' ').trim()
+      : undefined;
+    const targetMxid = `@dc_${discordUserId}:discord.bridge`;
+    let changed = false;
+    for (const room of store.db.rooms || []) {
+      if (!Array.isArray(room.members)) continue;
+      for (const m of room.members) {
+        if (String(m.discordId || '') === String(discordUserId) || m.userId === targetMxid) {
+          if (m.presence !== mappedStatus) {
+            m.presence = mappedStatus;
+            changed = true;
+          }
+          if (statusMsg !== undefined && m.statusMsg !== statusMsg) {
+            m.statusMsg = statusMsg;
+            changed = true;
+          }
+        }
+      }
+    }
+    if (changed) {
+      broadcastEvent('presence', {
+        userId: targetMxid,
+        presence: mappedStatus,
+        statusMsg,
+      });
+    }
+  }
 
   async function api(endpoint, options = {}, attempt = 0) {
     const activeToken = options.token || token;
@@ -350,7 +427,78 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
         broadcastEvent('rooms_updated', { source: 'gateway_ready' });
       }
 
+      // Sync YOUR real Discord status & custom status from Gateway READY
+      const settingsStatus = d.user_settings?.status;
+      const sessionStatus = Array.isArray(d.sessions) && d.sessions[0]?.status ? d.sessions[0].status : undefined;
+      const cs = d.user_settings?.custom_status;
+      applyOwnDiscordStatus({
+        status: settingsStatus || sessionStatus || currentPresence.status,
+        customStatusText: cs?.text !== undefined ? String(cs.text || '') : currentPresence.customStatusText,
+        customStatusEmoji: cs?.emoji_name !== undefined ? String(cs.emoji_name || '') : currentPresence.customStatusEmoji,
+      });
+
+      // Sync friends' & DM contacts' real Discord presences from Gateway READY
+      const readyPresences = [
+        ...(Array.isArray(d.presences) ? d.presences : []),
+        ...(Array.isArray(d.merged_presences?.friends) ? d.merged_presences.friends : []),
+      ];
+      for (const p of readyPresences) {
+        const uid = p?.user?.id || p?.user_id;
+        if (uid) applyFriendDiscordPresence(uid, p.status, p.activities);
+      }
+
       broadcastEvent('discord_status', getStatus());
+      return;
+    }
+
+    if (eventName === 'SESSIONS_REPLACE') {
+      const sessions = Array.isArray(d) ? d : [];
+      if (sessions.length > 0 && sessions[0]?.status) {
+        const customAct = Array.isArray(sessions[0].activities)
+          ? sessions[0].activities.find((a) => a && a.type === 4)
+          : null;
+        applyOwnDiscordStatus({
+          status: sessions[0].status,
+          ...(customAct
+            ? {
+                customStatusText: String(customAct.state || ''),
+                customStatusEmoji: String(customAct.emoji?.name || ''),
+              }
+            : {}),
+        });
+      }
+      return;
+    }
+
+    if (eventName === 'USER_SETTINGS_UPDATE') {
+      const patch = {};
+      if (d.status !== undefined) patch.status = d.status;
+      if (d.custom_status !== undefined) {
+        patch.customStatusText = d.custom_status?.text ? String(d.custom_status.text) : '';
+        patch.customStatusEmoji = d.custom_status?.emoji_name ? String(d.custom_status.emoji_name) : '';
+      }
+      if (Object.keys(patch).length > 0) {
+        applyOwnDiscordStatus(patch);
+      }
+      return;
+    }
+
+    if (eventName === 'PRESENCE_UPDATE') {
+      const uid = d.user?.id || d.user_id;
+      if (uid && currentUser && String(uid) === String(currentUser.id)) {
+        const customAct = Array.isArray(d.activities) ? d.activities.find((a) => a && a.type === 4) : null;
+        applyOwnDiscordStatus({
+          status: d.status,
+          ...(customAct
+            ? {
+                customStatusText: String(customAct.state || ''),
+                customStatusEmoji: String(customAct.emoji?.name || ''),
+              }
+            : {}),
+        });
+      } else if (uid) {
+        applyFriendDiscordPresence(uid, d.status, d.activities);
+      }
       return;
     }
 
@@ -633,7 +781,6 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
                   browser: 'Chrome',
                   device: '',
                 },
-                presence: { status: 'online', since: 0, activities: [], afk: false },
               },
             })
           );
@@ -699,7 +846,64 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       gatewayStatus,
       lastError,
       user: currentUser,
+      presence: { ...currentPresence },
     };
+  }
+
+  async function updateDiscordPresence({ status, customStatusText, customStatusEmoji } = {}) {
+    applyOwnDiscordStatus({ status, customStatusText, customStatusEmoji }, true);
+    if (!token) return { ok: false, error: 'Discord not connected' };
+
+    const discordStatus = currentPresence.status === 'offline' ? 'invisible' : currentPresence.status;
+    const activities =
+      currentPresence.customStatusText || currentPresence.customStatusEmoji
+        ? [
+            {
+              name: 'Custom Status',
+              type: 4,
+              state: currentPresence.customStatusText || undefined,
+              emoji: currentPresence.customStatusEmoji
+                ? { name: currentPresence.customStatusEmoji }
+                : undefined,
+            },
+          ]
+        : [];
+
+    // 1. Send live Gateway op 3 Presence Update
+    if (ws && ws.readyState === 1) {
+      try {
+        ws.send(
+          JSON.stringify({
+            op: 3,
+            d: {
+              since: discordStatus === 'idle' ? Date.now() : 0,
+              activities,
+              status: discordStatus,
+              afk: discordStatus === 'idle',
+            },
+          })
+        );
+      } catch {
+        // Ignore transient WS send error
+      }
+    }
+
+    // 2. Persist status + custom_status via Discord user settings API
+    const settingsPayload = {
+      status: discordStatus,
+      custom_status:
+        currentPresence.customStatusText || currentPresence.customStatusEmoji
+          ? {
+              text: currentPresence.customStatusText || null,
+              emoji_name: currentPresence.customStatusEmoji || null,
+            }
+          : null,
+    };
+    const res = await api('/users/@me/settings', {
+      method: 'PATCH',
+      body: settingsPayload,
+    });
+    return { ok: res.ok || (ws && ws.readyState === 1), presence: { ...currentPresence } };
   }
 
   function sendVoiceStateUpdate(guildId, channelId, selfMute = false, selfDeaf = false) {
@@ -726,6 +930,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
     getToken: () => token,
     normalizeDiscordMessage,
     sendVoiceStateUpdate,
+    updateDiscordPresence,
     getVoiceStatesForChannel: (channelId) =>
       Array.from((voiceStatesByChannel.get(String(channelId)) || new Map()).values()),
   };

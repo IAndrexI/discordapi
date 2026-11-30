@@ -2078,7 +2078,24 @@ function createRequestHandler(dataDir) {
         store.save();
       }
       broadcastEvent('presence', { userId, presence, statusMsg: body.status_msg });
+      if (discordBridge.getStatus?.()?.connected && typeof discordBridge.updateDiscordPresence === 'function') {
+        void discordBridge.updateDiscordPresence({
+          status: presence,
+          ...(body.status_msg !== undefined ? { customStatusText: String(body.status_msg) } : {}),
+        });
+      }
       sendJson(res, 200, {});
+      return;
+    }
+
+    if (pathname === '/api/discord/status' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const result = await discordBridge.updateDiscordPresence({
+        status: body.status,
+        customStatusText: body.customStatusText,
+        customStatusEmoji: body.customStatusEmoji,
+      });
+      sendJson(res, 200, result);
       return;
     }
 

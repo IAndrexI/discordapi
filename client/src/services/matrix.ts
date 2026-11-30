@@ -958,6 +958,11 @@ export class MatrixClientService {
     gatewayStatus: string;
     lastError: string | null;
     user: { id: string; username: string; globalName: string; avatar: string | null } | null;
+    presence?: {
+      status: 'online' | 'idle' | 'dnd' | 'offline';
+      customStatusText?: string;
+      customStatusEmoji?: string;
+    };
   }> {
     try {
       const res = await this.fetchApi('/api/discord/status', { method: 'GET' });
@@ -967,9 +972,30 @@ export class MatrixClientService {
         gatewayStatus: string;
         lastError: string | null;
         user: { id: string; username: string; globalName: string; avatar: string | null } | null;
+        presence?: {
+          status: 'online' | 'idle' | 'dnd' | 'offline';
+          customStatusText?: string;
+          customStatusEmoji?: string;
+        };
       };
     } catch {
       return { connected: false, gatewayStatus: 'disconnected', lastError: null, user: null };
+    }
+  }
+
+  public async syncDiscordStatus(payload: {
+    status?: 'online' | 'idle' | 'dnd' | 'offline';
+    customStatusText?: string;
+    customStatusEmoji?: string;
+  }): Promise<void> {
+    try {
+      await this.fetchApi('/api/discord/status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+    } catch {
+      // Ignore if offline or Discord not connected
     }
   }
 
@@ -2560,6 +2586,21 @@ export class MatrixClientService {
           this.presenceListeners.forEach((cb) => cb(payload.userId!, payload.presence!));
         } catch {
           // Ignore malformed SSE presence
+        }
+      });
+
+      es.addEventListener('discord_user_status', (ev) => {
+        try {
+          const payload = JSON.parse((ev as MessageEvent<string>).data) as {
+            status?: 'online' | 'idle' | 'dnd' | 'offline';
+            customStatusText?: string;
+            customStatusEmoji?: string;
+          };
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('protutech:discord-status-sync', { detail: payload }));
+          }
+        } catch {
+          // Ignore malformed SSE discord_user_status
         }
       });
 

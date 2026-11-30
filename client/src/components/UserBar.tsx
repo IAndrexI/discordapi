@@ -16,6 +16,7 @@ import {
   Camera,
 } from 'lucide-react';
 import { livekit } from '../services/livekit';
+import { matrix } from '../services/matrix';
 import {
   userProfileService,
   type UserProfileCustomizations,
@@ -95,11 +96,52 @@ export const UserBar: React.FC<UserBarProps> = ({
     const unsubAudio = livekit.subscribeAudioLevel(() => {
       setIsLoopback(livekit.isMicLoopbackEnabled());
     });
+
+    // Keep Protutech status synced with live Discord status
+    const applyDiscordStatus = (p?: {
+      status?: 'online' | 'idle' | 'dnd' | 'offline';
+      customStatusText?: string;
+      customStatusEmoji?: string;
+    }) => {
+      if (!p) return;
+      const patch: Partial<UserProfileCustomizations> = {};
+      if (p.status && ['online', 'idle', 'dnd', 'offline'].includes(p.status)) {
+        patch.presence = p.status;
+      }
+      if (p.customStatusText !== undefined) {
+        patch.customStatus = p.customStatusText;
+      }
+      if (p.customStatusEmoji !== undefined && p.customStatusEmoji) {
+        patch.customStatusEmoji = p.customStatusEmoji;
+        setCustomStatusEmoji(p.customStatusEmoji);
+      }
+      if (Object.keys(patch).length > 0) {
+        userProfileService.updateProfile(patch);
+      }
+    };
+
+    const onDiscordStatusSync = (ev: Event) => {
+      const detail = (ev as CustomEvent<{
+        status?: 'online' | 'idle' | 'dnd' | 'offline';
+        customStatusText?: string;
+        customStatusEmoji?: string;
+      }>).detail;
+      applyDiscordStatus(detail);
+    };
+    window.addEventListener('protutech:discord-status-sync', onDiscordStatusSync);
+
+    void matrix.getDiscordStatus().then(res => {
+      if (res?.connected && res.presence) {
+        applyDiscordStatus(res.presence);
+      }
+    });
+
     return () => {
       unsubProfile();
       unsubOverlay();
       unsubVoice();
       unsubAudio();
+      window.removeEventListener('protutech:discord-status-sync', onDiscordStatusSync);
     };
   }, []);
 
@@ -158,13 +200,19 @@ export const UserBar: React.FC<UserBarProps> = ({
 
   const handleStatusChange = (newStatus: 'online' | 'idle' | 'dnd' | 'offline') => {
     userProfileService.updateProfile({ presence: newStatus });
+    void matrix.syncDiscordStatus({ status: newStatus });
     setShowStatusPicker(false);
   };
 
   const handleSaveCustomStatus = (e: React.FormEvent) => {
     e.preventDefault();
+    const trimmed = statusDraft.trim();
     userProfileService.updateProfile({
-      customStatus: statusDraft.trim(),
+      customStatus: trimmed,
+      customStatusEmoji: statusEmoji,
+    });
+    void matrix.syncDiscordStatus({
+      customStatusText: trimmed,
       customStatusEmoji: statusEmoji,
     });
     setShowStatusPicker(false);
@@ -173,6 +221,7 @@ export const UserBar: React.FC<UserBarProps> = ({
   const handleClearCustomStatus = () => {
     setStatusDraft('');
     userProfileService.updateProfile({ customStatus: '' });
+    void matrix.syncDiscordStatus({ customStatusText: '', customStatusEmoji: '' });
   };
 
   const handleCycleEmoji = () => {
