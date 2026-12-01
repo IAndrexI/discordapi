@@ -36,6 +36,7 @@ import {
 import type { MatrixMessage, MatrixRoom } from '../types';
 import { EmojiPicker } from './EmojiPicker';
 import { matrix } from '../services/matrix';
+import { steamService } from '../services/steam';
 import { vencord } from '../services/vencord';
 import { scriptEngine } from '../services/scriptEngine';
 import { discordSettingsSync } from '../services/discordSettingsSync';
@@ -404,42 +405,81 @@ const MessageRow = React.memo<MessageRowProps>(
       );
     };
 
+    const resolvedMediaUrl = msg.mediaUrl
+      ? matrix.mxcToHttp(msg.mediaUrl) || msg.mediaUrl
+      : undefined;
+    const isGifvVideo = Boolean(
+      msg.mediaType === 'video' &&
+        msg.mediaUrl &&
+        /(tenor\.com|giphy\.com|\.gif)/i.test(decodeURIComponent(msg.mediaUrl))
+    );
+    const directGameUriMatch = (msg.body || '').match(
+      /(?:steam|com\.epicgames\.launcher|roblox|minecraft|battlenet|xbox|riotclient):\/\/[^\s<>")]+/i
+    );
+    const directGameUri = directGameUriMatch ? directGameUriMatch[0] : null;
+
     const renderAttachmentsAndReactions = () => (
       <>
-        {msg.mediaType === 'video' && msg.mediaUrl && (
+        {directGameUri && (
+          <div className="mt-1.5 max-w-md rounded-lg bg-[var(--bg-card)] border border-[var(--discord-blurple)]/40 p-2.5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <Gamepad2 className="w-5 h-5 text-[var(--text-link)] flex-shrink-0" />
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-[var(--text-header)] truncate">
+                  Direct Game Invite
+                </div>
+                <div className="text-[10px] font-mono text-[var(--text-muted)] truncate">
+                  {directGameUri}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => steamService.launchGame(directGameUri)}
+              className="px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex-shrink-0 cursor-pointer transition-colors"
+            >
+              Join Game
+            </button>
+          </div>
+        )}
+
+        {msg.mediaType === 'video' && resolvedMediaUrl && (
           <div className="mt-1.5 max-w-lg rounded-md overflow-hidden border border-[var(--border-subtle)] bg-black">
             <video
-              src={msg.mediaUrl}
-              controls
+              src={resolvedMediaUrl}
+              controls={!isGifvVideo}
+              autoPlay={isGifvVideo}
+              loop={isGifvVideo}
+              muted={isGifvVideo}
               playsInline
               className="w-full max-h-[360px] object-contain"
             />
           </div>
         )}
 
-        {msg.mediaType === 'image' && msg.mediaUrl && (
+        {msg.mediaType === 'image' && resolvedMediaUrl && (
           <div className="mt-1.5 max-w-md rounded-md overflow-hidden border border-[var(--border-subtle)] inline-block">
             <img
-              src={msg.mediaUrl}
+              src={resolvedMediaUrl}
               alt={msg.body || 'Attachment'}
-              onClick={() => window.open(msg.mediaUrl, '_blank')}
+              onClick={() => window.open(resolvedMediaUrl, '_blank')}
               className="max-h-[320px] rounded object-cover cursor-pointer hover:opacity-95"
             />
           </div>
         )}
 
-        {msg.mediaType === 'audio' && msg.mediaUrl && (
+        {msg.mediaType === 'audio' && resolvedMediaUrl && (
           <div className="mt-1.5 max-w-md rounded-md bg-[var(--bg-card)] border border-[var(--border-subtle)] p-2.5 flex items-center gap-2.5">
             <Music className="w-4 h-4 text-[var(--discord-blurple)] flex-shrink-0" />
-            <audio src={msg.mediaUrl} controls className="w-full h-8" />
+            <audio src={resolvedMediaUrl} controls className="w-full h-8" />
           </div>
         )}
 
-        {msg.mediaType === 'file' && msg.mediaUrl && (
+        {msg.mediaType === 'file' && resolvedMediaUrl && (
           <div className="mt-1.5 inline-flex items-center gap-2.5 bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-md p-3 text-sm">
             <FileText className="w-6 h-6 text-[var(--discord-blurple)]" />
             <a
-              href={msg.mediaUrl}
+              href={resolvedMediaUrl}
               target="_blank"
               rel="noreferrer"
               className="text-[var(--text-link)] hover:underline truncate max-w-xs"

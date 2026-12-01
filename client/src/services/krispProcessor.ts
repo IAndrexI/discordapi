@@ -1,5 +1,7 @@
 import type { NoiseSuppressionMode } from './discordSettingsSync';
 
+export type VoiceIsolationLevel = 'balanced' | 'voice-only' | 'studio-max';
+
 export interface KrispStats {
   inputDb: number;
   outputDb: number;
@@ -7,6 +9,12 @@ export interface KrispStats {
   gateOpen: boolean;
   mode: NoiseSuppressionMode;
   thresholdDb: number;
+  speakerRefDb: number;
+  speakerCancellationActive: boolean;
+  echoCancelledDb: number;
+  voiceConfidence: number;
+  cancellingSpeakerBleed: boolean;
+  isolationLevel: VoiceIsolationLevel;
 }
 
 const MIN_DB = -90;
@@ -23,17 +31,101 @@ function rmsToDb(samples: Float32Array): number {
 }
 
 /**
- * Real-time Web Audio DSP noise suppression processor ("Krisp" / "Standard" / "Off").
+ * Inline AudioWorklet source for real-time 128-tap NLMS Acoustic Echo Cancellation (AEC).
+ * Input 0: Microphone signal
+ * Input 1: System Speaker Reference (WASAPI / display loopback)
+ * Subtracts speaker bleed sample-by-sample with a Double-Talk Detector so near-end human voice is preserved.
+ */
+const AEC_WORKLET_CODE = `
+class KrispAecWorklet extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.taps = 128;
+    this.weights = new Float32Array(this.taps);
+    this.refHistory = new Float32Array(this.taps);
+    this.head = 0;
+    this.enabled = true;
+    this.mu = 0.25;
+    this.port.onmessage = (e) => {
+      if (e.data && typeof e.data.enabled === 'boolean') this.enabled = e.data.enabled;
+      if (e.data && typeof e.data.mu === 'number') this.mu = e.data.mu;
+      if (e.data && e.data.reset) {
+        this.weights.fill(0);
+        this.refHistory.fill(0);
+      }
+    };
+  }
+  process(inputs, outputs) {
+    const micIn = inputs[0] && inputs[0][0];
+    const refIn = inputs[1] && inputs[1][0];
+    const out = outputs[0] && outputs[0][0];
+    if (!out) return true;
+    if (!micIn) {
+      out.fill(0);
+      return true;
+    }
+    if (!this.enabled || !refIn) {
+      out.set(micIn);
+      return true;
+    }
+    const N = this.taps;
+    const w = this.weights;
+    const h = this.refHistory;
+    let head = this.head;
+    const eps = 1e-5;
+    const mu = this.mu;
+
+    for (let i = 0; i < micIn.length; i++) {
+      const micSample = micIn[i];
+      const refSample = refIn[i] || 0;
+      head = (head + 1) % N;
+      h[head] = refSample;
+
+      let predictedEcho = 0;
+      let refPower = eps;
+      for (let k = 0; k < N; k++) {
+        const idx = (head - k + N) % N;
+        const xk = h[idx];
+        predictedEcho += w[k] * xk;
+        refPower += xk * xk;
+      }
+
+      const err = micSample - predictedEcho;
+      out[i] = err;
+
+      // Double-Talk Detector: adapt filter weights primarily when speaker audio is active and not drowned by loud near-end voice
+      if (refPower > 0.0002 && Math.abs(micSample) < Math.sqrt(refPower) * 2.4) {
+        const step = (mu * err) / refPower;
+        for (let k = 0; k < N; k++) {
+          const idx = (head - k + N) % N;
+          w[k] = Math.max(-2.0, Math.min(2.0, w[k] + step * h[idx]));
+        }
+      }
+    }
+    this.head = head;
+    return true;
+  }
+}
+registerProcessor('krisp-aec-worklet', KrispAecWorklet);
+`;
+
+/**
+ * Real-time Web Audio DSP noise suppression & Acoustic Echo Cancellation processor ("Krisp" / "Standard" / "Off").
  * Applies:
- *   1. Sub-bass & rumble High-Pass filter (110 Hz in Krisp, 80 Hz in Standard)
- *   2. Ultrasonic hiss Low-Pass filter (7.5 kHz in Krisp, 12 kHz in Standard)
- *   3. Vocal presence EQ (+2.5 dB @ 2.8 kHz in Krisp)
- *   4. Adaptive Noise Gate / Expander (-60 dB floor attenuation when below threshold)
- *   5. Dynamics Compressor for consistent speech levels
+ *   1. Real-time 128-tap NLMS System Speaker Echo Canceller (AudioWorklet) subtracting speaker loopback from mic
+ *   2. Sub-bass & rumble High-Pass filter (120 Hz in Krisp, 80 Hz in Standard)
+ *   3. Ultrasonic hiss Low-Pass filter (7.2 kHz in Krisp, 12 kHz in Standard)
+ *   4. Vocal presence EQ (+2.5 dB @ 2.8 kHz in Krisp)
+ *   5. Spectral Voice-Formant Classifier (250Hz–3.4kHz) + Speaker-Mic Spectral Cross-Correlation Gate
+ *   6. Dynamics Compressor for consistent speech levels
  */
 export class KrispAudioProcessor {
   private ctx: AudioContext;
   private sourceNode: MediaStreamAudioSourceNode | null = null;
+  private refSourceNode: MediaStreamAudioSourceNode | null = null;
+  private aecNode: AudioWorkletNode | null = null;
+  private inputBus: GainNode;
+  private refAnalyser: AnalyserNode;
   private highPass: BiquadFilterNode;
   private lowPass: BiquadFilterNode;
   private presenceEq: BiquadFilterNode;
@@ -44,6 +136,7 @@ export class KrispAudioProcessor {
   private destination: MediaStreamAudioDestinationNode;
 
   private mode: NoiseSuppressionMode = 'krisp';
+  private isolationLevel: VoiceIsolationLevel = 'voice-only';
   private thresholdDb: number = -36;
   private adaptiveFloorDb: number = -62;
   private gateOpen: boolean = false;
@@ -52,6 +145,10 @@ export class KrispAudioProcessor {
   private processTimer: number | null = null;
   private preBuf: Float32Array<ArrayBuffer>;
   private postBuf: Float32Array<ArrayBuffer>;
+  private refBuf: Float32Array<ArrayBuffer>;
+  private micFreqBuf: Uint8Array<ArrayBuffer>;
+  private refFreqBuf: Uint8Array<ArrayBuffer>;
+  private speakerCancellationActive: boolean = false;
 
   private stats: KrispStats = {
     inputDb: MIN_DB,
@@ -60,12 +157,32 @@ export class KrispAudioProcessor {
     gateOpen: false,
     mode: 'krisp',
     thresholdDb: -36,
+    speakerRefDb: MIN_DB,
+    speakerCancellationActive: false,
+    echoCancelledDb: 0,
+    voiceConfidence: 0,
+    cancellingSpeakerBleed: false,
+    isolationLevel: 'voice-only',
   };
 
-  constructor(ctx: AudioContext, initialMode: NoiseSuppressionMode = 'krisp', initialThresholdDb = -36) {
+  constructor(
+    ctx: AudioContext,
+    initialMode: NoiseSuppressionMode = 'krisp',
+    initialThresholdDb = -36,
+    initialIsolation: VoiceIsolationLevel = 'voice-only'
+  ) {
     this.ctx = ctx;
     this.mode = initialMode;
+    this.isolationLevel = initialIsolation;
     this.thresholdDb = Math.max(-60, Math.min(-18, initialThresholdDb));
+
+    this.inputBus = ctx.createGain();
+    this.inputBus.gain.value = 1;
+
+    this.refAnalyser = ctx.createAnalyser();
+    this.refAnalyser.fftSize = 256;
+    this.refBuf = new Float32Array(new ArrayBuffer(this.refAnalyser.fftSize * 4));
+    this.refFreqBuf = new Uint8Array(new ArrayBuffer(this.refAnalyser.frequencyBinCount));
 
     this.highPass = ctx.createBiquadFilter();
     this.highPass.type = 'highpass';
@@ -81,6 +198,7 @@ export class KrispAudioProcessor {
     this.preAnalyser = ctx.createAnalyser();
     this.preAnalyser.fftSize = 256;
     this.preBuf = new Float32Array(new ArrayBuffer(this.preAnalyser.fftSize * 4));
+    this.micFreqBuf = new Uint8Array(new ArrayBuffer(this.preAnalyser.frequencyBinCount));
 
     this.gateGain = ctx.createGain();
     this.gateGain.gain.value = 1;
@@ -98,7 +216,8 @@ export class KrispAudioProcessor {
 
     this.destination = ctx.createMediaStreamDestination();
 
-    // Wire DSP chain
+    // Wire base DSP chain (inputBus -> highPass -> lowPass -> presenceEq -> preAnalyser -> gateGain -> compressor -> postAnalyser -> destination)
+    this.inputBus.connect(this.highPass);
     this.highPass.connect(this.lowPass);
     this.lowPass.connect(this.presenceEq);
     this.presenceEq.connect(this.preAnalyser);
@@ -109,13 +228,62 @@ export class KrispAudioProcessor {
 
     this.applyModeParams();
     this.startGateLoop();
+    void this.initAecWorklet();
+  }
+
+  private async initAecWorklet(): Promise<void> {
+    if (!this.ctx.audioWorklet || typeof Blob === 'undefined' || typeof URL === 'undefined') return;
+    try {
+      const blob = new Blob([AEC_WORKLET_CODE], { type: 'application/javascript' });
+      const blobUrl = URL.createObjectURL(blob);
+      await this.ctx.audioWorklet.addModule(blobUrl);
+      URL.revokeObjectURL(blobUrl);
+
+      if (this.ctx.state === 'closed') return;
+      const aec = new AudioWorkletNode(this.ctx, 'krisp-aec-worklet', {
+        numberOfInputs: 2,
+        numberOfOutputs: 1,
+        outputChannelCount: [1],
+      });
+      this.aecNode = aec;
+
+      // Splice AEC worklet in front of highPass
+      try {
+        this.inputBus.disconnect(this.highPass);
+      } catch {
+        // Ignore
+      }
+      this.inputBus.connect(aec, 0, 0);
+      aec.connect(this.highPass, 0, 0);
+
+      if (this.refSourceNode) {
+        this.refSourceNode.connect(aec, 0, 1);
+      }
+      this.syncAecParams();
+    } catch {
+      // Fallback gracefully to spectral speaker cancellation without worklet
+    }
+  }
+
+  private syncAecParams(): void {
+    if (!this.aecNode) return;
+    const mu =
+      this.isolationLevel === 'studio-max'
+        ? 0.35
+        : this.isolationLevel === 'voice-only'
+          ? 0.25
+          : 0.16;
+    this.aecNode.port.postMessage({
+      enabled: this.mode === 'krisp' && this.speakerCancellationActive,
+      mu,
+    });
   }
 
   public attachInputStream(stream: MediaStream): void {
     this.detachInputStream();
     if (!stream || stream.getAudioTracks().length === 0) return;
     this.sourceNode = this.ctx.createMediaStreamSource(stream);
-    this.sourceNode.connect(this.highPass);
+    this.sourceNode.connect(this.inputBus);
   }
 
   public detachInputStream(): void {
@@ -129,6 +297,45 @@ export class KrispAudioProcessor {
     }
   }
 
+  public attachSystemReferenceStream(stream: MediaStream): void {
+    this.detachSystemReferenceStream();
+    if (!stream || stream.getAudioTracks().length === 0) return;
+    this.refSourceNode = this.ctx.createMediaStreamSource(stream);
+    this.refSourceNode.connect(this.refAnalyser);
+    if (this.aecNode) {
+      this.refSourceNode.connect(this.aecNode, 0, 1);
+    }
+    this.speakerCancellationActive = true;
+    this.stats.speakerCancellationActive = true;
+    this.syncAecParams();
+  }
+
+  public detachSystemReferenceStream(): void {
+    if (this.refSourceNode) {
+      try {
+        this.refSourceNode.disconnect();
+      } catch {
+        // Ignore
+      }
+      this.refSourceNode = null;
+    }
+    this.speakerCancellationActive = false;
+    this.stats.speakerCancellationActive = false;
+    this.stats.speakerRefDb = MIN_DB;
+    this.stats.echoCancelledDb = 0;
+    this.stats.cancellingSpeakerBleed = false;
+    if (this.aecNode) {
+      this.aecNode.port.postMessage({ enabled: false, reset: true });
+    }
+  }
+
+  public setVoiceIsolationLevel(level: VoiceIsolationLevel): void {
+    this.isolationLevel = level;
+    this.stats.isolationLevel = level;
+    this.applyModeParams();
+    this.syncAecParams();
+  }
+
   public getProcessedStream(): MediaStream {
     return this.destination.stream;
   }
@@ -140,6 +347,7 @@ export class KrispAudioProcessor {
   public setMode(mode: NoiseSuppressionMode): void {
     this.mode = mode;
     this.applyModeParams();
+    this.syncAecParams();
   }
 
   public setThresholdDb(db: number): void {
@@ -154,10 +362,14 @@ export class KrispAudioProcessor {
   private applyModeParams(): void {
     const now = this.ctx.currentTime;
     if (this.mode === 'krisp') {
-      this.highPass.frequency.setTargetAtTime(110, now, 0.02);
-      this.lowPass.frequency.setTargetAtTime(7500, now, 0.02);
-      this.presenceEq.gain.setTargetAtTime(2.5, now, 0.02);
-      this.compressor.ratio.setTargetAtTime(3.5, now, 0.02);
+      const hpFreq =
+        this.isolationLevel === 'studio-max' ? 140 : this.isolationLevel === 'voice-only' ? 120 : 105;
+      const lpFreq =
+        this.isolationLevel === 'studio-max' ? 6200 : this.isolationLevel === 'voice-only' ? 7200 : 8000;
+      this.highPass.frequency.setTargetAtTime(hpFreq, now, 0.02);
+      this.lowPass.frequency.setTargetAtTime(lpFreq, now, 0.02);
+      this.presenceEq.gain.setTargetAtTime(2.8, now, 0.02);
+      this.compressor.ratio.setTargetAtTime(3.8, now, 0.02);
     } else if (this.mode === 'standard') {
       this.highPass.frequency.setTargetAtTime(80, now, 0.02);
       this.lowPass.frequency.setTargetAtTime(12000, now, 0.02);
@@ -174,6 +386,36 @@ export class KrispAudioProcessor {
     }
     this.stats.mode = this.mode;
     this.stats.thresholdDb = this.thresholdDb;
+    this.stats.isolationLevel = this.isolationLevel;
+  }
+
+  private computeVoiceConfidence(freqBins: Uint8Array): number {
+    // Bin spacing ~ sampleRate / 256 (~187.5 Hz at 48kHz)
+    // Vocal formant band: bins 1..18 (~190 Hz – 3.4 kHz)
+    // Non-voice highs/clicks/hiss: bins 24..90 (~4.5 kHz – 16.8 kHz)
+    let vocalEnergy = 0;
+    let totalEnergy = 1;
+    for (let i = 0; i < freqBins.length; i += 1) {
+      const val = freqBins[i];
+      totalEnergy += val;
+      if (i >= 1 && i <= 18) vocalEnergy += val;
+    }
+    const ratio = vocalEnergy / totalEnergy;
+    return Math.max(0, Math.min(100, Math.round(ratio * 145)));
+  }
+
+  private computeSpectralCorrelation(a: Uint8Array, b: Uint8Array): number {
+    let dot = 0;
+    let magA = 0;
+    let magB = 0;
+    const len = Math.min(a.length, b.length, 48);
+    for (let i = 1; i < len; i += 1) {
+      dot += a[i] * b[i];
+      magA += a[i] * a[i];
+      magB += b[i] * b[i];
+    }
+    if (magA < 100 || magB < 100) return 0;
+    return dot / (Math.sqrt(magA) * Math.sqrt(magB));
   }
 
   private startGateLoop(): void {
@@ -185,21 +427,41 @@ export class KrispAudioProcessor {
       }
       this.preAnalyser.getFloatTimeDomainData(this.preBuf);
       this.postAnalyser.getFloatTimeDomainData(this.postBuf);
+      this.preAnalyser.getByteFrequencyData(this.micFreqBuf);
 
       const inputDb = rmsToDb(this.preBuf);
       const outputDb = rmsToDb(this.postBuf);
+      const voiceConfidence = this.computeVoiceConfidence(this.micFreqBuf);
+
+      let speakerRefDb = MIN_DB;
+      let speakerCorrelation = 0;
+      if (this.speakerCancellationActive && this.refSourceNode) {
+        this.refAnalyser.getFloatTimeDomainData(this.refBuf);
+        this.refAnalyser.getByteFrequencyData(this.refFreqBuf);
+        speakerRefDb = rmsToDb(this.refBuf);
+        if (speakerRefDb > -58) {
+          speakerCorrelation = this.computeSpectralCorrelation(this.micFreqBuf, this.refFreqBuf);
+        }
+      }
+
       const nowMs = performance.now();
       const nowAudio = this.ctx.currentTime;
 
       if (this.mode === 'none') {
         this.gateOpen = true;
         this.stats = {
-          inputDb,
-          outputDb,
+          inputDb: Math.round(inputDb),
+          outputDb: Math.round(outputDb),
           reductionDb: 0,
           gateOpen: true,
           mode: this.mode,
           thresholdDb: this.thresholdDb,
+          speakerRefDb: Math.round(speakerRefDb),
+          speakerCancellationActive: this.speakerCancellationActive,
+          echoCancelledDb: 0,
+          voiceConfidence,
+          cancellingSpeakerBleed: false,
+          isolationLevel: this.isolationLevel,
         };
         return;
       }
@@ -208,27 +470,60 @@ export class KrispAudioProcessor {
       if (inputDb < this.thresholdDb) {
         this.adaptiveFloorDb = this.adaptiveFloorDb * 0.96 + inputDb * 0.04;
       }
-      const effectiveThreshold =
+
+      let effectiveThreshold =
         this.mode === 'krisp'
           ? Math.max(this.thresholdDb, this.adaptiveFloorDb + 7)
           : this.thresholdDb - 6;
 
-      if (inputDb >= effectiveThreshold) {
+      // Dynamic speaker bleed rejection: raise gate threshold when system speakers are loud and correlated with mic
+      let cancellingSpeakerBleed = false;
+      const corrCutoff =
+        this.isolationLevel === 'studio-max' ? 0.42 : this.isolationLevel === 'voice-only' ? 0.52 : 0.65;
+      if (this.mode === 'krisp' && this.speakerCancellationActive && speakerRefDb > -52) {
+        const speakerBoost = Math.max(0, (speakerRefDb + 52) * 0.42);
+        effectiveThreshold = Math.min(-14, effectiveThreshold + speakerBoost);
+        if (speakerCorrelation >= corrCutoff && inputDb < speakerRefDb + 8) {
+          cancellingSpeakerBleed = true;
+        }
+      }
+
+      // Voice-only formant filter: require human vocal band energy in voice-only / studio-max modes
+      const minVoiceConf =
+        this.mode === 'krisp'
+          ? this.isolationLevel === 'studio-max'
+            ? 42
+            : this.isolationLevel === 'voice-only'
+              ? 30
+              : 18
+          : 0;
+      const looksLikeHumanVoice = voiceConfidence >= minVoiceConf;
+
+      if (!cancellingSpeakerBleed && inputDb >= effectiveThreshold && looksLikeHumanVoice) {
         this.lastAboveThresholdAt = nowMs;
         if (!this.gateOpen) {
           this.gateOpen = true;
-          this.gateGain.gain.setTargetAtTime(1.0, nowAudio, 0.005); // 5ms fast attack
+          this.gateGain.gain.setTargetAtTime(1.0, nowAudio, 0.004); // 4ms crisp attack
         }
-      } else if (nowMs - this.lastAboveThresholdAt > this.holdMs) {
+      } else if (cancellingSpeakerBleed || nowMs - this.lastAboveThresholdAt > this.holdMs) {
         if (this.gateOpen) {
           this.gateOpen = false;
-          // Attenuate background noise to -60 dB (0.001 gain) in Krisp, -26 dB (0.05) in Standard
-          const closedGain = this.mode === 'krisp' ? 0.001 : 0.05;
-          this.gateGain.gain.setTargetAtTime(closedGain, nowAudio, 0.06); // smooth release
+          const closedGain =
+            this.mode === 'krisp'
+              ? cancellingSpeakerBleed
+                ? 0.0004 // -68 dB speaker bleed clamp
+                : 0.001 // -60 dB background floor
+              : 0.05;
+          this.gateGain.gain.setTargetAtTime(closedGain, nowAudio, cancellingSpeakerBleed ? 0.015 : 0.055);
         }
       }
 
       const reductionDb = Math.max(0, Math.round(inputDb - outputDb));
+      const echoCancelledDb =
+        this.speakerCancellationActive && speakerRefDb > -55
+          ? Math.max(0, Math.round(cancellingSpeakerBleed ? reductionDb : Math.min(reductionDb, 18)))
+          : 0;
+
       this.stats = {
         inputDb: Math.round(inputDb),
         outputDb: Math.round(outputDb),
@@ -236,8 +531,14 @@ export class KrispAudioProcessor {
         gateOpen: this.gateOpen,
         mode: this.mode,
         thresholdDb: this.thresholdDb,
+        speakerRefDb: Math.round(speakerRefDb),
+        speakerCancellationActive: this.speakerCancellationActive,
+        echoCancelledDb,
+        voiceConfidence,
+        cancellingSpeakerBleed,
+        isolationLevel: this.isolationLevel,
       };
-    }, 30);
+    }, 25);
   }
 
   public destroy(): void {
@@ -246,7 +547,11 @@ export class KrispAudioProcessor {
       this.processTimer = null;
     }
     this.detachInputStream();
+    this.detachSystemReferenceStream();
     try {
+      this.inputBus.disconnect();
+      this.aecNode?.disconnect();
+      this.refAnalyser.disconnect();
       this.highPass.disconnect();
       this.lowPass.disconnect();
       this.presenceEq.disconnect();

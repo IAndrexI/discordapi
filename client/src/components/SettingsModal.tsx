@@ -3335,6 +3335,91 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           </span>
                         </div>
                       </div>
+
+                      {/* Krisp System Speaker Echo Cancellation (Voice-Only Isolation) */}
+                      <div className="p-3 rounded-lg bg-[var(--bg-channels)] border border-[var(--discord-blurple)]/35 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div>
+                            <div className="text-xs font-bold text-[var(--text-header)] flex items-center gap-1.5">
+                              <span>System Speaker Cancellation (Voice-Only)</span>
+                              {krispStats.cancellingSpeakerBleed && (
+                                <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold uppercase">
+                                  Cancelling Speakers
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-[var(--text-muted)]">
+                              Detects what is playing on your speakers and cancels it out in real time so only your voice comes through.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void livekit.enableSystemSpeakerCancellation(
+                                !krispStats.speakerCancellationActive
+                              )
+                            }
+                            className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                              krispStats.speakerCancellationActive
+                                ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                                : 'bg-[var(--discord-blurple)] hover:bg-[var(--discord-blurple-hover)] text-white'
+                            }`}
+                          >
+                            {krispStats.speakerCancellationActive
+                              ? 'Speaker AEC Active ✓'
+                              : 'Detect & Cancel Speakers'}
+                          </button>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-[var(--border-subtle)]">
+                          <span className="text-[11px] font-semibold text-[var(--text-muted)]">
+                            Voice Isolation Mode
+                          </span>
+                          <div className="flex items-center gap-1">
+                            {(
+                              [
+                                ['balanced', 'Balanced'],
+                                ['voice-only', 'Voice Only'],
+                                ['studio-max', 'Studio Max'],
+                              ] as const
+                            ).map(([lvl, label]) => (
+                              <button
+                                key={lvl}
+                                type="button"
+                                onClick={() => livekit.setKrispIsolationLevel(lvl)}
+                                className={`px-2 py-1 rounded text-[11px] font-semibold cursor-pointer ${
+                                  krispStats.isolationLevel === lvl
+                                    ? 'bg-[var(--discord-blurple)] text-white'
+                                    : 'bg-[var(--bg-userpanel)] text-[var(--text-normal)] hover:bg-[var(--bg-item-hover)]'
+                                }`}
+                              >
+                                {label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-2 text-[10px] pt-1">
+                          <div>
+                            <span className="text-[var(--text-muted)] block">Speaker Audio</span>
+                            <span className="font-mono font-bold text-[var(--text-header)]">
+                              {krispStats.speakerCancellationActive ? `${krispStats.speakerRefDb} dB` : 'Off'}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-[var(--text-muted)] block">Echo Cancelled</span>
+                            <span className="font-mono font-bold text-emerald-400">
+                              -{krispStats.echoCancelledDb} dB
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-[var(--text-muted)] block">Voice Confidence</span>
+                            <span className="font-mono font-bold text-cyan-300">
+                              {krispStats.voiceConfidence}%
+                            </span>
+                          </div>
+                        </div>
+                      </div>
                     </div>
                   )}
                 </div>

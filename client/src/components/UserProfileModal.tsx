@@ -12,7 +12,12 @@ import {
   Globe,
 } from 'lucide-react';
 import type { MatrixUser } from '../types';
-import { steamService, POPULAR_STEAM_GAMES } from '../services/steam';
+import {
+  steamService,
+  POPULAR_STEAM_GAMES,
+  GAME_LAUNCHERS,
+  type GameLauncherId,
+} from '../services/steam';
 import { matrix } from '../services/matrix';
 import { proxmoxRpc, type ProxmoxRpcSnapshot } from '../services/proxmoxRpc';
 import {
@@ -35,6 +40,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   isOwnProfile,
   onOpenProfileCustomization,
 }) => {
+  const [selectedLauncher, setSelectedLauncher] = useState<GameLauncherId>('steam');
   const [selectedGame, setSelectedGame] = useState(POPULAR_STEAM_GAMES[0].name);
   const [customLobby, setCustomLobby] = useState('');
   const [inviteSuccess, setInviteSuccess] = useState(false);
@@ -186,7 +192,15 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       POPULAR_STEAM_GAMES.find(g => g.name === selectedGame) || POPULAR_STEAM_GAMES[0];
     const invite = steamService.createGameInvite({
       gameName: gamePreset.name,
-      steamAppId: gamePreset.appId,
+      launcher: selectedLauncher,
+      steamAppId:
+        selectedLauncher === 'epic'
+          ? gamePreset.epicAppName || gamePreset.appId
+          : selectedLauncher === 'roblox'
+            ? gamePreset.robloxPlaceId || gamePreset.appId
+            : selectedLauncher === 'battlenet'
+              ? gamePreset.battlenetCode || gamePreset.appId
+              : gamePreset.appId,
       lobbyId: customLobby.trim() || undefined,
       inviterName: 'You',
     });
@@ -493,17 +507,36 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               )}
             </div>
 
-            {/* Steam Game Invite Section */}
+            {/* Direct Multi-Launcher Game Invite Section (Steam, Epic, Roblox, MC, Battle.net, Xbox, Riot) */}
             <div className="p-3.5 rounded-xl bg-[var(--bg-channels)] border border-[var(--border-subtle)] space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--text-header)]">
                   <Gamepad2 className="w-4 h-4 text-[var(--text-link)]" />
-                  <span>Steam Game Invite</span>
+                  <span>Direct Game Invite</span>
                 </div>
-                <span className="text-[10px] text-[var(--text-link)] font-semibold">1-Click Launch</span>
+                <span className="text-[10px] text-[var(--text-link)] font-semibold">
+                  Steam • Epic • Roblox • More
+                </span>
               </div>
 
               <form onSubmit={handleSendInvite} className="space-y-2.5">
+                <div>
+                  <label className="text-[10px] font-bold text-[var(--text-muted)] uppercase block mb-1">
+                    Launcher App
+                  </label>
+                  <select
+                    value={selectedLauncher}
+                    onChange={e => setSelectedLauncher(e.target.value as GameLauncherId)}
+                    className="w-full bg-[var(--bg-userpanel)] border border-[var(--border-subtle)] rounded-lg px-2 py-1 text-xs text-[var(--text-header)] outline-none focus:border-[var(--discord-blurple)]"
+                  >
+                    {GAME_LAUNCHERS.map(l => (
+                      <option key={l.id} value={l.id}>
+                        {l.icon} {l.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <label className="text-[10px] font-bold text-[var(--text-muted)] uppercase block mb-1">
@@ -511,11 +544,16 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     </label>
                     <select
                       value={selectedGame}
-                      onChange={e => setSelectedGame(e.target.value)}
+                      onChange={e => {
+                        const name = e.target.value;
+                        setSelectedGame(name);
+                        const match = POPULAR_STEAM_GAMES.find(g => g.name === name);
+                        if (match) setSelectedLauncher(match.launcher);
+                      }}
                       className="w-full bg-[var(--bg-userpanel)] border border-[var(--border-subtle)] rounded-lg px-2 py-1 text-xs text-[var(--text-header)] outline-none focus:border-[var(--discord-blurple)]"
                     >
                       {POPULAR_STEAM_GAMES.map(g => (
-                        <option key={g.appId} value={g.name}>
+                        <option key={g.name} value={g.name}>
                           {g.icon} {g.name}
                         </option>
                       ))}
@@ -524,11 +562,11 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
                   <div>
                     <label className="text-[10px] font-bold text-[var(--text-muted)] uppercase block mb-1">
-                      Lobby ID
+                      Lobby ID / Direct URI
                     </label>
                     <input
                       type="text"
-                      placeholder="Optional"
+                      placeholder="Optional lobby or app://"
                       value={customLobby}
                       onChange={e => setCustomLobby(e.target.value)}
                       className="w-full bg-[var(--bg-userpanel)] border border-[var(--border-subtle)] rounded-lg px-2 py-1 text-xs text-[var(--text-header)] outline-none focus:border-[var(--discord-blurple)]"

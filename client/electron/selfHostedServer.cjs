@@ -2082,6 +2082,78 @@ function createRequestHandler(dataDir) {
       return;
     }
 
+    // Discord Media Translator & Streaming Proxy (Images, GIFs, Tenor/Giphy, Stickers & Videos with HTTP Range support)
+    if (pathname === '/api/discord/media' && method === 'GET') {
+      const rawTarget = String(parsedUrl.searchParams.get('url') || '').trim();
+      if (!rawTarget || !/^https?:\/\//i.test(rawTarget)) {
+        sendJson(res, 400, { error: 'Valid media URL required.' });
+        return;
+      }
+      let targetUrl = rawTarget;
+      try {
+        const uObj = new URL(targetUrl);
+        if (isDisallowedProxyHost(uObj.hostname)) {
+          sendJson(res, 403, { error: 'Host not allowed.' });
+          return;
+        }
+        // Resolve Tenor / Giphy HTML pages into direct playable MP4 / GIF URLs
+        if (/(^|\.)tenor\.com$/i.test(uObj.hostname) && uObj.pathname.startsWith('/view/')) {
+          const pageRes = await fetch(targetUrl, {
+            headers: { 'User-Agent': 'Mozilla/5.0 ProtutechChat/1.0' },
+            signal: AbortSignal.timeout(5000),
+          });
+          if (pageRes.ok) {
+            const html = await pageRes.text();
+            const mp4Match = html.match(/https:\/\/media\.tenor\.com\/[^"'\s]+\.mp4/i);
+            const gifMatch = html.match(/https:\/\/media\.tenor\.com\/[^"'\s]+\.gif/i);
+            if (mp4Match) targetUrl = mp4Match[0];
+            else if (gifMatch) targetUrl = gifMatch[0];
+          }
+        } else if (/(^|\.)giphy\.com$/i.test(uObj.hostname) && uObj.pathname.startsWith('/gifs/')) {
+          const idMatch = uObj.pathname.match(/-([a-zA-Z0-9]+)$/);
+          if (idMatch) {
+            targetUrl = `https://media.giphy.com/media/${idMatch[1]}/giphy.gif`;
+          }
+        }
+
+        const upstreamHeaders = {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36',
+          Accept: 'image/webp,image/apng,image/gif,image/*,video/mp4,video/webm,video/*,audio/*,*/*;q=0.8',
+        };
+        if (req.headers.range) {
+          upstreamHeaders.Range = String(req.headers.range);
+        }
+
+        const mediaRes = await fetch(targetUrl, {
+          headers: upstreamHeaders,
+          redirect: 'follow',
+          signal: AbortSignal.timeout(15000),
+        });
+        if (!mediaRes.ok && mediaRes.status !== 206) {
+          sendJson(res, mediaRes.status || 502, { error: `Upstream media error (${mediaRes.status})` });
+          return;
+        }
+
+        setCorsHeaders(res);
+        res.statusCode = mediaRes.status;
+        const ct = mediaRes.headers.get('content-type') || 'application/octet-stream';
+        res.setHeader('Content-Type', ct);
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+        const cl = mediaRes.headers.get('content-length');
+        if (cl) res.setHeader('Content-Length', cl);
+        const cr = mediaRes.headers.get('content-range');
+        if (cr) res.setHeader('Content-Range', cr);
+        const ar = mediaRes.headers.get('accept-ranges');
+        if (ar) res.setHeader('Accept-Ranges', ar);
+
+        const buf = Buffer.from(await mediaRes.arrayBuffer());
+        res.end(buf);
+      } catch (err) {
+        sendJson(res, 502, { error: err?.message || 'Failed to proxy Discord media.' });
+      }
+      return;
+    }
+
     const dcProfileMatch = pathname.match(/^\/api\/discord\/user\/([^/]+)\/profile$/);
     if (dcProfileMatch && method === 'GET') {
       const targetId = decodeURIComponent(dcProfileMatch[1]).replace(/[^0-9]/g, '');

@@ -10,6 +10,25 @@
 const DISCORD_API_BASE = 'https://discord.com/api/v10';
 const DISCORD_GATEWAY_URL = 'wss://gateway.discord.gg/?v=10&encoding=json';
 
+function toClientMediaUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return undefined;
+  const trimmed = rawUrl.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return trimmed;
+  return `/api/discord/media?url=${encodeURIComponent(trimmed)}`;
+}
+
+function detectMediaTypeFromUrl(url, contentType = '') {
+  const ct = String(contentType || '').toLowerCase();
+  if (ct.startsWith('image/')) return 'image';
+  if (ct.startsWith('video/')) return 'video';
+  if (ct.startsWith('audio/')) return 'audio';
+  const clean = String(url || '').split('?')[0].toLowerCase();
+  if (/\.(png|jpe?g|gif|webp|avif|bmp|svg)$/.test(clean)) return 'image';
+  if (/\.(mp4|webm|mov|m4v|ogv)$/.test(clean)) return 'video';
+  if (/\.(mp3|ogg|wav|m4a|flac|opus)$/.test(clean)) return 'audio';
+  return undefined;
+}
+
 function normalizeDiscordMessage(raw, roomId) {
   const author = raw.author || {};
   const avatarUrl = author.avatar
@@ -21,20 +40,79 @@ function normalizeDiscordMessage(raw, roomId) {
   let mediaUrl;
   let mediaType;
 
+  // 1. Attachments (images, GIFs, videos, audio, files)
   if (attachments.length > 0) {
     const first = attachments[0];
-    mediaUrl = first.url || first.proxy_url;
-    const ct = String(first.content_type || '');
-    if (ct.startsWith('image/')) mediaType = 'image';
-    else if (ct.startsWith('video/')) mediaType = 'video';
-    else if (ct.startsWith('audio/')) mediaType = 'audio';
-    else mediaType = 'file';
+    const rawMediaUrl = first.proxy_url || first.url;
+    mediaType = detectMediaTypeFromUrl(rawMediaUrl, first.content_type) || 'file';
+    mediaUrl = toClientMediaUrl(rawMediaUrl);
     if (!body && first.filename) {
       body = `📎 ${first.filename}`;
     }
   }
 
-  if (!body && Array.isArray(raw.embeds) && raw.embeds.length > 0) {
+  // 2. Discord Embeds (Tenor / Giphy gifv videos, image links, video embeds)
+  if (!mediaUrl && Array.isArray(raw.embeds) && raw.embeds.length > 0) {
+    for (const emb of raw.embeds) {
+      if (!emb || typeof emb !== 'object') continue;
+      if (emb.type === 'gifv' || emb.video?.proxy_url || emb.video?.url) {
+        const vUrl = emb.video?.proxy_url || emb.video?.url;
+        if (vUrl) {
+          mediaUrl = toClientMediaUrl(vUrl);
+          mediaType = 'video';
+          // Hide raw Tenor/Giphy URL if it was the only text in the message
+          if (/^https?:\/\/(tenor\.com|giphy\.com|media\.tenor\.com|c\.tenor\.com)\S*$/i.test(body.trim())) {
+            body = '';
+          }
+          break;
+        }
+      }
+      if (emb.image?.proxy_url || emb.image?.url) {
+        const iUrl = emb.image.proxy_url || emb.image.url;
+        mediaUrl = toClientMediaUrl(iUrl);
+        mediaType = 'image';
+        break;
+      }
+      if (emb.thumbnail?.proxy_url || emb.thumbnail?.url) {
+        const tUrl = emb.thumbnail.proxy_url || emb.thumbnail.url;
+        mediaUrl = toClientMediaUrl(tUrl);
+        mediaType = detectMediaTypeFromUrl(tUrl) || 'image';
+        break;
+      }
+    }
+  }
+
+  // 3. Inline Tenor / Giphy / direct image or video URL in plain message text
+  if (!mediaUrl && body) {
+    const urlMatch = body.match(/https?:\/\/[^\s<>"]+[^\s<>.,:;"')\]!]/i);
+    if (urlMatch) {
+      const found = urlMatch[0];
+      if (/^https?:\/\/(tenor\.com\/view\/|giphy\.com\/gifs\/)/i.test(found)) {
+        mediaUrl = toClientMediaUrl(found);
+        mediaType = 'video';
+        if (body.trim() === found) body = '';
+      } else {
+        const detected = detectMediaTypeFromUrl(found);
+        if (detected === 'image' || detected === 'video') {
+          mediaUrl = toClientMediaUrl(found);
+          mediaType = detected;
+          if (body.trim() === found) body = '';
+        }
+      }
+    }
+  }
+
+  // 4. Discord Stickers
+  if (!mediaUrl && Array.isArray(raw.sticker_items) && raw.sticker_items.length > 0) {
+    const st = raw.sticker_items[0];
+    if (st?.id) {
+      mediaUrl = toClientMediaUrl(`https://media.discordapp.net/stickers/${st.id}.png?size=160`);
+      mediaType = 'image';
+      if (!body && st.name) body = st.name;
+    }
+  }
+
+  if (!body && !mediaUrl && Array.isArray(raw.embeds) && raw.embeds.length > 0) {
     const emb = raw.embeds[0];
     body = [emb.title, emb.description].filter(Boolean).join('\n') || '[Embed]';
   }

@@ -13,7 +13,7 @@ import type { VoiceParticipant, WebcamBackgroundConfig } from '../types';
 import { vencord } from './vencord';
 import { webcamBackground } from './webcamBackground';
 import { desktopBridge } from './desktopBridge';
-import { KrispAudioProcessor, type KrispStats } from './krispProcessor';
+import { KrispAudioProcessor, type KrispStats, type VoiceIsolationLevel } from './krispProcessor';
 import { discordSettingsSync, type NoiseSuppressionMode } from './discordSettingsSync';
 
 export type VoiceStateCallback = (participants: VoiceParticipant[], rtcPing: number) => void;
@@ -202,6 +202,8 @@ class LiveKitVoiceService {
   private krispProcessor: KrispAudioProcessor | null = null;
   private noiseSuppressionMode: NoiseSuppressionMode = 'krisp';
   private krispThresholdDb: number = -36;
+  private krispIsolationLevel: VoiceIsolationLevel = 'voice-only';
+  private systemRefStream: MediaStream | null = null;
   private krispListeners: Set<(stats: KrispStats) => void> = new Set();
   private localAudioStream: MediaStream | null = null;
   private localAudioTrack: MediaStreamTrack | null = null;
@@ -438,6 +440,103 @@ class LiveKitVoiceService {
     this.notify();
   }
 
+  public getKrispIsolationLevel(): VoiceIsolationLevel {
+    return this.krispIsolationLevel;
+  }
+
+  public setKrispIsolationLevel(level: VoiceIsolationLevel): void {
+    this.krispIsolationLevel = level;
+    if (typeof localStorage !== 'undefined') {
+      try {
+        localStorage.setItem('protutech_krisp_isolation', level);
+      } catch {
+        // Ignore
+      }
+    }
+    if (this.krispProcessor) {
+      this.krispProcessor.setVoiceIsolationLevel(level);
+      this.krispListeners.forEach((cb) => cb(this.krispProcessor!.getStats()));
+    }
+    this.notify();
+  }
+
+  public isSpeakerCancellationActive(): boolean {
+    return Boolean(this.systemRefStream && this.systemRefStream.getAudioTracks().some(t => t.readyState === 'live'));
+  }
+
+  public async enableSystemSpeakerCancellation(enable: boolean): Promise<{ ok: boolean; error?: string }> {
+    if (!enable) {
+      if (this.systemRefStream) {
+        this.systemRefStream.getTracks().forEach(t => t.stop());
+        this.systemRefStream = null;
+      }
+      this.krispProcessor?.detachSystemReferenceStream();
+      if (this.krispProcessor) {
+        this.krispListeners.forEach((cb) => cb(this.krispProcessor!.getStats()));
+      }
+      this.notify();
+      return { ok: true };
+    }
+
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getDisplayMedia) {
+      return { ok: false, error: 'System audio loopback capture is not supported in this browser.' };
+    }
+
+    try {
+      const displayStream = await navigator.mediaDevices.getDisplayMedia({
+        video: true,
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        } as MediaTrackConstraints,
+      });
+      // Immediately drop the dummy video track so zero GPU/video capture overhead is used
+      displayStream.getVideoTracks().forEach(t => t.stop());
+      const audioTracks = displayStream.getAudioTracks();
+      if (audioTracks.length === 0) {
+        return { ok: false, error: 'No system speaker audio track was shared. Enable "Share system audio" and retry.' };
+      }
+
+      const audioOnlyStream = new MediaStream(audioTracks);
+      if (this.systemRefStream) {
+        this.systemRefStream.getTracks().forEach(t => t.stop());
+      }
+      this.systemRefStream = audioOnlyStream;
+      audioTracks[0].onended = () => {
+        this.systemRefStream = null;
+        this.krispProcessor?.detachSystemReferenceStream();
+        this.notify();
+      };
+
+      if (!this.audioCtx) {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (AudioCtx) this.audioCtx = new AudioCtx();
+      }
+      if (this.audioCtx && !this.krispProcessor) {
+        this.krispProcessor = new KrispAudioProcessor(
+          this.audioCtx,
+          this.noiseSuppressionMode,
+          this.krispThresholdDb,
+          this.krispIsolationLevel
+        );
+      }
+      this.krispProcessor?.attachSystemReferenceStream(audioOnlyStream);
+      if (this.krispProcessor) {
+        this.krispListeners.forEach((cb) => cb(this.krispProcessor!.getStats()));
+      }
+      this.notify();
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not start system speaker cancellation.',
+      };
+    }
+  }
+
   public getKrispStats(): KrispStats {
     if (this.krispProcessor) {
       return this.krispProcessor.getStats();
@@ -449,6 +548,12 @@ class LiveKitVoiceService {
       gateOpen: false,
       mode: this.noiseSuppressionMode,
       thresholdDb: this.krispThresholdDb,
+      speakerRefDb: -90,
+      speakerCancellationActive: this.isSpeakerCancellationActive(),
+      echoCancelledDb: 0,
+      voiceConfidence: 0,
+      cancellingSpeakerBleed: false,
+      isolationLevel: this.krispIsolationLevel,
     };
   }
 
