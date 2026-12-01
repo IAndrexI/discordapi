@@ -509,15 +509,15 @@ class LiveKitVoiceService {
         this.notify();
       };
 
-      if (!this.audioCtx) {
+      if (!this.audioContext) {
         const AudioCtx =
           window.AudioContext ||
           (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        if (AudioCtx) this.audioCtx = new AudioCtx();
+        if (AudioCtx) this.audioContext = new AudioCtx();
       }
-      if (this.audioCtx && !this.krispProcessor) {
+      if (this.audioContext && !this.krispProcessor) {
         this.krispProcessor = new KrispAudioProcessor(
-          this.audioCtx,
+          this.audioContext,
           this.noiseSuppressionMode,
           this.krispThresholdDb,
           this.krispIsolationLevel
