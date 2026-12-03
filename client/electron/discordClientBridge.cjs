@@ -29,13 +29,36 @@ function detectMediaTypeFromUrl(url, contentType = '') {
   return undefined;
 }
 
-function normalizeDiscordMessage(raw, roomId) {
+function normalizeDiscordMessage(raw, roomId, lookupCtx = null) {
   const author = raw.author || {};
   const avatarUrl = author.avatar
     ? `https://cdn.discordapp.com/avatars/${author.id}/${author.avatar}.png?size=64`
     : undefined;
 
   let body = String(raw.content || '');
+  // Resolve Discord <@id> / <@!id> user mentions, <#id> channel mentions, and <:name:id> custom emojis
+  if (body) {
+    const mentionMap = new Map();
+    if (Array.isArray(raw.mentions)) {
+      for (const m of raw.mentions) {
+        if (m?.id) {
+          mentionMap.set(String(m.id), String(m.global_name || m.username || 'User'));
+        }
+      }
+    }
+    body = body.replace(/<@!?(\d+)>/g, (_, id) => {
+      const fromMsg = mentionMap.get(id);
+      if (fromMsg) return `@${fromMsg}`;
+      const fromCache = lookupCtx?.resolveUserName?.(id);
+      if (fromCache) return `@${fromCache}`;
+      return `@User`;
+    });
+    body = body.replace(/<#(\d+)>/g, (_, chId) => {
+      const chName = lookupCtx?.resolveChannelName?.(chId);
+      return chName ? `#${chName}` : `#channel`;
+    });
+    body = body.replace(/<a?:([a-zA-Z0-9_]+):\d+>/g, ':$1:');
+  }
   const attachments = Array.isArray(raw.attachments) ? raw.attachments : [];
   let mediaUrl;
   let mediaType;
@@ -240,7 +263,69 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
     customStatusEmoji: '',
   };
   const friendPresenceMap = new Map(); // discordUserId -> { presence, statusMsg }
+  const knownUsersMap = new Map(); // discordUserId -> { username, globalName, avatarUrl }
   const voiceStatesByChannel = new Map();
+
+  function rememberDiscordUser(u) {
+    if (!u || !u.id) return;
+    const id = String(u.id);
+    const existing = knownUsersMap.get(id) || {};
+    const username = u.username ? String(u.username) : existing.username || '';
+    const globalName = u.global_name
+      ? String(u.global_name)
+      : existing.globalName || username;
+    const avatarUrl = u.avatar
+      ? `https://cdn.discordapp.com/avatars/${id}/${u.avatar}.png?size=64`
+      : existing.avatarUrl;
+    knownUsersMap.set(id, { username, globalName, avatarUrl });
+  }
+
+  function resolveUserInfo(discordUserId) {
+    const id = String(discordUserId || '');
+    if (!id) return null;
+    if (currentUser && String(currentUser.id) === id) {
+      return {
+        username: currentUser.username,
+        globalName: currentUser.globalName || currentUser.username,
+        avatarUrl: currentUser.avatar || undefined,
+      };
+    }
+    const cached = knownUsersMap.get(id);
+    if (cached && (cached.globalName || cached.username)) return cached;
+    for (const r of store.db.rooms || []) {
+      for (const m of r.members || []) {
+        if (String(m.discordId || '') === id || m.userId === `@dc_${id}:discord.bridge`) {
+          const info = {
+            username: m.displayName || '',
+            globalName: m.displayName || '',
+            avatarUrl: m.avatarUrl,
+          };
+          knownUsersMap.set(id, info);
+          return info;
+        }
+      }
+    }
+    return null;
+  }
+
+  const lookupCtx = {
+    resolveUserName: (id) => {
+      const info = resolveUserInfo(id);
+      return info?.globalName || info?.username || null;
+    },
+    resolveChannelName: (chId) => {
+      const r = (store.db.rooms || []).find((rm) => String(rm.discordChannelId || '') === String(chId));
+      return r?.name || null;
+    },
+  };
+
+  function normalizeMessageWithContext(raw, roomId) {
+    if (raw?.author) rememberDiscordUser(raw.author);
+    if (Array.isArray(raw?.mentions)) {
+      for (const m of raw.mentions) rememberDiscordUser(m);
+    }
+    return normalizeDiscordMessage(raw, roomId, lookupCtx);
+  }
 
   function normalizePresenceStatus(raw) {
     const s = String(raw || '').toLowerCase();
@@ -408,12 +493,21 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
     if (chId) {
       if (!voiceStatesByChannel.has(chId)) voiceStatesByChannel.set(chId, new Map());
       const uObj = vs.member?.user || (usersMap ? usersMap.get(uid) : null);
+      if (uObj) rememberDiscordUser(uObj);
+      const resolved = resolveUserInfo(uid);
       const avatarUrl = uObj?.avatar
         ? `https://cdn.discordapp.com/avatars/${uid}/${uObj.avatar}.png?size=64`
-        : undefined;
+        : resolved?.avatarUrl;
+      const displayName = String(
+        uObj?.global_name ||
+          uObj?.username ||
+          resolved?.globalName ||
+          resolved?.username ||
+          `User ${uid.slice(-4)}`
+      );
       voiceStatesByChannel.get(chId).set(uid, {
         userId: uid,
-        username: String(uObj?.global_name || uObj?.username || `User ${uid.slice(-4)}`),
+        username: displayName,
         avatarUrl,
         selfMute: Boolean(vs.self_mute || vs.mute),
         selfDeaf: Boolean(vs.self_deaf || vs.deaf),
@@ -609,7 +703,10 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       const usersMap = new Map();
       if (Array.isArray(d.users)) {
         for (const u of d.users) {
-          if (u?.id) usersMap.set(String(u.id), u);
+          if (u?.id) {
+            usersMap.set(String(u.id), u);
+            rememberDiscordUser(u);
+          }
         }
       }
       let hydratedAny = false;
@@ -937,7 +1034,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
         broadcastEvent('rooms_updated', { channelId: String(d.channel_id) });
       }
       if (!room) return;
-      const msg = normalizeDiscordMessage(d, room.id);
+      const msg = normalizeMessageWithContext(d, room.id);
       const list = store.db.messages[room.id] || [];
       if (!list.some((m) => m.id === msg.id)) {
         list.push(msg);
@@ -1213,7 +1310,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
     disconnect,
     getStatus,
     getToken: () => token,
-    normalizeDiscordMessage,
+    normalizeDiscordMessage: normalizeMessageWithContext,
     sendVoiceStateUpdate,
     updateDiscordPresence,
     getFriendPresence: (discordUserId) => friendPresenceMap.get(String(discordUserId)) || null,

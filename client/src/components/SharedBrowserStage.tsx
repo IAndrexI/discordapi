@@ -9,13 +9,13 @@ import {
   X,
   RefreshCw,
   ArrowLeft,
-  Tv,
-  BookOpen,
-  Sparkles,
-  Check,
+  ArrowRight,
+  Home,
+  Plus,
   ShieldCheck,
   Radio,
-  Maximize2,
+  Lock,
+  Check,
 } from 'lucide-react';
 
 export interface SharedBrowserStageProps {
@@ -27,15 +27,12 @@ export interface SharedBrowserStageProps {
   initialQueryOrUrl?: string;
 }
 
-export type CoBrowseSearchType = 'all' | 'video' | 'wiki';
-
-export interface SearchResultCard {
+interface BrowserTab {
+  id: string;
   title: string;
   url: string;
-  snippet: string;
-  type?: 'web' | 'video' | 'wiki';
-  source?: string;
-  videoEmbedUrl?: string;
+  history: string[];
+  historyIndex: number;
 }
 
 interface CoBrowseSyncPayload {
@@ -45,13 +42,20 @@ interface CoBrowseSyncPayload {
   title?: string;
   isPlaying: boolean;
   currentTime: number;
-  searchQuery: string;
-  searchType: CoBrowseSearchType;
   updatedBy: string;
   updatedAt: number;
 }
 
 const COBROWSE_CHANNEL_NAME = 'protutech_cobrowse_sync';
+const GOOGLE_HOME_URL = 'https://www.google.com/webhp?igu=1';
+
+const BOOKMARKS = [
+  { label: 'Google', url: GOOGLE_HOME_URL },
+  { label: 'YouTube', url: 'https://www.youtube.com' },
+  { label: 'Wikipedia', url: 'https://en.wikipedia.org' },
+  { label: 'Twitch', url: 'https://www.twitch.tv' },
+  { label: 'GitHub', url: 'https://github.com' },
+];
 
 function resolveBackendBaseUrl(): string {
   if (typeof window === 'undefined') return '';
@@ -69,119 +73,44 @@ function isLikelyUrl(raw: string): boolean {
   return /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/.*)?$/i.test(trimmed);
 }
 
-function normalizeUrl(raw: string): string {
+function buildTargetUrl(raw: string): { url: string; title: string } {
   const trimmed = raw.trim();
-  if (!trimmed) return '';
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  return `https://${trimmed}`;
+  if (!trimmed) return { url: GOOGLE_HOME_URL, title: 'Google' };
+  if (isLikelyUrl(trimmed)) {
+    const normalized = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    try {
+      const host = new URL(normalized).hostname.replace(/^www\./, '');
+      return { url: normalized, title: host || normalized };
+    } catch {
+      return { url: normalized, title: normalized };
+    }
+  }
+  // Always use Google Search engine for search queries
+  return {
+    url: `https://www.google.com/search?igu=1&q=${encodeURIComponent(trimmed)}`,
+    title: `${trimmed} - Google Search`,
+  };
 }
 
 function extractYouTubeId(url: string): string | null {
   try {
     const parsed = new URL(url);
     const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
-    if (host === 'youtu.be') {
-      const seg = parsed.pathname.split('/').filter(Boolean)[0];
-      return seg || null;
-    }
+    if (host === 'youtu.be') return parsed.pathname.split('/').filter(Boolean)[0] || null;
     if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'youtube-nocookie.com') {
-      if (parsed.pathname === '/watch') {
-        return parsed.searchParams.get('v');
-      }
+      if (parsed.pathname === '/watch') return parsed.searchParams.get('v');
       if (parsed.pathname.startsWith('/embed/') || parsed.pathname.startsWith('/shorts/')) {
-        const seg = parsed.pathname.split('/')[2];
-        return seg || null;
+        return parsed.pathname.split('/')[2] || null;
       }
     }
   } catch {
-    // Ignore malformed URLs
+    // Ignore
   }
   return null;
 }
 
 function isDirectVideoFile(url: string): boolean {
   return /\.(mp4|webm|ogg|mov|m4v)(\?.*)?$/i.test(url);
-}
-
-function buildCuratedFallbackResults(query: string, type: CoBrowseSearchType): SearchResultCard[] {
-  const q = query.trim();
-  const encoded = encodeURIComponent(q);
-  const slug = encodeURIComponent(q.replace(/\s+/g, '_'));
-
-  const wikiResult: SearchResultCard = {
-    title: `${q} - Wikipedia`,
-    url: `https://en.wikipedia.org/wiki/${slug}`,
-    snippet: `Encyclopedia overview, history, and references for "${q}" on Wikipedia.`,
-    type: 'wiki',
-    source: 'Wikipedia',
-  };
-
-  const webResult: SearchResultCard = {
-    title: `${q} — Web Search (DuckDuckGo)`,
-    url: `https://duckduckgo.com/?q=${encoded}`,
-    snippet: `Explore live web articles, documentation, and discussions matching "${q}".`,
-    type: 'web',
-    source: 'DuckDuckGo',
-  };
-
-  const videoSamples: SearchResultCard[] = [
-    {
-      title: `${q} — Watch Together Video Search (YouTube)`,
-      url: `https://www.youtube.com/results?search_query=${encoded}`,
-      snippet: `Browse videos related to "${q}" or launch synchronized Watch Together playback.`,
-      type: 'video',
-      source: 'YouTube',
-    },
-    {
-      title: 'Big Buck Bunny 1080p60 (Direct HTML5 Watch Together Stream)',
-      url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4',
-      videoEmbedUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4',
-      snippet: 'Synchronized HD HTML5 sample stream ready for instant play/pause call testing.',
-      type: 'video',
-      source: 'HTML5 Video',
-    },
-    {
-      title: 'Lofi Hip Hop Radio — Watch Together Embed',
-      url: 'https://www.youtube.com/watch?v=jfKfPfyJRdk',
-      videoEmbedUrl: 'https://www.youtube-nocookie.com/embed/jfKfPfyJRdk?autoplay=1&enablejsapi=1',
-      snippet: '24/7 synchronized music & ambient stream via YouTube nocookie embed.',
-      type: 'video',
-      source: 'YouTube Together',
-    },
-  ];
-
-  if (type === 'wiki') return [wikiResult];
-  if (type === 'video') return videoSamples;
-  return [wikiResult, webResult, videoSamples[1], videoSamples[2]];
-}
-
-async function fetchClientWikipediaFallback(query: string): Promise<SearchResultCard[]> {
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 3500);
-  try {
-    const endpoint = `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(
-      query
-    )}&limit=5&namespace=0&format=json&origin=*`;
-    const res = await fetch(endpoint, { signal: controller.signal });
-    if (!res.ok) return [];
-    const data = (await res.json()) as [string, string[], string[], string[]];
-    const titles = Array.isArray(data[1]) ? data[1] : [];
-    const snippets = Array.isArray(data[2]) ? data[2] : [];
-    const urls = Array.isArray(data[3]) ? data[3] : [];
-    return titles
-      .map((title, idx) => ({
-        title,
-        snippet: snippets[idx] || `Wikipedia article for ${title}`,
-        url: urls[idx] || `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/\s+/g, '_'))}`,
-        type: 'wiki' as const,
-        source: 'Wikipedia',
-      }))
-      .filter((item) => Boolean(item.title && item.url));
-  } catch {
-    return [];
-  } finally {
-    window.clearTimeout(timer);
-  }
 }
 
 export const SharedBrowserStage: React.FC<SharedBrowserStageProps> = ({
@@ -192,710 +121,424 @@ export const SharedBrowserStage: React.FC<SharedBrowserStageProps> = ({
   onShareToChat,
   initialQueryOrUrl,
 }) => {
-  const [searchInput, setSearchInput] = useState(initialQueryOrUrl || '');
-  const [searchType, setSearchType] = useState<CoBrowseSearchType>('all');
-  const [results, setResults] = useState<SearchResultCard[]>([]);
-  const [isSearching, setIsSearching] = useState(false);
-  const [hasSearched, setHasSearched] = useState(false);
-  const [searchSourceLabel, setSearchSourceLabel] = useState<string>('');
-
-  // Synchronized browser / video state
-  const [activeUrl, setActiveUrl] = useState<string>('');
-  const [activeVideoEmbedUrl, setActiveVideoEmbedUrl] = useState<string>('');
-  const [activeTitle, setActiveTitle] = useState<string>('');
-  const [useProxyBypass, setUseProxyBypass] = useState(true);
-  const [isPlaying, setIsPlaying] = useState(true);
-  const [sharedFeedbackUrl, setSharedFeedbackUrl] = useState<string | null>(null);
+  const initialTarget = buildTargetUrl(initialQueryOrUrl || '');
+  const [tabs, setTabs] = useState<BrowserTab[]>([
+    {
+      id: 'tab-1',
+      title: initialTarget.title,
+      url: initialTarget.url,
+      history: [initialTarget.url],
+      historyIndex: 0,
+    },
+  ]);
+  const [activeTabId, setActiveTabId] = useState<string>('tab-1');
+  const [addressInput, setAddressInput] = useState<string>(
+    initialQueryOrUrl?.trim() ? initialTarget.url : ''
+  );
+  const [useProxyBypass, setUseProxyBypass] = useState<boolean>(false);
+  const [isPlaying, setIsPlaying] = useState<boolean>(true);
+  const [frameKey, setFrameKey] = useState<number>(0);
+  const [sharedFeedback, setSharedFeedback] = useState<boolean>(false);
   const [lastSyncedLabel, setLastSyncedLabel] = useState<string>('Synced');
 
-  const iframeRef = useRef<HTMLIFrameElement>(null);
   const htmlVideoRef = useRef<HTMLVideoElement>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
   const channelRef = useRef<BroadcastChannel | null>(null);
   const tabIdRef = useRef<string>(Math.random().toString(36).slice(2, 10));
   const lastSyncTimestampRef = useRef<number>(0);
-  const searchInputRef = useRef<string>(searchInput);
-  useEffect(() => {
-    searchInputRef.current = searchInput;
-  }, [searchInput]);
 
+  const activeTab = tabs.find(t => t.id === activeTabId) || tabs[0];
+  const activeUrl = activeTab?.url || GOOGLE_HOME_URL;
   const roomKey = roomId || roomName || 'global';
   const baseUrl = resolveBackendBaseUrl();
 
   const publishCoBrowseState = useCallback(
-    async (partial: Partial<CoBrowseSyncPayload>) => {
+    async (url: string, title: string, playing = isPlaying) => {
       const now = Date.now();
       lastSyncTimestampRef.current = now;
-
       const payload: CoBrowseSyncPayload = {
         roomKey,
-        url: partial.url ?? activeUrl,
-        videoUrl: partial.videoUrl ?? activeVideoEmbedUrl,
-        title: partial.title ?? activeTitle,
-        isPlaying: partial.isPlaying ?? isPlaying,
-        currentTime: partial.currentTime ?? htmlVideoRef.current?.currentTime ?? 0,
-        searchQuery: partial.searchQuery ?? searchInput,
-        searchType: partial.searchType ?? searchType,
+        url,
+        title,
+        isPlaying: playing,
+        currentTime: htmlVideoRef.current?.currentTime ?? 0,
         updatedBy: tabIdRef.current,
         updatedAt: now,
       };
-
       try {
         channelRef.current?.postMessage(payload);
       } catch {
-        // Ignore BroadcastChannel post errors
+        // Ignore
       }
-
       try {
         await fetch(`${baseUrl}/api/cobrowse/state`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
         });
-        setLastSyncedLabel(`Synced (${new Date(now).toLocaleTimeString()})`);
+        setLastSyncedLabel('Synced');
       } catch {
-        // Keep local BroadcastChannel sync active even if backend is offline
+        setLastSyncedLabel('Local');
       }
     },
-    [activeTitle, activeUrl, activeVideoEmbedUrl, baseUrl, isPlaying, roomKey, searchInput, searchType]
+    [roomKey, isPlaying, baseUrl]
   );
 
-  const openUrlInCoBrowser = useCallback(
-    (rawUrl: string, explicitVideoEmbedUrl?: string, title?: string, broadcast = true) => {
-      const normalized = normalizeUrl(rawUrl);
-      if (!normalized) return;
+  const navigateCurrentTab = useCallback(
+    (rawInput: string, broadcast = true) => {
+      const { url, title } = buildTargetUrl(rawInput);
+      // Google igu=1 loads directly in iframe without proxy; other sites can toggle proxy
+      const isGoogle = /^https?:\/\/(www\.)?google\.com\//i.test(url);
+      if (isGoogle) setUseProxyBypass(false);
 
-      const ytId = extractYouTubeId(normalized);
-      const computedVideoEmbed =
-        explicitVideoEmbedUrl ||
-        (ytId
-          ? `https://www.youtube-nocookie.com/embed/${ytId}?autoplay=1&enablejsapi=1`
-          : isDirectVideoFile(normalized)
-            ? normalized
-            : '');
-
-      setActiveUrl(normalized);
-      setActiveVideoEmbedUrl(computedVideoEmbed);
-      setActiveTitle(title || normalized);
-      setIsPlaying(true);
-
-      if (broadcast) {
-        void publishCoBrowseState({
-          url: normalized,
-          videoUrl: computedVideoEmbed,
-          title: title || normalized,
-          isPlaying: true,
-        });
-      }
-    },
-    [publishCoBrowseState]
-  );
-
-  const runSearch = useCallback(
-    async (rawQuery: string, typeOverride?: CoBrowseSearchType, broadcast = true) => {
-      const q = rawQuery.trim();
-      if (!q) return;
-      const effectiveType = typeOverride ?? searchType;
-
-      if (isLikelyUrl(q)) {
-        openUrlInCoBrowser(q, undefined, q, broadcast);
-        return;
-      }
-
-      setIsSearching(true);
-      setHasSearched(true);
-      setActiveUrl('');
-      setActiveVideoEmbedUrl('');
-
-      if (broadcast) {
-        void publishCoBrowseState({
-          url: '',
-          videoUrl: '',
-          searchQuery: q,
-          searchType: effectiveType,
-        });
-      }
-
-      try {
-        const controller = new AbortController();
-        const timeoutId = window.setTimeout(() => controller.abort(), 4500);
-        const res = await fetch(
-          `${baseUrl}/api/search?q=${encodeURIComponent(q)}&type=${encodeURIComponent(effectiveType)}`,
-          { signal: controller.signal }
-        ).finally(() => window.clearTimeout(timeoutId));
-
-        if (res.ok) {
-          const data = (await res.json()) as {
-            query?: string;
-            results?: SearchResultCard[];
+      setTabs(prev =>
+        prev.map(t => {
+          if (t.id !== activeTabId) return t;
+          const nextHistory = [...t.history.slice(0, t.historyIndex + 1), url];
+          return {
+            ...t,
+            url,
+            title,
+            history: nextHistory,
+            historyIndex: nextHistory.length - 1,
           };
-          if (Array.isArray(data.results) && data.results.length > 0) {
-            setResults(data.results);
-            setSearchSourceLabel('Self-Hosted Search Engine');
-            setIsSearching(false);
-            return;
-          }
-        }
-      } catch {
-        // Fall through to client-side Wikipedia & curated search fallback
-      }
-
-      const wikiCards =
-        effectiveType === 'video' ? [] : await fetchClientWikipediaFallback(q);
-      const curated = buildCuratedFallbackResults(q, effectiveType);
-      const merged = [...wikiCards];
-      curated.forEach((item) => {
-        if (!merged.some((existing) => existing.url === item.url)) {
-          merged.push(item);
-        }
-      });
-
-      setResults(merged);
-      setSearchSourceLabel(
-        wikiCards.length > 0 ? 'Wikipedia + Built-In Fallback' : 'Offline Smart Search'
+        })
       );
-      setIsSearching(false);
+      setAddressInput(url === GOOGLE_HOME_URL ? '' : url);
+      if (broadcast) {
+        void publishCoBrowseState(url, title, true);
+      }
     },
-    [baseUrl, openUrlInCoBrowser, publishCoBrowseState, searchType]
+    [activeTabId, publishCoBrowseState]
   );
 
-  // Sync via BroadcastChannel('protutech_cobrowse_sync') and backend /api/cobrowse/state
+  const handleGoBack = () => {
+    if (!activeTab || activeTab.historyIndex <= 0) return;
+    const nextIdx = activeTab.historyIndex - 1;
+    const prevUrl = activeTab.history[nextIdx];
+    setTabs(prev =>
+      prev.map(t => (t.id === activeTab.id ? { ...t, url: prevUrl, historyIndex: nextIdx } : t))
+    );
+    setAddressInput(prevUrl === GOOGLE_HOME_URL ? '' : prevUrl);
+    void publishCoBrowseState(prevUrl, activeTab.title);
+  };
+
+  const handleGoForward = () => {
+    if (!activeTab || activeTab.historyIndex >= activeTab.history.length - 1) return;
+    const nextIdx = activeTab.historyIndex + 1;
+    const nextUrl = activeTab.history[nextIdx];
+    setTabs(prev =>
+      prev.map(t => (t.id === activeTab.id ? { ...t, url: nextUrl, historyIndex: nextIdx } : t))
+    );
+    setAddressInput(nextUrl === GOOGLE_HOME_URL ? '' : nextUrl);
+    void publishCoBrowseState(nextUrl, activeTab.title);
+  };
+
+  const handleNewTab = () => {
+    const newId = `tab-${Date.now()}`;
+    setTabs(prev => [
+      ...prev,
+      {
+        id: newId,
+        title: 'Google',
+        url: GOOGLE_HOME_URL,
+        history: [GOOGLE_HOME_URL],
+        historyIndex: 0,
+      },
+    ]);
+    setActiveTabId(newId);
+    setAddressInput('');
+  };
+
+  const handleCloseTab = (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (tabs.length === 1) {
+      onClose();
+      return;
+    }
+    const remaining = tabs.filter(t => t.id !== id);
+    setTabs(remaining);
+    if (activeTabId === id) {
+      const fallback = remaining[remaining.length - 1];
+      setActiveTabId(fallback.id);
+      setAddressInput(fallback.url === GOOGLE_HOME_URL ? '' : fallback.url);
+    }
+  };
+
+  // Live Co-Browse room sync listener
   useEffect(() => {
     if (!isOpen) return;
-
-    const applyRemoteState = (incoming: Partial<CoBrowseSyncPayload>) => {
-      if (!incoming || incoming.updatedBy === tabIdRef.current) return;
-      if (incoming.roomKey && incoming.roomKey !== roomKey && incoming.roomKey !== 'global') {
-        return;
-      }
-      if (typeof incoming.updatedAt === 'number' && incoming.updatedAt <= lastSyncTimestampRef.current) {
-        return;
-      }
-      lastSyncTimestampRef.current = incoming.updatedAt || Date.now();
-
-      if (typeof incoming.searchQuery === 'string' && incoming.searchQuery !== searchInputRef.current) {
-        setSearchInput(incoming.searchQuery);
-      }
-      if (incoming.searchType) {
-        setSearchType(incoming.searchType);
-      }
-      if (typeof incoming.url === 'string') {
-        setActiveUrl(incoming.url);
-        setActiveVideoEmbedUrl(incoming.videoUrl || '');
-        setActiveTitle(incoming.title || incoming.url);
-      }
-      if (typeof incoming.isPlaying === 'boolean') {
-        setIsPlaying(incoming.isPlaying);
-        if (htmlVideoRef.current) {
-          if (incoming.isPlaying) {
-            void htmlVideoRef.current.play().catch(() => {});
-          } else {
-            htmlVideoRef.current.pause();
-          }
-        }
-      }
-      setLastSyncedLabel('Synced from Peer');
-    };
-
     if (typeof BroadcastChannel !== 'undefined') {
-      try {
-        const ch = new BroadcastChannel(COBROWSE_CHANNEL_NAME);
-        channelRef.current = ch;
-        ch.onmessage = (evt: MessageEvent<CoBrowseSyncPayload>) => {
-          applyRemoteState(evt.data);
-        };
-      } catch {
-        channelRef.current = null;
-      }
-    }
-
-    const pollServerState = async () => {
-      try {
-        const res = await fetch(`${baseUrl}/api/cobrowse/state`);
-        if (!res.ok) return;
-        const data = (await res.json()) as Partial<CoBrowseSyncPayload>;
-        if (data && (data.url || data.searchQuery)) {
-          applyRemoteState(data);
+      const ch = new BroadcastChannel(COBROWSE_CHANNEL_NAME);
+      channelRef.current = ch;
+      ch.onmessage = (event: MessageEvent<CoBrowseSyncPayload>) => {
+        const data = event.data;
+        if (!data || data.roomKey !== roomKey || data.updatedBy === tabIdRef.current) return;
+        if (data.updatedAt <= lastSyncTimestampRef.current) return;
+        lastSyncTimestampRef.current = data.updatedAt;
+        if (data.url && data.url !== activeUrl) {
+          navigateCurrentTab(data.url, false);
         }
-      } catch {
-        // Ignore transient backend poll errors
-      }
-    };
-
-    const pollTimer = window.setInterval(() => {
-      void pollServerState();
-    }, 4000);
-
-    return () => {
-      window.clearInterval(pollTimer);
-      if (channelRef.current) {
-        try {
-          channelRef.current.close();
-        } catch {
-          // Ignore close errors
-        }
+        setIsPlaying(data.isPlaying);
+        setLastSyncedLabel('Synced');
+      };
+      return () => {
+        ch.close();
         channelRef.current = null;
-      }
-    };
-  }, [baseUrl, isOpen, roomKey]);
-
-  // Handle initialQueryOrUrl on open or prop change
-  useEffect(() => {
-    if (!isOpen || !initialQueryOrUrl?.trim()) return;
-    const target = initialQueryOrUrl.trim();
-    lastSyncTimestampRef.current = Date.now();
-    setSearchInput(target);
-    if (isLikelyUrl(target)) {
-      openUrlInCoBrowser(target, undefined, target, false);
-    } else {
-      void runSearch(target, undefined, false);
+      };
     }
-    // Run only when initialQueryOrUrl / isOpen changes explicitly
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialQueryOrUrl, isOpen]);
+    return undefined;
+  }, [isOpen, roomKey, activeUrl, navigateCurrentTab]);
 
   if (!isOpen) return null;
 
-  const handleFormSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    void runSearch(searchInput);
-  };
-
-  const handleTogglePlayPause = () => {
-    const nextPlaying = !isPlaying;
-    setIsPlaying(nextPlaying);
-
-    if (htmlVideoRef.current) {
-      if (nextPlaying) {
-        void htmlVideoRef.current.play().catch(() => {});
-      } else {
-        htmlVideoRef.current.pause();
-      }
-    } else if (iframeRef.current?.contentWindow) {
-      try {
-        iframeRef.current.contentWindow.postMessage(
-          JSON.stringify({
-            event: 'command',
-            func: nextPlaying ? 'playVideo' : 'pauseVideo',
-            args: '',
-          }),
-          '*'
-        );
-      } catch {
-        // Ignore cross-origin postMessage restrictions
-      }
-    }
-
-    void publishCoBrowseState({ isPlaying: nextPlaying });
-  };
-
-  const handleShareItem = (title: string, url: string) => {
-    const message = `🌐 **Shared from Co-Browse (${roomName}):** ${title}\n${url}`;
-    if (onShareToChat) {
-      onShareToChat(message);
-    } else if (navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(message).catch(() => {});
-    }
-    setSharedFeedbackUrl(url);
-    window.setTimeout(() => {
-      setSharedFeedbackUrl((prev) => (prev === url ? null : prev));
-    }, 2000);
-  };
-
-  const isHtml5Video = Boolean(activeVideoEmbedUrl && isDirectVideoFile(activeVideoEmbedUrl));
-  const isYouTubeOrVideoEmbed = Boolean(activeVideoEmbedUrl && !isHtml5Video);
-  const iframeSrc = activeUrl
-    ? isYouTubeOrVideoEmbed
-      ? activeVideoEmbedUrl
-      : useProxyBypass
-        ? `${baseUrl}/api/proxy-page?url=${encodeURIComponent(activeUrl)}`
-        : activeUrl
-    : '';
+  const ytId = extractYouTubeId(activeUrl);
+  const directVideo = isDirectVideoFile(activeUrl);
+  const iframeSrc = ytId
+    ? `https://www.youtube-nocookie.com/embed/${ytId}?autoplay=1&enablejsapi=1`
+    : useProxyBypass && baseUrl
+      ? `${baseUrl}/api/cobrowse/proxy?url=${encodeURIComponent(activeUrl)}`
+      : activeUrl;
 
   return (
     <div
-      ref={containerRef}
-      data-testid="shared-browser-stage"
-      className="bg-[var(--bg-servers)] border-b border-[var(--border-subtle)] flex flex-col flex-shrink-0 min-h-[260px] max-h-[calc(55vh/var(--app-zoom,1))] overflow-hidden shadow-2xl animate-fadeIn"
+      data-testid="cobrowse-stage"
+      className="fixed inset-0 z-[9500] bg-[#14161b] flex flex-col text-[var(--text-normal)] select-none"
     >
-      {/* Top Bar: Co-Browse Title + Smart Search/URL Bar + Sync Pill + Close */}
-      <div className="px-4 py-2.5 bg-[var(--bg-channels)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-3 flex-wrap flex-shrink-0">
-        <div className="flex items-center gap-2">
-          <div className="w-7 h-7 rounded-lg bg-[var(--discord-blurple)]/20 border border-[var(--discord-blurple)]/40 flex items-center justify-center">
-            <Globe className="w-4 h-4 text-[var(--text-link)]" />
-          </div>
-          <div>
-            <div className="text-xs font-bold text-[var(--text-header)] flex items-center gap-1.5">
-              <span>Co-Browse</span>
-              <span className="px-1.5 py-0.2 rounded bg-[var(--status-online)]/20 text-[var(--status-online)] border border-[var(--status-online)]/30 text-[10px] font-semibold flex items-center gap-1">
-                <Radio className="w-2.5 h-2.5" />
-                <span>{lastSyncedLabel}</span>
-              </span>
-            </div>
-            <div className="text-[10px] text-[var(--text-muted)]">#{roomName}</div>
-          </div>
+      {/* Top Browser Tab Strip */}
+      <div className="h-10 bg-[#0e1014] border-b border-[var(--border-subtle)] px-2 flex items-center gap-1 overflow-x-auto">
+        <div className="flex items-center gap-1.5 px-2 py-1 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[10px] font-bold flex-shrink-0 mr-1">
+          <Radio className="w-3 h-3 animate-pulse" />
+          <span>Co-Browse • {roomName}</span>
+          <span className="text-emerald-400/80">({lastSyncedLabel})</span>
         </div>
 
-        {/* Search & URL Form */}
-        <form onSubmit={handleFormSubmit} className="flex-1 min-w-[200px] max-w-xl flex items-center gap-1.5">
-          {activeUrl && (
-            <button
-              type="button"
-              aria-label="Back to Search Results"
+        {tabs.map(tab => {
+          const isActive = tab.id === activeTabId;
+          return (
+            <div
+              key={tab.id}
               onClick={() => {
-                setActiveUrl('');
-                setActiveVideoEmbedUrl('');
-                void publishCoBrowseState({ url: '', videoUrl: '' });
+                setActiveTabId(tab.id);
+                setAddressInput(tab.url === GOOGLE_HOME_URL ? '' : tab.url);
               }}
-              className="px-2 py-1.5 rounded-lg bg-[var(--bg-card)] hover:bg-[var(--bg-item-hover)] border border-[var(--border-subtle)] text-[var(--text-normal)] text-xs font-semibold flex items-center gap-1 cursor-pointer flex-shrink-0"
-              title="Back to Search Results"
+              className={`group flex items-center gap-2 px-3 py-1.5 rounded-t-lg text-xs max-w-[200px] min-w-[110px] cursor-pointer transition-colors ${
+                isActive
+                  ? 'bg-[#1e2128] text-white border-t border-x border-[var(--border-subtle)]'
+                  : 'bg-transparent text-[var(--text-muted)] hover:bg-[#181a20] hover:text-[var(--text-normal)]'
+              }`}
             >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Results</span>
-            </button>
-          )}
-          <div className="relative flex-1">
-            <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-2.5" />
-            <input
-              type="text"
-              data-testid="cobrowse-search-input"
-              aria-label="Search web, videos, Wikipedia or enter URL"
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Search web, videos, Wiki or enter URL..."
-              className="w-full bg-[var(--bg-message-input)] border border-[var(--border-subtle)] focus:border-[var(--discord-blurple)] rounded-lg pl-8 pr-3 py-1.5 text-xs text-[var(--text-normal)] placeholder:text-[var(--text-muted)] outline-none"
-            />
-          </div>
+              <Globe className="w-3.5 h-3.5 text-sky-400 flex-shrink-0" />
+              <span className="truncate flex-1 font-medium">{tab.title}</span>
+              <button
+                type="button"
+                onClick={e => handleCloseTab(tab.id, e)}
+                className="p-0.5 rounded hover:bg-white/15 opacity-70 hover:opacity-100 cursor-pointer"
+                aria-label={`Close tab ${tab.title}`}
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          );
+        })}
+
+        <button
+          type="button"
+          onClick={handleNewTab}
+          title="New Tab"
+          className="p-1.5 rounded hover:bg-white/10 text-[var(--text-muted)] hover:text-white cursor-pointer flex-shrink-0"
+        >
+          <Plus className="w-4 h-4" />
+        </button>
+
+        <div className="flex-1" />
+
+        <button
+          type="button"
+          onClick={onClose}
+          title="Close Co-Browser"
+          className="px-2.5 py-1 rounded hover:bg-rose-600/80 text-[var(--text-muted)] hover:text-white text-xs font-semibold flex items-center gap-1 cursor-pointer flex-shrink-0"
+        >
+          <X className="w-4 h-4" />
+          <span>Close</span>
+        </button>
+      </div>
+
+      {/* Browser Address & Navigation Toolbar */}
+      <div className="h-11 bg-[#1e2128] border-b border-[var(--border-subtle)] px-2.5 flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={handleGoBack}
+          disabled={!activeTab || activeTab.historyIndex <= 0}
+          title="Back"
+          className="p-1.5 rounded-md hover:bg-white/10 disabled:opacity-30 cursor-pointer"
+        >
+          <ArrowLeft className="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          onClick={handleGoForward}
+          disabled={!activeTab || activeTab.historyIndex >= activeTab.history.length - 1}
+          title="Forward"
+          className="p-1.5 rounded-md hover:bg-white/10 disabled:opacity-30 cursor-pointer"
+        >
+          <ArrowRight className="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          onClick={() => setFrameKey(k => k + 1)}
+          title="Reload"
+          className="p-1.5 rounded-md hover:bg-white/10 cursor-pointer"
+        >
+          <RefreshCw className="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          onClick={() => navigateCurrentTab(GOOGLE_HOME_URL)}
+          title="Google Home"
+          className="p-1.5 rounded-md hover:bg-white/10 cursor-pointer"
+        >
+          <Home className="w-4 h-4" />
+        </button>
+
+        {/* Google Search Omnibar */}
+        <form
+          onSubmit={e => {
+            e.preventDefault();
+            navigateCurrentTab(addressInput);
+          }}
+          className="flex-1 flex items-center bg-[#111318] border border-[var(--border-subtle)] focus-within:border-sky-500 rounded-full px-3 py-1 gap-2"
+        >
+          <Lock className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
+          <input
+            type="text"
+            value={addressInput}
+            onChange={e => setAddressInput(e.target.value)}
+            placeholder="Search Google or type a URL..."
+            aria-label="Search Google or type a URL"
+            className="flex-1 bg-transparent border-none outline-none text-xs text-white placeholder:text-[var(--text-muted)]"
+          />
           <button
             type="submit"
-            data-testid="cobrowse-search-btn"
-            aria-label="Search"
-            disabled={isSearching}
-            className="px-3.5 py-1.5 rounded-lg bg-[var(--discord-blurple)] hover:bg-[var(--discord-blurple-hover)] text-white text-xs font-bold shadow cursor-pointer flex items-center gap-1.5 disabled:opacity-60 flex-shrink-0 transition-colors"
+            className="p-1 rounded-full hover:bg-white/10 text-sky-400 cursor-pointer"
+            title="Search Google"
           >
-            {isSearching ? (
-              <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Search className="w-3.5 h-3.5" />
-            )}
-            <span>Search</span>
+            <Search className="w-3.5 h-3.5" />
           </button>
         </form>
 
-        <div className="flex items-center gap-1.5">
-          {activeUrl && (
-            <button
-              type="button"
-              aria-label="Share to Chat"
-              onClick={() => handleShareItem(activeTitle || activeUrl, activeUrl)}
-              className="px-2.5 py-1.5 rounded-lg bg-[var(--discord-blurple)]/20 hover:bg-[var(--discord-blurple)]/30 border border-[var(--discord-blurple)]/40 text-[var(--text-header)] text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors"
-            >
-              <Share2 className="w-3.5 h-3.5" />
-              <span>{sharedFeedbackUrl === activeUrl ? 'Shared ✓' : 'Share'}</span>
-            </button>
-          )}
+        {/* Proxy Compatibility Toggle */}
+        <button
+          type="button"
+          onClick={() => setUseProxyBypass(v => !v)}
+          title="Toggle Embed Proxy (use if a site blocks iframes)"
+          className={`px-2 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition-colors ${
+            useProxyBypass
+              ? 'bg-indigo-600/30 text-indigo-300 border border-indigo-500/50'
+              : 'bg-white/5 text-[var(--text-muted)] hover:text-white'
+          }`}
+        >
+          <ShieldCheck className="w-3.5 h-3.5" />
+          <span className="hidden sm:inline">Proxy</span>
+        </button>
+
+        {/* Share URL to Chat */}
+        {onShareToChat && (
           <button
             type="button"
-            aria-label="Fullscreen Co-Browse"
             onClick={() => {
-              if (containerRef.current?.requestFullscreen) {
-                void containerRef.current.requestFullscreen().catch(() => {});
-              }
+              onShareToChat(`🌐 **Co-Browse (${roomName}):** ${activeUrl}`);
+              setSharedFeedback(true);
+              window.setTimeout(() => setSharedFeedback(false), 1800);
             }}
-            className="p-1.5 rounded-lg bg-[var(--bg-card)] hover:bg-[var(--bg-item-hover)] border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-header)] cursor-pointer transition-colors"
-            title="Fullscreen Co-Browse"
+            title="Share current page to chat"
+            className="px-2.5 py-1 rounded-md bg-[var(--discord-blurple)] hover:bg-[var(--discord-blurple-hover)] text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
           >
-            <Maximize2 className="w-3.5 h-3.5" />
+            {sharedFeedback ? <Check className="w-3.5 h-3.5" /> : <Share2 className="w-3.5 h-3.5" />}
+            <span>{sharedFeedback ? 'Shared' : 'Share'}</span>
           </button>
-          <button
-            type="button"
-            onClick={onClose}
-            data-testid="cobrowse-close-btn"
-            aria-label="Close Co-Browse Stage"
-            className="p-1.5 rounded-lg bg-[var(--bg-card)] hover:bg-[var(--status-dnd)]/20 border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--status-dnd)] cursor-pointer transition-colors"
-            title="Close Co-Browse"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+        )}
+
+        {/* Open in Full Built-in Chromium Window */}
+        <button
+          type="button"
+          onClick={() => {
+            const bridge = (
+              window as unknown as {
+                protutechDesktop?: { openBrowser?: (url: string) => void };
+              }
+            ).protutechDesktop;
+            if (bridge?.openBrowser) {
+              bridge.openBrowser(activeUrl);
+            } else {
+              window.open(activeUrl, '_blank', 'noopener,noreferrer');
+            }
+          }}
+          title="Open in Full Built-in Browser (uBlock Origin)"
+          className="p-1.5 rounded-md hover:bg-white/10 text-[var(--text-muted)] hover:text-white cursor-pointer"
+        >
+          <ExternalLink className="w-4 h-4" />
+        </button>
       </div>
 
-      {/* Search Filter Tabs */}
-      {!activeUrl && (
-        <div className="px-4 py-2 bg-[var(--bg-userpanel)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 flex-wrap flex-shrink-0">
-          <div className="flex items-center gap-1.5">
-            {(
-              [
-                { id: 'all', label: 'All', icon: Globe },
-                { id: 'video', label: 'Videos', icon: Tv },
-                { id: 'wiki', label: 'Wiki', icon: BookOpen },
-              ] as const
-            ).map((tab) => {
-              const Icon = tab.icon;
-              const active = searchType === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  data-testid={`cobrowse-tab-${tab.id}`}
-                  aria-pressed={active}
-                  onClick={() => {
-                    setSearchType(tab.id);
-                    if (searchInput.trim()) {
-                      void runSearch(searchInput, tab.id);
-                    }
-                  }}
-                  className={`px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-[var(--discord-blurple)]/20 text-[var(--text-header)] border border-[var(--discord-blurple)]/45'
-                      : 'bg-[var(--bg-card)] text-[var(--text-muted)] hover:text-[var(--text-header)] hover:bg-[var(--bg-item-hover)] border border-[var(--border-subtle)]'
-                  }`}
-                >
-                  <Icon className="w-3 h-3" />
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
+      {/* Compact Bookmarks Bar */}
+      <div className="h-7 bg-[#181a20] border-b border-[var(--border-subtle)] px-3 flex items-center gap-2 text-[11px] overflow-x-auto">
+        {BOOKMARKS.map(bm => (
+          <button
+            key={bm.label}
+            type="button"
+            onClick={() => navigateCurrentTab(bm.url)}
+            className="px-2 py-0.5 rounded hover:bg-white/10 text-[var(--text-muted)] hover:text-white flex items-center gap-1 cursor-pointer flex-shrink-0"
+          >
+            <Globe className="w-3 h-3 text-sky-400/80" />
+            <span>{bm.label}</span>
+          </button>
+        ))}
+        {directVideo && (
+          <div className="ml-auto flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                const next = !isPlaying;
+                setIsPlaying(next);
+                if (htmlVideoRef.current) {
+                  if (next) void htmlVideoRef.current.play();
+                  else htmlVideoRef.current.pause();
+                }
+                void publishCoBrowseState(activeUrl, activeTab.title, next);
+              }}
+              className="px-2 py-0.5 rounded bg-emerald-600/30 text-emerald-300 font-bold flex items-center gap-1 cursor-pointer"
+            >
+              {isPlaying ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+              <span>{isPlaying ? 'Pause Sync' : 'Play Sync'}</span>
+            </button>
           </div>
-          {searchSourceLabel && (
-            <span className="text-[11px] text-[var(--text-muted)] flex items-center gap-1">
-              <Sparkles className="w-3 h-3 text-[var(--text-link)]" />
-              <span>{searchSourceLabel}</span>
-            </span>
-          )}
-        </div>
-      )}
+        )}
+      </div>
 
-      {/* Main Content Area: Either Synchronized Viewport OR Search Results */}
-      {activeUrl ? (
-        <div className="flex-1 flex flex-col min-h-0 bg-[var(--bg-popout)] relative">
-          {/* Viewer Toolbar */}
-          <div className="px-3 py-1.5 bg-[var(--bg-channels)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs flex-shrink-0">
-            <div className="flex items-center gap-2 min-w-0">
-              {(isHtml5Video || isYouTubeOrVideoEmbed) && (
-                <button
-                  type="button"
-                  onClick={handleTogglePlayPause}
-                  aria-label={isPlaying ? 'Pause Together' : 'Play Together'}
-                  className="px-2.5 py-1 rounded bg-[var(--discord-blurple)] hover:bg-[var(--discord-blurple-hover)] text-white font-bold flex items-center gap-1 cursor-pointer flex-shrink-0 transition-colors"
-                >
-                  {isPlaying ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-                  <span>{isPlaying ? 'Pause' : 'Play'}</span>
-                </button>
-              )}
-              <span className="text-[var(--text-normal)] font-mono text-[11px] truncate">{activeUrl}</span>
-            </div>
-
-            <div className="flex items-center gap-2 flex-shrink-0">
-              {!isHtml5Video && !isYouTubeOrVideoEmbed && (
-                <button
-                  type="button"
-                  aria-pressed={useProxyBypass}
-                  onClick={() => setUseProxyBypass((v) => !v)}
-                  className={`px-2 py-0.5 rounded text-[10px] font-bold border flex items-center gap-1 cursor-pointer transition-colors ${
-                    useProxyBypass
-                      ? 'bg-[var(--status-online)]/20 text-[var(--status-online)] border-[var(--status-online)]/40'
-                      : 'bg-[var(--bg-card)] text-[var(--text-muted)] border-[var(--border-subtle)]'
-                  }`}
-                  title="Proxies webpages through local backend to bypass frame restrictions"
-                >
-                  <ShieldCheck className="w-3 h-3" />
-                  <span>{useProxyBypass ? 'Proxy ON' : 'Direct'}</span>
-                </button>
-              )}
-              <button
-                type="button"
-                aria-label="Reload Viewport"
-                onClick={() => {
-                  if (iframeRef.current) {
-                    iframeRef.current.src = iframeSrc;
-                  }
-                }}
-                className="p-1 rounded hover:bg-[var(--bg-item-hover)] text-[var(--text-muted)] hover:text-[var(--text-header)] cursor-pointer"
-                title="Reload Viewport"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-              </button>
-              {typeof window !== 'undefined' && window.electronAPI?.openSharedBrowser && (
-                <button
-                  type="button"
-                  onClick={() => void window.electronAPI?.openSharedBrowser?.(activeUrl)}
-                  className="px-2 py-0.5 rounded bg-[var(--discord-blurple)] hover:bg-[var(--discord-blurple-hover)] text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer"
-                  title="Open in Native Chromium Host Window"
-                >
-                  <Globe className="w-3 h-3" />
-                  <span>Chromium Host</span>
-                </button>
-              )}
-              <a
-                href={activeUrl}
-                target="_blank"
-                rel="noreferrer"
-                aria-label="Open in External Browser"
-                className="p-1 rounded hover:bg-[var(--bg-item-hover)] text-[var(--text-muted)] hover:text-[var(--text-header)]"
-                title="Open in External Browser"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-            </div>
+      {/* Full-Bleed Browser Viewport */}
+      <div className="flex-1 bg-white relative overflow-hidden">
+        {directVideo ? (
+          <div className="w-full h-full bg-black flex items-center justify-center">
+            <video
+              ref={htmlVideoRef}
+              key={frameKey}
+              src={activeUrl}
+              controls
+              autoPlay={isPlaying}
+              className="w-full h-full max-h-full object-contain"
+            />
           </div>
-
-          {/* Video or Proxied Web Frame */}
-          <div className="flex-1 w-full min-h-[160px] bg-black relative">
-            {isHtml5Video ? (
-              <video
-                ref={htmlVideoRef}
-                src={activeVideoEmbedUrl}
-                controls
-                autoPlay
-                playsInline
-                onPlay={() => {
-                  setIsPlaying(true);
-                  void publishCoBrowseState({ isPlaying: true });
-                }}
-                onPause={() => {
-                  setIsPlaying(false);
-                  void publishCoBrowseState({ isPlaying: false });
-                }}
-                className="w-full h-full object-contain bg-black"
-              />
-            ) : typeof window !== 'undefined' && window.electronAPI?.isElectron && !activeVideoEmbedUrl ? (
-              React.createElement('webview', {
-                src: activeUrl,
-                partition: 'persist:shared-browser',
-                allowpopups: 'true',
-                style: { width: '100%', height: '100%', background: '#ffffff' },
-              })
-            ) : (
-              <iframe
-                ref={iframeRef}
-                src={iframeSrc}
-                title={activeTitle || 'Shared Co-Browser'}
-                allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
-                sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-presentation"
-                className="w-full h-full border-none bg-white"
-              />
-            )}
-          </div>
-        </div>
-      ) : (
-        <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3 bg-[var(--bg-servers)]">
-          {!hasSearched ? (
-            <div className="rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-4 space-y-3">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-[var(--discord-blurple)]/20 border border-[var(--discord-blurple)]/35 flex items-center justify-center flex-shrink-0">
-                  <Search className="w-4 h-4 text-[var(--text-link)]" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-bold text-[var(--text-header)]">
-                    Search &amp; Watch Together
-                  </h3>
-                  <p className="text-xs text-[var(--text-muted)]">
-                    Search Wikipedia, web pages, or videos inside the synced call browser.
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                {[
-                  { label: '🔎 Search "Minecraft"', action: () => { setSearchInput('Minecraft'); void runSearch('Minecraft', 'all'); } },
-                  { label: '📚 Wiki: WebRTC', action: () => { setSearchInput('WebRTC'); setSearchType('wiki'); void runSearch('WebRTC', 'wiki'); } },
-                  {
-                    label: '🎬 Watch: Big Buck Bunny',
-                    action: () =>
-                      openUrlInCoBrowser(
-                        'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4',
-                        'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4',
-                        'Big Buck Bunny (1080p)'
-                      ),
-                  },
-                  {
-                    label: '🎵 Watch: Lofi Radio',
-                    action: () =>
-                      openUrlInCoBrowser(
-                        'https://www.youtube.com/watch?v=jfKfPfyJRdk',
-                        'https://www.youtube-nocookie.com/embed/jfKfPfyJRdk?autoplay=1&enablejsapi=1',
-                        'Lofi Hip Hop Radio'
-                      ),
-                  },
-                ].map((preset) => (
-                  <button
-                    key={preset.label}
-                    type="button"
-                    onClick={preset.action}
-                    className="px-3 py-1.5 rounded-lg bg-[var(--bg-popout)] hover:bg-[var(--bg-item-hover)] border border-[var(--border-subtle)] hover:border-[var(--discord-blurple)]/40 text-xs font-semibold text-[var(--text-normal)] hover:text-[var(--text-header)] transition-colors cursor-pointer"
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : isSearching ? (
-            <div className="py-10 flex flex-col items-center justify-center gap-2 text-xs text-[var(--text-muted)]">
-              <RefreshCw className="w-6 h-6 text-[var(--text-link)] animate-spin" />
-              <span>Searching "{searchInput}"...</span>
-            </div>
-          ) : results.length === 0 ? (
-            <div className="py-8 text-center text-xs text-[var(--text-muted)]">
-              No results found. Try another query or enter a URL above.
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {results.map((item) => {
-                const isShared = sharedFeedbackUrl === item.url;
-                return (
-                  <div
-                    key={`${item.url}-${item.title}`}
-                    data-testid="cobrowse-result-card"
-                    className="p-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] hover:border-[var(--discord-blurple)]/40 transition-all flex flex-col justify-between gap-2.5"
-                  >
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-[var(--discord-blurple)]/15 text-[var(--text-link)] border border-[var(--discord-blurple)]/30">
-                          {item.source || item.type || 'Web'}
-                        </span>
-                        <span className="text-[10px] text-[var(--text-muted)] truncate max-w-[200px]">
-                          {item.url}
-                        </span>
-                      </div>
-                      <h4 className="text-sm font-bold text-[var(--text-header)] line-clamp-1">{item.title}</h4>
-                      <p className="text-xs text-[var(--text-muted)] line-clamp-2 leading-relaxed">
-                        {item.snippet}
-                      </p>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)]">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          openUrlInCoBrowser(item.url, item.videoEmbedUrl, item.title)
-                        }
-                        className="px-3 py-1.5 rounded-lg bg-[var(--discord-blurple)] hover:bg-[var(--discord-blurple-hover)] text-white text-xs font-bold shadow flex items-center gap-1.5 cursor-pointer transition-colors"
-                      >
-                        <Globe className="w-3.5 h-3.5" />
-                        <span>Open</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => handleShareItem(item.title, item.url)}
-                        className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-popout)] hover:bg-[var(--bg-item-hover)] border border-[var(--border-subtle)] text-[var(--text-normal)] text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors"
-                      >
-                        {isShared ? (
-                          <Check className="w-3.5 h-3.5 text-[var(--status-online)]" />
-                        ) : (
-                          <Share2 className="w-3.5 h-3.5 text-[var(--text-link)]" />
-                        )}
-                        <span>{isShared ? 'Shared' : 'Share'}</span>
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
+        ) : (
+          <iframe
+            key={`${activeTab.id}-${frameKey}-${useProxyBypass ? 'p' : 'd'}`}
+            src={iframeSrc}
+            title={activeTab.title}
+            className="w-full h-full border-none bg-white"
+            allow="autoplay; fullscreen; encrypted-media; picture-in-picture; clipboard-write"
+            sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-presentation"
+          />
+        )}
+      </div>
     </div>
   );
 };

@@ -2079,9 +2079,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               },
               {
                 id: 'teamspeak',
-                name: 'TeamSpeak 6 Modern',
-                badge: 'TS6 Palette',
-                desc: 'Modern dark slate and electric blue TeamSpeak 6 palette.',
+                name: 'TeamSpeak Modern',
+                badge: 'TeamSpeak',
+                desc: 'Modern dark slate and electric blue TeamSpeak palette.',
                 colors: ['#182230', '#202c3d', '#263447', '#2563eb'],
               },
               {

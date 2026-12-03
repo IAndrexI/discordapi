@@ -29,9 +29,14 @@ import {
   Terminal,
   MoreVertical,
   Mic,
+  MicOff,
+  HeadphoneOff,
   Square,
   Clock,
   BarChart2,
+  UserPlus,
+  Film,
+  Copy,
 } from 'lucide-react';
 import type { MatrixMessage, MatrixRoom } from '../types';
 import { EmojiPicker } from './EmojiPicker';
@@ -91,6 +96,7 @@ export interface ChatAreaProps {
   onOpenActivity?: () => void;
   onOpenLargeFileShare?: () => void;
   onOpenCoBrowse?: () => void;
+  onOpenClipper?: () => void;
   onOpenScripts?: () => void;
   onMessageInjected?: (message: MatrixMessage) => void;
   currentUserId?: string;
@@ -749,6 +755,7 @@ interface ChatInputBarProps {
   onMediaSent?: (message: MatrixMessage) => void;
   onSendMediaGuest?: (roomId: string, file: File) => Promise<void> | void;
   onOpenLargeFileShare?: () => void;
+  onOpenClipper?: () => void;
   onMessageInjected?: (message: MatrixMessage) => void;
   currentUserName?: string;
   isGuestMode?: boolean;
@@ -763,6 +770,7 @@ const ChatInputBar = React.memo<ChatInputBarProps>(
     onMediaSent,
     onSendMediaGuest,
     onOpenLargeFileShare,
+    onOpenClipper,
     onMessageInjected,
     currentUserName,
     isGuestMode,
@@ -771,6 +779,56 @@ const ChatInputBar = React.memo<ChatInputBarProps>(
     const [isUploading, setIsUploading] = useState(false);
     const [showEmojiTray, setShowEmojiTray] = useState(false);
     const [showPlusMenu, setShowPlusMenu] = useState(false);
+    const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+    const [mentionIndex, setMentionIndex] = useState(0);
+
+    // Build deduplicated @mention candidates using real Discord display names
+    const mentionCandidates = useMemo(() => {
+      if (mentionQuery === null) return [];
+      const q = mentionQuery.toLowerCase();
+      const seen = new Set<string>();
+      const list: Array<{ id: string; displayName: string; avatarUrl?: string; tag?: string }> = [];
+      for (const m of room.members || []) {
+        const name = (m.displayName || '').trim();
+        if (!name || name.startsWith('@dc_')) continue;
+        const key = name.toLowerCase();
+        if (seen.has(key)) continue;
+        if (!q || key.includes(q)) {
+          seen.add(key);
+          list.push({
+            id: m.userId,
+            displayName: name,
+            avatarUrl: m.avatarUrl,
+            tag: m.discordId ? 'Discord' : 'Protutech',
+          });
+        }
+      }
+      if (!q || 'everyone'.includes(q)) {
+        list.push({ id: '@everyone', displayName: 'everyone', tag: 'Notify all' });
+      }
+      if (!q || 'here'.includes(q)) {
+        list.push({ id: '@here', displayName: 'here', tag: 'Notify online' });
+      }
+      return list.slice(0, 8);
+    }, [mentionQuery, room.members]);
+
+    const handleInputChange = (val: string) => {
+      setInputText(val);
+      const match = val.match(/(?:^|\s)@([^\s@]{0,24})$/);
+      if (match) {
+        setMentionQuery(match[1]);
+        setMentionIndex(0);
+      } else {
+        setMentionQuery(null);
+      }
+    };
+
+    const insertMention = (displayName: string) => {
+      const next = inputText.replace(/(^|\s)@([^\s@]{0,24})$/, `$1@${displayName} `);
+      setInputText(next);
+      setMentionQuery(null);
+      textareaRef.current?.focus();
+    };
 
     // Voice Message Recording State
     const [isRecordingVoice, setIsRecordingVoice] = useState(false);
@@ -1246,21 +1304,113 @@ const ChatInputBar = React.memo<ChatInputBarProps>(
                   <Mic className="w-3.5 h-3.5 text-rose-400" />
                   <span>Send Voice Message</span>
                 </button>
+
+                {onOpenClipper && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setShowPlusMenu(false);
+                      onOpenClipper();
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded hover:bg-[var(--discord-blurple)] hover:text-white transition-colors cursor-pointer text-left"
+                  >
+                    <Film className="w-3.5 h-3.5 text-fuchsia-400" />
+                    <span>Insert Clip / Recorder</span>
+                  </button>
+                )}
               </div>
             )}
           </div>
+
+          {/* @Mention Autocomplete Popover (real Discord display names) */}
+          {mentionQuery !== null && mentionCandidates.length > 0 && (
+            <div className="absolute left-3 right-3 bottom-full mb-2 bg-[var(--bg-popout)] border border-[var(--border-subtle)] rounded-lg shadow-2xl p-1.5 z-[9999] max-h-60 overflow-y-auto">
+              <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                Members matching @{mentionQuery}
+              </div>
+              {mentionCandidates.map((cand, idx) => (
+                <button
+                  key={cand.id}
+                  type="button"
+                  onMouseDown={e => {
+                    e.preventDefault();
+                    insertMention(cand.displayName);
+                  }}
+                  className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded text-xs transition-colors cursor-pointer text-left ${
+                    idx === mentionIndex
+                      ? 'bg-[var(--discord-blurple)] text-white'
+                      : 'text-[var(--text-normal)] hover:bg-[var(--bg-item-hover)]'
+                  }`}
+                >
+                  {cand.avatarUrl ? (
+                    <img
+                      src={cand.avatarUrl}
+                      alt={cand.displayName}
+                      className="w-5 h-5 rounded-full object-cover flex-shrink-0"
+                    />
+                  ) : (
+                    <div className="w-5 h-5 rounded-full bg-[var(--discord-blurple)]/80 text-white text-[10px] font-bold flex items-center justify-center flex-shrink-0">
+                      @
+                    </div>
+                  )}
+                  <span className="font-semibold truncate flex-1">{cand.displayName}</span>
+                  {cand.tag && (
+                    <span className="text-[10px] opacity-75 flex-shrink-0">{cand.tag}</span>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
 
           {/* Text Area */}
           <textarea
             ref={textareaRef}
             rows={1}
             value={inputText}
-            onChange={e => setInputText(e.target.value)}
-            onKeyDown={handleKeyDown}
+            onChange={e => handleInputChange(e.target.value)}
+            onKeyDown={e => {
+              if (mentionQuery !== null && mentionCandidates.length > 0) {
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  setMentionIndex(i => (i + 1) % mentionCandidates.length);
+                  return;
+                }
+                if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setMentionIndex(i => (i - 1 + mentionCandidates.length) % mentionCandidates.length);
+                  return;
+                }
+                if (e.key === 'Enter' || e.key === 'Tab') {
+                  e.preventDefault();
+                  insertMention(mentionCandidates[mentionIndex]?.displayName || mentionCandidates[0].displayName);
+                  return;
+                }
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setMentionQuery(null);
+                  return;
+                }
+              }
+              handleKeyDown(e);
+            }}
             aria-label={`Message #${room.name}`}
             placeholder={`Message #${room.name}`}
             className="bg-transparent border-none outline-none flex-1 min-w-0 text-[var(--text-normal)] placeholder:text-[var(--text-muted)] resize-none max-h-36 py-1 text-sm"
           />
+
+          {/* Quick Insert Clip Button */}
+          {onOpenClipper && (
+            <button
+              type="button"
+              onClick={onOpenClipper}
+              aria-label="Insert Clip"
+              title="Insert Clip / Game Clipper"
+              className="text-[var(--text-muted)] hover:text-fuchsia-400 transition-colors cursor-pointer flex-shrink-0"
+            >
+              <Film className="w-5 h-5" />
+            </button>
+          )}
 
           {/* Emoji Picker Button */}
           <div className="relative flex-shrink-0" ref={emojiTrayRef}>
@@ -1515,6 +1665,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   onOpenActivity,
   onOpenLargeFileShare,
   onOpenCoBrowse,
+  onOpenClipper,
   onOpenScripts,
   onMessageInjected,
   currentUserId,
@@ -1523,6 +1674,10 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   onEditChannel,
 }) => {
   const [slowmodeRemaining, setSlowmodeRemaining] = useState(0);
+  const [showInviteModal, setShowInviteModal] = useState(false);
+  const [inviteCopied, setInviteCopied] = useState(false);
+  const [inviteSearch, setInviteSearch] = useState('');
+  const [invitedRoomIds, setInvitedRoomIds] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     setSlowmodeRemaining(0);
@@ -1858,6 +2013,21 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             </button>
           )}
 
+          {/* Invite People from Chat */}
+          <button
+            type="button"
+            onClick={() => {
+              setInviteCopied(false);
+              setInviteSearch('');
+              setShowInviteModal(true);
+            }}
+            aria-label="Invite People"
+            className="w-8 h-8 rounded hover:bg-[var(--bg-item-hover)] hover:text-emerald-400 flex items-center justify-center transition-colors cursor-pointer"
+            title="Invite People to Chat / Call"
+          >
+            <UserPlus className="w-[18px] h-[18px]" />
+          </button>
+
           {/* Co-Browse */}
           {onOpenCoBrowse && (
             <button
@@ -2078,31 +2248,54 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         )}
       </div>
 
-      {/* Active Discord Call Banner */}
+      {/* Active Discord Call Banner with Live Participant Chips */}
       {room.activeCall && room.activeCall.participants.length > 0 && (
-        <div className="px-4 py-2 bg-emerald-500/15 border-b border-emerald-500/35 flex items-center justify-between gap-3 flex-shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse flex-shrink-0" />
-            <div className="min-w-0">
-              <div className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
-                <PhoneCall className="w-3.5 h-3.5" />
-                <span>
-                  Active Discord Call • {room.activeCall.participants.length}{' '}
-                  {room.activeCall.participants.length === 1 ? 'person' : 'people'} in call
-                </span>
-              </div>
-              <div className="text-[11px] text-emerald-200/80 truncate">
-                {room.activeCall.participants.map(p => p.username).join(', ')}
-              </div>
+        <div className="px-4 py-2.5 bg-emerald-500/15 border-b border-emerald-500/35 flex flex-col gap-2 flex-shrink-0">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse flex-shrink-0" />
+              <PhoneCall className="w-3.5 h-3.5 text-emerald-300 flex-shrink-0" />
+              <span className="text-xs font-bold text-emerald-300 truncate">
+                Active Discord Call • {room.activeCall.participants.length}{' '}
+                {room.activeCall.participants.length === 1 ? 'person' : 'people'} in call
+              </span>
             </div>
+            <button
+              type="button"
+              onClick={() => onJoinVoice(room)}
+              className="px-3 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex-shrink-0 cursor-pointer transition-colors"
+            >
+              Join Call
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => onJoinVoice(room)}
-            className="px-3 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex-shrink-0 cursor-pointer transition-colors"
-          >
-            Join Call
-          </button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {room.activeCall.participants.map(p => (
+              <div
+                key={p.userId}
+                className="inline-flex items-center gap-1.5 pl-1 pr-2 py-0.5 rounded-full bg-black/30 border border-emerald-500/30 text-[11px] text-emerald-100"
+              >
+                {p.avatarUrl ? (
+                  <img
+                    src={p.avatarUrl}
+                    alt={p.username}
+                    className="w-5 h-5 rounded-full object-cover ring-1 ring-emerald-400"
+                  />
+                ) : (
+                  <div className="w-5 h-5 rounded-full bg-emerald-600 text-white text-[9px] font-bold flex items-center justify-center">
+                    {p.username.slice(0, 2).toUpperCase()}
+                  </div>
+                )}
+                <span className="font-semibold max-w-[120px] truncate">{p.username}</span>
+                {p.selfStream && (
+                  <span className="px-1 py-0.2 rounded bg-rose-600 text-white text-[8px] font-bold uppercase">
+                    LIVE
+                  </span>
+                )}
+                {p.selfMute && <MicOff className="w-3 h-3 text-slate-300" />}
+                {p.selfDeaf && <HeadphoneOff className="w-3 h-3 text-rose-400" />}
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
@@ -2168,10 +2361,135 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         onMediaSent={onMediaSent}
         onSendMediaGuest={onSendMediaGuest}
         onOpenLargeFileShare={onOpenLargeFileShare}
+        onOpenClipper={onOpenClipper}
         onMessageInjected={onMessageInjected}
         currentUserName={currentUserName}
         isGuestMode={isGuestMode}
       />
+
+      {/* Invite People From Chat Modal */}
+      {showInviteModal && (() => {
+        const inviteCode = encodeURIComponent(room.discordChannelId || room.id);
+        const inviteLink = `https://chat.protutech.vip/?invite=${inviteCode}&room=${encodeURIComponent(room.name)}`;
+        const dmTargets = matrix
+          .getCachedRooms()
+          .rooms
+          .filter((r: MatrixRoom) => (r.isDirect || r.isGroupChat) && r.id !== room.id)
+          .filter((r: MatrixRoom) => !inviteSearch.trim() || r.name.toLowerCase().includes(inviteSearch.trim().toLowerCase()))
+          .slice(0, 25);
+
+        return (
+          <div className="fixed inset-0 z-[10000] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="w-full max-w-md bg-[var(--bg-modal)] border border-[var(--border-subtle)] rounded-xl shadow-2xl overflow-hidden text-xs">
+              <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between">
+                <div className="flex items-center gap-2 font-bold text-sm text-[var(--text-header)]">
+                  <UserPlus className="w-4 h-4 text-emerald-400" />
+                  <span>Invite People to #{room.name}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowInviteModal(false)}
+                  className="text-[var(--text-muted)] hover:text-[var(--text-header)] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-4 space-y-3">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-[var(--text-muted)] mb-1">
+                    Instant Invite Link
+                  </label>
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      readOnly
+                      value={inviteLink}
+                      className="flex-1 bg-[var(--bg-servers)] border border-[var(--border-subtle)] rounded-lg px-2.5 py-1.5 text-[var(--text-normal)] font-mono text-[11px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(inviteLink).catch(() => {});
+                        setInviteCopied(true);
+                        window.setTimeout(() => setInviteCopied(false), 2000);
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-[var(--discord-blurple)] hover:bg-[var(--discord-blurple-hover)] text-white font-bold flex items-center gap-1 cursor-pointer"
+                    >
+                      {inviteCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{inviteCopied ? 'Copied' : 'Copy'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-[var(--text-muted)] mb-1">
+                    Direct Invite Friends &amp; DMs
+                  </label>
+                  <input
+                    type="text"
+                    value={inviteSearch}
+                    onChange={e => setInviteSearch(e.target.value)}
+                    placeholder="Search friends or groups..."
+                    className="w-full bg-[var(--bg-servers)] border border-[var(--border-subtle)] rounded-lg px-2.5 py-1.5 text-[var(--text-normal)] mb-2 outline-none"
+                  />
+                  <div className="max-h-56 overflow-y-auto space-y-1 pr-1">
+                    {dmTargets.length === 0 ? (
+                      <div className="text-center py-6 text-[var(--text-muted)]">
+                        No matching friends or chats found.
+                      </div>
+                    ) : (
+                      dmTargets.map(target => {
+                        const alreadySent = Boolean(invitedRoomIds[target.id]);
+                        return (
+                          <div
+                            key={target.id}
+                            className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--bg-item-hover)]"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              {target.avatarUrl ? (
+                                <img
+                                  src={target.avatarUrl}
+                                  alt={target.name}
+                                  className="w-7 h-7 rounded-full object-cover flex-shrink-0"
+                                />
+                              ) : (
+                                <div className="w-7 h-7 rounded-full bg-[var(--discord-blurple)] text-white text-[10px] font-bold flex items-center justify-center flex-shrink-0">
+                                  {target.name.slice(0, 2).toUpperCase()}
+                                </div>
+                              )}
+                              <span className="font-medium text-[var(--text-normal)] truncate">
+                                {target.name}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={alreadySent}
+                              onClick={() => {
+                                setInvitedRoomIds(prev => ({ ...prev, [target.id]: true }));
+                                void matrix.sendMessage(
+                                  target.id,
+                                  `📨 **You've been invited to join #${room.name}!**\n${inviteLink}`
+                                );
+                              }}
+                              className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer flex-shrink-0 ${
+                                alreadySent
+                                  ? 'bg-emerald-600/25 text-emerald-300 border border-emerald-500/40 cursor-default'
+                                  : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                              }`}
+                            >
+                              {alreadySent ? 'Sent ✓' : 'Invite'}
+                            </button>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

@@ -15,6 +15,7 @@ export interface KrispStats {
   voiceConfidence: number;
   cancellingSpeakerBleed: boolean;
   isolationLevel: VoiceIsolationLevel;
+  neuralEngineActive?: boolean;
 }
 
 const MIN_DB = -90;
@@ -279,14 +280,76 @@ export class KrispAudioProcessor {
     });
   }
 
+  private denoiseEngine: { setEnabled(enabled: boolean): void; destroy(): Promise<void> } | null = null;
+  private neuralEngineActive = false;
+  private attachSeq = 0;
+
+  private async initDeepFilterNet(stream: MediaStream, seq: number): Promise<void> {
+    const audioTrack = stream.getAudioTracks()[0];
+    if (!audioTrack || this.ctx.state === 'closed') return;
+    try {
+      const mod = await import('denoise-voice-clarity');
+      if (seq !== this.attachSeq) return;
+      if (typeof mod.isVoiceClaritySupported === 'function' && !mod.isVoiceClaritySupported()) {
+        return;
+      }
+      const attenuationLimitDb =
+        this.isolationLevel === 'studio-max'
+          ? 48
+          : this.isolationLevel === 'voice-only'
+            ? 40
+            : 28;
+      const engine = new mod.DenoiseEngine({
+        enabled: this.mode === 'krisp',
+        attenuationLimitDb,
+        presenceGainDb: 3,
+      });
+      await engine.init(audioTrack, this.ctx);
+      if (seq !== this.attachSeq) {
+        void engine.destroy();
+        return;
+      }
+      if (engine.processedTrack) {
+        const cleanedStream = new MediaStream([engine.processedTrack]);
+        if (this.sourceNode) {
+          try {
+            this.sourceNode.disconnect();
+          } catch {
+            // Ignore
+          }
+        }
+        this.denoiseEngine = engine;
+        this.neuralEngineActive = this.mode === 'krisp';
+        this.sourceNode = this.ctx.createMediaStreamSource(cleanedStream);
+        this.sourceNode.connect(this.inputBus);
+      } else {
+        void engine.destroy();
+      }
+    } catch {
+      // Gracefully continue with DSP + NLMS AEC if WASM fails to load
+      this.neuralEngineActive = false;
+    }
+  }
+
   public attachInputStream(stream: MediaStream): void {
     this.detachInputStream();
     if (!stream || stream.getAudioTracks().length === 0) return;
+    const seq = ++this.attachSeq;
+    // Immediately attach raw stream for zero startup latency
     this.sourceNode = this.ctx.createMediaStreamSource(stream);
     this.sourceNode.connect(this.inputBus);
+    // Lazily upgrade input stream through DeepFilterNet 3 (WASM AudioWorklet) to kill finger snaps & clicks
+    void this.initDeepFilterNet(stream, seq);
   }
 
   public detachInputStream(): void {
+    this.attachSeq += 1;
+    if (this.denoiseEngine) {
+      const prev = this.denoiseEngine;
+      this.denoiseEngine = null;
+      this.neuralEngineActive = false;
+      void prev.destroy().catch(() => {});
+    }
     if (this.sourceNode) {
       try {
         this.sourceNode.disconnect();
@@ -348,6 +411,14 @@ export class KrispAudioProcessor {
     this.mode = mode;
     this.applyModeParams();
     this.syncAecParams();
+    if (this.denoiseEngine) {
+      try {
+        this.denoiseEngine.setEnabled(mode === 'krisp');
+        this.neuralEngineActive = mode === 'krisp';
+      } catch {
+        // Ignore
+      }
+    }
   }
 
   public setThresholdDb(db: number): void {
@@ -537,6 +608,7 @@ export class KrispAudioProcessor {
         voiceConfidence,
         cancellingSpeakerBleed,
         isolationLevel: this.isolationLevel,
+        neuralEngineActive: this.neuralEngineActive,
       };
     }, 25);
   }

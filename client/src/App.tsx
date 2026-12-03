@@ -21,6 +21,7 @@ import {
 import { DiscordConnectModal } from './components/DiscordConnectModal';
 import { DiscordNativeEmbed } from './components/DiscordNativeEmbed';
 import { ClipsModal } from './components/ClipsModal';
+import { ClipperModal } from './components/ClipperModal';
 import { MusicAppsModal } from './components/MusicAppsModal';
 import { clipsService } from './services/clips';
 import { ActivityModal, EmbeddedActivityStage, type ActivityItem } from './components/ActivityModal';
@@ -315,6 +316,7 @@ export const App: React.FC = () => {
   const [isScriptsOpen, setIsScriptsOpen] = useState(false);
   const [isLargeFileModalOpen, setIsLargeFileModalOpen] = useState(false);
   const [isCoBrowseOpen, setIsCoBrowseOpen] = useState(false);
+  const [isClipperOpen, setIsClipperOpen] = useState(false);
   const [coBrowseInitialQuery, setCoBrowseInitialQuery] = useState<string | undefined>(undefined);
 
   // Layout Format, Zoom, Soundboard, & Voice Stage Display States
@@ -1309,10 +1311,18 @@ export const App: React.FC = () => {
             guild.channels.find(c => !c.isVoice && c.id !== 'livekit_lounge') ||
             guild.channels[0];
           selectRoom(firstText.id);
+        } else if (id.startsWith('dc_guild_') && !isGuestMode) {
+          // On-demand hydrate channels for Discord servers that haven't fetched channels yet
+          const base = (matrix.getCustomServerUrl() || 'http://127.0.0.1:4175').replace(/\/+$/, '');
+          const token = matrix.getAccessToken();
+          void fetch(`${base}/api/discord/guild/${encodeURIComponent(id)}/sync-channels`, {
+            method: 'POST',
+            headers: token ? { Authorization: `Bearer ${token}` } : {},
+          }).catch(() => {});
         }
       }
     },
-    [rooms, guilds, selectRoom]
+    [rooms, guilds, selectRoom, isGuestMode]
   );
 
   const handleToggleLayoutFormat = useCallback((nextFormat?: 'discord' | 'teamspeak') => {
@@ -1692,6 +1702,7 @@ export const App: React.FC = () => {
               onOpenActivity={() => setIsActivityModalOpen(true)}
               onOpenLargeFileShare={() => setIsLargeFileModalOpen(true)}
               onOpenCoBrowse={() => setIsCoBrowseOpen(prev => !prev)}
+              onOpenClipper={() => setIsClipperOpen(true)}
               onOpenScripts={() => setIsScriptsOpen(true)}
               onMessageInjected={handleInjectedMessage}
               currentUserId={effectiveUserId}
@@ -1711,6 +1722,28 @@ export const App: React.FC = () => {
           )}
         </div>
       )}
+
+      {/* Medal-Style Low-CPU Game Clipper & Direct Clip Insert Modal */}
+      <ClipperModal
+        isOpen={isClipperOpen}
+        onClose={() => setIsClipperOpen(false)}
+        activeRoomName={currentRoom?.name || 'chat'}
+        onInsertClipToChat={async (file, clip) => {
+          const targetId = currentRoom?.id || activeRoomId;
+          if (!targetId) return;
+          if (!isGuestMode && matrix.isAuthenticated()) {
+            const sent = await matrix.sendMediaMessage(targetId, file);
+            if (sent) {
+              handleMediaSent(sent);
+            }
+            if (clip.killsCount) {
+              void handleSendMessage(`🎬 **${clip.title}** — 🔥 ${clip.killsCount} Kills`);
+            }
+          } else {
+            await handleSendMediaGuest(targetId, file);
+          }
+        }}
+      />
 
       {/* Soundboard Popover */}
       <SoundboardPopover

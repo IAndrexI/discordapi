@@ -345,14 +345,14 @@ export const TitleBar: React.FC<TitleBarProps> = ({
               onClick={() => handleLayoutSwitch('teamspeak')}
               data-testid="layout-toggle-ts3"
               aria-pressed={layoutFormat === 'teamspeak'}
-              title="TeamSpeak 6 Layout"
+              title="TeamSpeak Layout"
               className={`h-[18px] px-2 rounded-[3px] text-[10px] font-semibold transition-colors cursor-pointer ${
                 layoutFormat === 'teamspeak'
                   ? 'bg-[var(--discord-blurple)] text-white'
                   : 'text-[var(--text-muted)] hover:text-[var(--text-header)]'
               }`}
             >
-              TS6
+              TeamSpeak
             </button>
           </div>
 

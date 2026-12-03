@@ -2774,91 +2774,114 @@ startQr();
       let syncedDms = 0;
       let syncedGroups = 0;
 
-      // 1. Sync ALL Discord Servers & Channels (no 15-server cap)
-      const guildsRes = await discordBridge.api('/users/@me/guilds', { token: activeDcToken });
-      if (guildsRes.ok && Array.isArray(guildsRes.data)) {
-        for (const g of guildsRes.data.slice(0, 100)) {
-          const gId = `dc_guild_${g.id}`;
-          const iconUrl = g.icon ? `https://cdn.discordapp.com/icons/${g.id}/${g.icon}.png` : undefined;
-          let localGuild = db.guilds.find((lg) => lg.id === gId || lg.discordGuildId === String(g.id));
-          if (!localGuild) {
-            localGuild = {
-              id: gId,
-              name: String(g.name || 'Discord Server'),
-              iconUrl,
-              hasVoice: true,
-              isAlwaysSynced: true,
-              serverKind: 'discord',
-              discordGuildId: String(g.id),
-            };
-            db.guilds.push(localGuild);
-          } else {
-            localGuild.name = String(g.name || localGuild.name);
-            if (iconUrl) localGuild.iconUrl = iconUrl;
-            localGuild.isAlwaysSynced = true;
+      // Helper to upsert a single guild's channels from Discord REST
+      const syncGuildChannels = async (gId, discordGuildId, guildName) => {
+        const chRes = await discordBridge.api(`/guilds/${encodeURIComponent(discordGuildId)}/channels`, {
+          token: activeDcToken,
+        });
+        let added = 0;
+        if (chRes.ok && Array.isArray(chRes.data)) {
+          const cats = new Map();
+          for (const c of chRes.data) {
+            if (c.type === 4) cats.set(c.id, c.name);
           }
-          syncedGuilds += 1;
-
-          const chRes = await discordBridge.api(`/guilds/${encodeURIComponent(g.id)}/channels`, {
-            token: activeDcToken,
-          });
-          if (chRes.ok && Array.isArray(chRes.data)) {
-            const cats = new Map();
-            for (const c of chRes.data) {
-              if (c.type === 4) cats.set(c.id, c.name);
-            }
-            for (const ch of chRes.data) {
-              if (ch.type !== 0 && ch.type !== 2 && ch.type !== 5 && ch.type !== 13 && ch.type !== 15) continue;
-              const roomId = `!dc_${ch.id}:discord.bridge`;
-              const isVoice = ch.type === 2 || ch.type === 13;
-              const existingRoom = db.rooms.find(
-                (r) => r.id === roomId || r.discordChannelId === String(ch.id)
-              );
-              const channelMeta = {
-                name: String(ch.name || 'channel'),
-                topic: ch.topic ? String(ch.topic) : undefined,
-                isVoice,
-                guildId: localGuild.id,
-                guildName: localGuild.name,
-                categoryId: ch.parent_id || undefined,
-                categoryName: ch.parent_id ? cats.get(ch.parent_id) : undefined,
-                bitrate: isVoice && ch.bitrate ? Math.max(8, Math.min(384, Math.round(ch.bitrate / 1000))) : undefined,
-                userLimit: isVoice && typeof ch.user_limit === 'number' ? ch.user_limit : undefined,
-                slowmodeSeconds: !isVoice && typeof ch.rate_limit_per_user === 'number' ? ch.rate_limit_per_user : 0,
-                nsfw: Boolean(ch.nsfw),
-              };
-              if (!existingRoom) {
-                db.rooms.push({
-                  id: roomId,
-                  ...channelMeta,
-                  isDirect: false,
-                  isGroupChat: false,
-                  isSynced: true,
-                  syncSource: 'discord',
-                  serverKind: 'discord',
-                  discordGuildId: String(g.id),
-                  discordChannelId: String(ch.id),
-                  members: [db.users['@andrex:local.protutech']].filter(Boolean),
-                  unreadCount: 0,
-                  lastMessageTimestamp: ch.last_message_id ? snowflakeToMs(ch.last_message_id) : Date.now(),
-                });
-                if (!db.messages[roomId]) db.messages[roomId] = [];
-              } else {
-                Object.assign(existingRoom, channelMeta);
-                if (ch.last_message_id) {
-                  existingRoom.lastMessageTimestamp = Math.max(
-                    existingRoom.lastMessageTimestamp || 0,
-                    snowflakeToMs(ch.last_message_id)
-                  );
-                }
+          for (const ch of chRes.data) {
+            if (ch.type !== 0 && ch.type !== 2 && ch.type !== 5 && ch.type !== 13 && ch.type !== 15) continue;
+            const roomId = `!dc_${ch.id}:discord.bridge`;
+            const isVoice = ch.type === 2 || ch.type === 13;
+            const existingRoom = db.rooms.find(
+              (r) => r.id === roomId || r.discordChannelId === String(ch.id)
+            );
+            const channelMeta = {
+              name: String(ch.name || 'channel'),
+              topic: ch.topic ? String(ch.topic) : undefined,
+              isVoice,
+              guildId: gId,
+              guildName,
+              categoryId: ch.parent_id || undefined,
+              categoryName: ch.parent_id ? cats.get(ch.parent_id) : undefined,
+              bitrate: isVoice && ch.bitrate ? Math.max(8, Math.min(384, Math.round(ch.bitrate / 1000))) : undefined,
+              userLimit: isVoice && typeof ch.user_limit === 'number' ? ch.user_limit : undefined,
+              slowmodeSeconds: !isVoice && typeof ch.rate_limit_per_user === 'number' ? ch.rate_limit_per_user : 0,
+              nsfw: Boolean(ch.nsfw),
+            };
+            if (!existingRoom) {
+              db.rooms.push({
+                id: roomId,
+                ...channelMeta,
+                isDirect: false,
+                isGroupChat: false,
+                isSynced: true,
+                syncSource: 'discord',
+                serverKind: 'discord',
+                discordGuildId: String(discordGuildId),
+                discordChannelId: String(ch.id),
+                members: [db.users['@andrex:local.protutech']].filter(Boolean),
+                unreadCount: 0,
+                lastMessageTimestamp: ch.last_message_id ? snowflakeToMs(ch.last_message_id) : Date.now(),
+              });
+              if (!db.messages[roomId]) db.messages[roomId] = [];
+            } else {
+              Object.assign(existingRoom, channelMeta);
+              if (ch.last_message_id) {
+                existingRoom.lastMessageTimestamp = Math.max(
+                  existingRoom.lastMessageTimestamp || 0,
+                  snowflakeToMs(ch.last_message_id)
+                );
               }
-              syncedRooms += 1;
             }
+            added += 1;
           }
         }
+        return added;
+      };
+
+      // 1. Paginate ALL Discord Servers (up to 200 per page, no cap!)
+      const allDiscordGuilds = [];
+      let afterGuildId = null;
+      for (let page = 0; page < 10; page += 1) {
+        const qs = afterGuildId
+          ? `/users/@me/guilds?limit=200&after=${encodeURIComponent(afterGuildId)}`
+          : '/users/@me/guilds?limit=200';
+        const guildsRes = await discordBridge.api(qs, { token: activeDcToken });
+        if (!guildsRes.ok || !Array.isArray(guildsRes.data) || guildsRes.data.length === 0) break;
+        allDiscordGuilds.push(...guildsRes.data);
+        if (guildsRes.data.length < 200) break;
+        afterGuildId = guildsRes.data[guildsRes.data.length - 1]?.id;
+        if (!afterGuildId) break;
       }
 
-      // 2. Sync ALL Discord Direct Messages (type 1) & Group DMs (type 3)
+      // Upsert EVERY guild immediately and save/broadcast BEFORE fetching channels so no server is ever lost!
+      const syncedGuildEntries = [];
+      for (const g of allDiscordGuilds) {
+        const gId = `dc_guild_${g.id}`;
+        const iconUrl = g.icon ? `https://cdn.discordapp.com/icons/${g.id}/${g.icon}.png` : undefined;
+        let localGuild = db.guilds.find((lg) => lg.id === gId || lg.discordGuildId === String(g.id));
+        if (!localGuild) {
+          localGuild = {
+            id: gId,
+            name: String(g.name || 'Discord Server'),
+            iconUrl,
+            hasVoice: true,
+            isAlwaysSynced: true,
+            serverKind: 'discord',
+            discordGuildId: String(g.id),
+          };
+          db.guilds.push(localGuild);
+        } else {
+          localGuild.name = String(g.name || localGuild.name);
+          if (iconUrl) localGuild.iconUrl = iconUrl;
+          localGuild.isAlwaysSynced = true;
+          localGuild.serverKind = 'discord';
+          localGuild.discordGuildId = String(g.id);
+        }
+        syncedGuilds += 1;
+        syncedGuildEntries.push({ gId: localGuild.id, discordGuildId: String(g.id), name: localGuild.name });
+      }
+      store.save();
+      broadcastEvent('rooms_updated', { syncedGuilds, phase: 'guilds' });
+
+      // 2. Sync ALL Discord Direct Messages (type 1) & Group DMs (type 3) immediately
       const dmsRes = await discordBridge.api('/users/@me/channels', { token: activeDcToken });
       if (dmsRes.ok && Array.isArray(dmsRes.data)) {
         for (const dm of dmsRes.data) {
@@ -2935,8 +2958,105 @@ startQr();
       }
 
       store.save();
-      broadcastEvent('rooms_updated', { syncedGuilds, syncedRooms, syncedDms, syncedGroups });
+      broadcastEvent('rooms_updated', { syncedGuilds, syncedRooms, syncedDms, syncedGroups, phase: 'dms' });
+
+      // 3. Hydrate channels for guilds that don't have channels yet in small parallel batches
+      const guildsNeedingChannels = syncedGuildEntries.filter(
+        (entry) => !db.rooms.some((r) => r.guildId === entry.gId || r.discordGuildId === entry.discordGuildId)
+      );
+      const BATCH_SIZE = 5;
+      // Respond quickly after first 15 guilds and continue remaining in background so UI never times out
+      const syncBatches = async (entries) => {
+        for (let i = 0; i < entries.length; i += BATCH_SIZE) {
+          const batch = entries.slice(i, i + BATCH_SIZE);
+          const counts = await Promise.all(
+            batch.map((entry) => syncGuildChannels(entry.gId, entry.discordGuildId, entry.name).catch(() => 0))
+          );
+          const batchAdded = counts.reduce((a, b) => a + b, 0);
+          syncedRooms += batchAdded;
+          if (batchAdded > 0) {
+            store.save();
+            broadcastEvent('rooms_updated', { syncedGuilds, syncedRooms, syncedDms, syncedGroups });
+          }
+        }
+      };
+
+      const immediateBatch = guildsNeedingChannels.slice(0, 15);
+      const backgroundBatch = guildsNeedingChannels.slice(15);
+      if (immediateBatch.length > 0) {
+        await syncBatches(immediateBatch);
+      }
+      if (backgroundBatch.length > 0) {
+        void syncBatches(backgroundBatch);
+      }
+
       sendJson(res, 200, { ok: true, syncedGuilds, syncedRooms, syncedDms, syncedGroups });
+      return;
+    }
+
+    // On-demand single guild channel sync (triggered when clicking a Discord server with 0 loaded channels)
+    const guildSyncMatch = pathname.match(/^\/api\/discord\/guild\/([^/]+)\/sync-channels$/);
+    if (guildSyncMatch && method === 'POST') {
+      const rawGuildId = decodeURIComponent(guildSyncMatch[1]);
+      const localGuild = db.guilds.find(
+        (g) => g.id === rawGuildId || g.discordGuildId === rawGuildId || g.id === `dc_guild_${rawGuildId}`
+      );
+      const discordGuildId = localGuild?.discordGuildId || rawGuildId.replace(/^dc_guild_/, '');
+      const activeDcToken = discordToken || discordBridge.getToken();
+      if (!activeDcToken || !discordGuildId) {
+        sendJson(res, 400, { ok: false, error: 'Missing Discord token or guild ID' });
+        return;
+      }
+      const chRes = await discordBridge.api(`/guilds/${encodeURIComponent(discordGuildId)}/channels`, {
+        token: activeDcToken,
+      });
+      let syncedRooms = 0;
+      if (chRes.ok && Array.isArray(chRes.data)) {
+        const cats = new Map();
+        for (const c of chRes.data) {
+          if (c.type === 4) cats.set(c.id, c.name);
+        }
+        const gId = localGuild?.id || `dc_guild_${discordGuildId}`;
+        const gName = localGuild?.name || 'Discord Server';
+        for (const ch of chRes.data) {
+          if (ch.type !== 0 && ch.type !== 2 && ch.type !== 5 && ch.type !== 13 && ch.type !== 15) continue;
+          const roomId = `!dc_${ch.id}:discord.bridge`;
+          const isVoice = ch.type === 2 || ch.type === 13;
+          const existingRoom = db.rooms.find((r) => r.id === roomId || r.discordChannelId === String(ch.id));
+          const channelMeta = {
+            name: String(ch.name || 'channel'),
+            topic: ch.topic ? String(ch.topic) : undefined,
+            isVoice,
+            guildId: gId,
+            guildName: gName,
+            categoryId: ch.parent_id || undefined,
+            categoryName: ch.parent_id ? cats.get(ch.parent_id) : undefined,
+          };
+          if (!existingRoom) {
+            db.rooms.push({
+              id: roomId,
+              ...channelMeta,
+              isDirect: false,
+              isGroupChat: false,
+              isSynced: true,
+              syncSource: 'discord',
+              serverKind: 'discord',
+              discordGuildId: String(discordGuildId),
+              discordChannelId: String(ch.id),
+              members: [db.users['@andrex:local.protutech']].filter(Boolean),
+              unreadCount: 0,
+              lastMessageTimestamp: Date.now(),
+            });
+            if (!db.messages[roomId]) db.messages[roomId] = [];
+          } else {
+            Object.assign(existingRoom, channelMeta);
+          }
+          syncedRooms += 1;
+        }
+        store.save();
+        broadcastEvent('rooms_updated', { syncedRooms, guildId: gId });
+      }
+      sendJson(res, 200, { ok: true, syncedRooms });
       return;
     }
 

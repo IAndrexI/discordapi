@@ -439,8 +439,8 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
 
                   if (conv.isGroupChat) {
                     return (
+                      <div key={conv.id}>
                       <div
-                        key={conv.id}
                         role="button"
                         tabIndex={0}
                         aria-current={isActive ? 'page' : undefined}
@@ -514,6 +514,42 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                           )}
                         </div>
                       </div>
+                      {conv.activeCall && conv.activeCall.participants.length > 0 && (
+                        <div className="mt-0.5 space-y-0.5 pb-1 pl-6 pr-2">
+                          {conv.activeCall.participants.map(p => (
+                            <div
+                              key={p.userId}
+                              onClick={() => onSelectRoom(conv.id)}
+                              className="flex items-center gap-2 px-2 py-1 rounded-md hover:bg-[var(--bg-item-hover)] text-[12px] cursor-pointer"
+                            >
+                              {p.avatarUrl ? (
+                                <img
+                                  src={p.avatarUrl}
+                                  alt={p.username}
+                                  className="w-5 h-5 rounded-full object-cover flex-shrink-0 ring-1 ring-emerald-500/60"
+                                />
+                              ) : (
+                                <div className="w-5 h-5 rounded-full bg-emerald-600/80 flex items-center justify-center text-white text-[9px] font-bold flex-shrink-0">
+                                  {p.username.slice(0, 2).toUpperCase()}
+                                </div>
+                              )}
+                              <span className="truncate flex-1 text-emerald-200/90 font-medium">
+                                {p.username}
+                              </span>
+                              <div className="flex items-center gap-1 flex-shrink-0">
+                                {p.selfStream && (
+                                  <span className="px-1 py-0.2 rounded bg-[var(--status-dnd)] text-white text-[8px] font-bold uppercase">
+                                    LIVE
+                                  </span>
+                                )}
+                                {p.selfMute && <MicOff className="w-3 h-3 text-[var(--text-muted)]" />}
+                                {p.selfDeaf && <HeadphoneOff className="w-3 h-3 text-[var(--status-dnd)]" />}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      </div>
                     );
                   }
 
@@ -535,8 +571,8 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                   const presence = otherUser?.presence || 'offline';
 
                   return (
+                    <div key={conv.id}>
                     <div
-                      key={conv.id}
                       role="button"
                       tabIndex={0}
                       aria-current={isActive ? 'page' : undefined}
@@ -621,6 +657,42 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                           <PhoneCall className="w-3.5 h-3.5" />
                         </button>
                       )}
+                    </div>
+                    {conv.activeCall && conv.activeCall.participants.length > 0 && (
+                      <div className="mt-0.5 space-y-0.5 pb-1 pl-6 pr-2">
+                        {conv.activeCall.participants.map(p => (
+                          <div
+                            key={p.userId}
+                            onClick={() => onSelectRoom(conv.id)}
+                            className="flex items-center gap-2 px-2 py-1 rounded-md hover:bg-[var(--bg-item-hover)] text-[12px] cursor-pointer"
+                          >
+                            {p.avatarUrl ? (
+                              <img
+                                src={p.avatarUrl}
+                                alt={p.username}
+                                className="w-5 h-5 rounded-full object-cover flex-shrink-0 ring-1 ring-emerald-500/60"
+                              />
+                            ) : (
+                              <div className="w-5 h-5 rounded-full bg-emerald-600/80 flex items-center justify-center text-white text-[9px] font-bold flex-shrink-0">
+                                {p.username.slice(0, 2).toUpperCase()}
+                              </div>
+                            )}
+                            <span className="truncate flex-1 text-emerald-200/90 font-medium">
+                              {p.username}
+                            </span>
+                            <div className="flex items-center gap-1 flex-shrink-0">
+                              {p.selfStream && (
+                                <span className="px-1 py-0.2 rounded bg-[var(--status-dnd)] text-white text-[8px] font-bold uppercase">
+                                  LIVE
+                                </span>
+                              )}
+                              {p.selfMute && <MicOff className="w-3 h-3 text-[var(--text-muted)]" />}
+                              {p.selfDeaf && <HeadphoneOff className="w-3 h-3 text-[var(--status-dnd)]" />}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                     </div>
                   );
                 })}
