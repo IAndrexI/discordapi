@@ -1,0 +1,309 @@
+import React, { useEffect, useState, useCallback, useRef } from 'react';
+import {
+  Monitor,
+  X,
+  RefreshCw,
+  Maximize2,
+  ExternalLink,
+  Pause,
+  Play,
+  Radio,
+} from 'lucide-react';
+import { matrix } from '../services/matrix';
+
+export interface DiscordStreamTarget {
+  userId: string;
+  username: string;
+  avatarUrl?: string;
+  guildId?: string;
+  channelId?: string;
+  channelName?: string;
+  streamKey?: string;
+}
+
+function resolveApiBase(): string {
+  const custom = (matrix.getCustomServerUrl() || '').replace(/\/+$/, '');
+  if (custom) return custom;
+  if (typeof window !== 'undefined' && window.location.protocol === 'file:') {
+    return 'http://127.0.0.1:4175';
+  }
+  return '';
+}
+
+function buildPreviewEndpoint(target: DiscordStreamTarget): string {
+  const base = resolveApiBase();
+  const params = new URLSearchParams();
+  if (target.streamKey) params.set('streamKey', target.streamKey);
+  if (target.guildId) params.set('guildId', target.guildId);
+  if (target.channelId) params.set('channelId', target.channelId);
+  if (target.userId) params.set('userId', target.userId);
+  return `${base}/api/discord/stream-preview?${params.toString()}`;
+}
+
+export function openDiscordLiveStream(watchUrl: string) {
+  const bridge = (
+    window as unknown as {
+      protutechDesktop?: { openBrowser?: (url: string) => void };
+    }
+  ).protutechDesktop;
+  if (bridge?.openBrowser) {
+    bridge.openBrowser(watchUrl);
+  } else {
+    window.open(watchUrl, '_blank', 'noopener,noreferrer');
+  }
+}
+
+/**
+ * Compact live-refreshing screen share preview tile shown inside the Call Stage whenever a Discord user is LIVE.
+ */
+export const DiscordStreamPreviewCard: React.FC<{
+  target: DiscordStreamTarget;
+  onOpenViewer: (target: DiscordStreamTarget) => void;
+}> = ({ target, onOpenViewer }) => {
+  const [previewSrc, setPreviewSrc] = useState<string>('');
+  const [loading, setLoading] = useState<boolean>(true);
+
+  useEffect(() => {
+    let active = true;
+    const base = resolveApiBase();
+    const fetchOnce = async () => {
+      try {
+        const res = await fetch(buildPreviewEndpoint(target), { cache: 'no-store' });
+        if (!res.ok || !active) return;
+        const data = (await res.json()) as { ok?: boolean; previewUrl?: string };
+        if (active && data.ok && data.previewUrl) {
+          const full = data.previewUrl.startsWith('http')
+            ? data.previewUrl
+            : `${base}${data.previewUrl}`;
+          setPreviewSrc(full);
+        }
+      } catch {
+        // Ignore transient preview errors
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    void fetchOnce();
+    const timer = window.setInterval(() => void fetchOnce(), 4500);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [target]);
+
+  return (
+    <button
+      type="button"
+      onClick={() => onOpenViewer(target)}
+      title={`Preview & Watch ${target.username}'s Shared Screen`}
+      className="group relative w-44 h-24 rounded-lg overflow-hidden bg-[#141720] border border-rose-500/50 hover:border-rose-400 shadow-lg flex-shrink-0 cursor-pointer transition-all hover:scale-[1.03] text-left"
+    >
+      {previewSrc ? (
+        <img
+          src={previewSrc}
+          alt={`${target.username}'s Screen Share`}
+          className="w-full h-full object-cover"
+        />
+      ) : (
+        <div className="w-full h-full flex flex-col items-center justify-center gap-1 text-[10px] text-[var(--text-muted)]">
+          <Monitor className={`w-5 h-5 text-rose-400 ${loading ? 'animate-pulse' : ''}`} />
+          <span>{loading ? 'Loading preview...' : 'Click to Watch Live'}</span>
+        </div>
+      )}
+
+      <div className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9px] font-extrabold uppercase flex items-center gap-1 shadow">
+        <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+        <span>LIVE</span>
+      </div>
+
+      <div className="absolute inset-x-0 bottom-0 px-2 py-1 bg-gradient-to-t from-black/90 via-black/60 to-transparent flex items-center justify-between gap-1">
+        <span className="text-[10px] font-bold text-white truncate">{target.username}</span>
+        <span className="text-[9px] text-emerald-300 font-bold group-hover:underline flex-shrink-0">
+          Watch
+        </span>
+      </div>
+    </button>
+  );
+};
+
+/**
+ * Full Interactive Discord Screen Share Preview & Live Viewer Modal
+ */
+export const DiscordStreamViewerModal: React.FC<{
+  target: DiscordStreamTarget | null;
+  onClose: () => void;
+}> = ({ target, onClose }) => {
+  const [previewSrc, setPreviewSrc] = useState<string>('');
+  const [watchUrl, setWatchUrl] = useState<string>('https://discord.com/channels/@me');
+  const [isPaused, setIsPaused] = useState<boolean>(false);
+  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [lastUpdated, setLastUpdated] = useState<number>(0);
+  const [errorMsg, setErrorMsg] = useState<string>('');
+  const stageRef = useRef<HTMLDivElement>(null);
+
+  const fetchPreview = useCallback(async () => {
+    if (!target) return;
+    setIsRefreshing(true);
+    const base = resolveApiBase();
+    try {
+      const res = await fetch(buildPreviewEndpoint(target), { cache: 'no-store' });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        previewUrl?: string;
+        watchUrl?: string;
+        error?: string;
+      };
+      if (data.watchUrl) setWatchUrl(data.watchUrl);
+      if (data.ok && data.previewUrl) {
+        const full = data.previewUrl.startsWith('http')
+          ? data.previewUrl
+          : `${base}${data.previewUrl}`;
+        setPreviewSrc(full);
+        setLastUpdated(Date.now());
+        setErrorMsg('');
+      } else {
+        setErrorMsg(
+          data.error ||
+            'Discord preview thumbnail is not available yet — click "Watch Full Live Stream" to view the live 60 FPS feed.'
+        );
+      }
+    } catch {
+      setErrorMsg('Could not reach stream preview endpoint.');
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, [target]);
+
+  useEffect(() => {
+    if (!target) return;
+    setPreviewSrc('');
+    setErrorMsg('');
+    setIsPaused(false);
+    void fetchPreview();
+  }, [target, fetchPreview]);
+
+  useEffect(() => {
+    if (!target || isPaused) return;
+    const timer = window.setInterval(() => void fetchPreview(), 2500);
+    return () => window.clearInterval(timer);
+  }, [target, isPaused, fetchPreview]);
+
+  if (!target) return null;
+
+  return (
+    <div className="fixed inset-0 z-[9900] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 select-none">
+      <div
+        ref={stageRef}
+        className="w-full max-w-4xl bg-[#0e1015] border border-[var(--border-subtle)] rounded-xl shadow-2xl overflow-hidden flex flex-col"
+      >
+        {/* Top Bar */}
+        <div className="px-4 py-3 bg-[#151821] border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {target.avatarUrl ? (
+              <img
+                src={target.avatarUrl}
+                alt={target.username}
+                className="w-8 h-8 rounded-full object-cover ring-2 ring-rose-500 flex-shrink-0"
+              />
+            ) : (
+              <div className="w-8 h-8 rounded-full bg-rose-600 text-white text-xs font-bold flex items-center justify-center flex-shrink-0">
+                {target.username.slice(0, 2).toUpperCase()}
+              </div>
+            )}
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="font-bold text-sm text-white truncate">
+                  {target.username}&apos;s Shared Screen
+                </span>
+                <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-extrabold uppercase flex items-center gap-1">
+                  <Radio className="w-3 h-3 animate-pulse" />
+                  <span>LIVE</span>
+                </span>
+              </div>
+              <div className="text-[11px] text-[var(--text-muted)] truncate">
+                {target.channelName ? `#${target.channelName} • ` : ''}
+                {lastUpdated
+                  ? `Live preview updated ${new Date(lastUpdated).toLocaleTimeString()}`
+                  : 'Fetching live Discord screen preview...'}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 flex-shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsPaused(p => !p)}
+              title={isPaused ? 'Resume Auto-Refresh Preview' : 'Pause Auto-Refresh Preview'}
+              className="p-2 rounded-md bg-white/5 hover:bg-white/15 text-[var(--text-normal)] cursor-pointer"
+            >
+              {isPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => void fetchPreview()}
+              title="Refresh Preview Now"
+              className="p-2 rounded-md bg-white/5 hover:bg-white/15 text-[var(--text-normal)] cursor-pointer"
+            >
+              <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin text-sky-400' : ''}`} />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (document.fullscreenElement) {
+                  void document.exitFullscreen().catch(() => {});
+                } else {
+                  void stageRef.current?.requestFullscreen?.().catch(() => {});
+                }
+              }}
+              title="Fullscreen"
+              className="p-2 rounded-md bg-white/5 hover:bg-white/15 text-[var(--text-normal)] cursor-pointer"
+            >
+              <Maximize2 className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => openDiscordLiveStream(watchUrl)}
+              className="px-3 py-1.5 rounded-md bg-[#23a559] hover:bg-[#1f934e] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>Watch Full Live Stream</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-2 rounded-md hover:bg-rose-600/80 text-[var(--text-muted)] hover:text-white cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Live Screen Share Preview Viewport */}
+        <div className="relative bg-black aspect-video w-full flex items-center justify-center overflow-hidden">
+          {previewSrc ? (
+            <img
+              src={previewSrc}
+              alt={`${target.username}'s Discord Stream`}
+              className="w-full h-full object-contain"
+            />
+          ) : (
+            <div className="text-center p-8 space-y-3 max-w-md">
+              <Monitor className="w-12 h-12 text-rose-400 mx-auto opacity-80" />
+              <div className="text-sm font-bold text-white">
+                {errorMsg || 'Connecting to Discord Go Live preview...'}
+              </div>
+              <button
+                type="button"
+                onClick={() => openDiscordLiveStream(watchUrl)}
+                className="px-4 py-2 rounded-lg bg-[#5865F2] hover:bg-[#4752c4] text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
+              >
+                <ExternalLink className="w-4 h-4" />
+                <span>Open Full 60 FPS Stream in Built-In Browser</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -3060,6 +3060,58 @@ startQr();
       return;
     }
 
+    // Fetch live Discord Go Live screen share preview thumbnail & watch URL
+    if (pathname === '/api/discord/stream-preview' && method === 'GET') {
+      const activeDcToken = discordToken || discordBridge.getToken();
+      const rawKey = urlObj.searchParams.get('streamKey') || '';
+      const guildId = urlObj.searchParams.get('guildId') || '';
+      const channelId = urlObj.searchParams.get('channelId') || '';
+      const userId = urlObj.searchParams.get('userId') || '';
+      const streamKey =
+        rawKey ||
+        (channelId && userId
+          ? guildId
+            ? `guild:${guildId}:${channelId}:${userId}`
+            : `call:${channelId}:${userId}`
+          : '');
+      const watchUrl = channelId
+        ? `https://discord.com/channels/${encodeURIComponent(guildId || '@me')}/${encodeURIComponent(channelId)}`
+        : 'https://discord.com/channels/@me';
+
+      if (!activeDcToken || !streamKey) {
+        sendJson(res, 400, { ok: false, error: 'Missing Discord token or streamKey', watchUrl });
+        return;
+      }
+
+      try {
+        const previewRes = await discordBridge.api(
+          `/streams/${encodeURIComponent(streamKey)}/preview?version=${Date.now()}`,
+          { token: activeDcToken }
+        );
+        const rawUrl = previewRes.ok && previewRes.data?.url ? String(previewRes.data.url) : '';
+        const proxiedUrl = rawUrl
+          ? `/api/discord/media?url=${encodeURIComponent(rawUrl)}`
+          : '';
+        sendJson(res, 200, {
+          ok: Boolean(rawUrl),
+          streamKey,
+          previewUrl: proxiedUrl,
+          rawUrl,
+          watchUrl,
+          updatedAt: Date.now(),
+        });
+      } catch (err) {
+        sendJson(res, 200, {
+          ok: false,
+          streamKey,
+          previewUrl: '',
+          watchUrl,
+          error: err instanceof Error ? err.message : 'Preview unavailable',
+        });
+      }
+      return;
+    }
+
     // Return all cloned custom Discord server emojis (1:1 bridge)
     if (pathname === '/api/discord/emojis' && method === 'GET') {
       const emojiMap = db.discordEmojis && typeof db.discordEmojis === 'object' ? db.discordEmojis : {};

@@ -103,6 +103,9 @@ export interface MatrixRoom {
       selfDeaf?: boolean;
       selfVideo?: boolean;
       selfStream?: boolean;
+      streamKey?: string;
+      guildId?: string;
+      channelId?: string;
     }>;
     startedAt?: number;
     ringing?: boolean;

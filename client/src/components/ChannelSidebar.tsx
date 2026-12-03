@@ -29,6 +29,10 @@ import {
 import type { MatrixRoom, DiscordGuild, MatrixUser, VoiceParticipant } from '../types';
 import { voiceProxy } from '../services/voiceProxy';
 import { matrix } from '../services/matrix';
+import {
+  DiscordStreamViewerModal,
+  type DiscordStreamTarget,
+} from './DiscordStreamViewerModal';
 
 function isDiscordRoom(room: MatrixRoom): boolean {
   return Boolean(
@@ -106,6 +110,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [dmScope, setDmScope] = useState<'all' | 'discord' | 'builtin'>('all');
+  const [activeStreamTarget, setActiveStreamTarget] = useState<DiscordStreamTarget | null>(null);
   const [joiningDiscordId, setJoiningDiscordId] = useState<string | null>(null);
   const [serverMenuState, setServerMenuState] = useState<{ guildId: string | null; open: boolean }>({
     guildId: activeGuild?.id ?? null,
@@ -596,9 +601,24 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                                 </span>
                                 <div className="flex items-center gap-1 flex-shrink-0">
                                   {p.selfStream && (
-                                    <span className="px-1 py-0.2 rounded bg-[var(--status-dnd)] text-white text-[8px] font-bold uppercase">
+                                    <button
+                                      type="button"
+                                      onClick={e => {
+                                        e.stopPropagation();
+                                        setActiveStreamTarget({
+                                          userId: p.userId,
+                                          username: p.username,
+                                          avatarUrl: p.avatarUrl,
+                                          guildId: conv.discordGuildId,
+                                          channelId: conv.discordChannelId,
+                                          channelName: conv.name,
+                                        });
+                                      }}
+                                      title={`Preview & Watch ${p.username}'s Screen Share`}
+                                      className="px-1.5 py-0.2 rounded bg-[var(--status-dnd)] hover:bg-rose-500 text-white text-[8px] font-bold uppercase cursor-pointer"
+                                    >
                                       LIVE
-                                    </span>
+                                    </button>
                                   )}
                                   {p.selfMute && <MicOff className="w-3 h-3 text-[var(--text-muted)]" />}
                                   {p.selfDeaf && <HeadphoneOff className="w-3 h-3 text-[var(--status-dnd)]" />}
@@ -1005,9 +1025,24 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                                   </span>
                                   <div className="flex items-center gap-1 flex-shrink-0">
                                     {p.selfStream && (
-                                      <span className="px-1 py-0.2 rounded bg-[var(--status-dnd)] text-white text-[9px] font-bold uppercase leading-tight">
+                                      <button
+                                        type="button"
+                                        onClick={e => {
+                                          e.stopPropagation();
+                                          setActiveStreamTarget({
+                                            userId: p.userId,
+                                            username: p.username,
+                                            avatarUrl: p.avatarUrl,
+                                            guildId: ch.discordGuildId,
+                                            channelId: ch.discordChannelId,
+                                            channelName: ch.name,
+                                          });
+                                        }}
+                                        title={`Preview & Watch ${p.username}'s Screen Share`}
+                                        className="px-1.5 py-0.2 rounded bg-[var(--status-dnd)] hover:bg-rose-500 text-white text-[9px] font-bold uppercase leading-tight cursor-pointer"
+                                      >
                                         LIVE
-                                      </span>
+                                      </button>
                                     )}
                                     {p.selfMute && (
                                       <MicOff className="w-3.5 h-3.5 text-[var(--text-muted)]" />
@@ -1078,6 +1113,11 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
           </>
         )}
       </div>
+      {/* Discord Screen Share Live Preview & Viewer Modal */}
+      <DiscordStreamViewerModal
+        target={activeStreamTarget}
+        onClose={() => setActiveStreamTarget(null)}
+      />
     </div>
   );
 };

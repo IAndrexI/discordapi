@@ -505,6 +505,13 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
           resolved?.username ||
           `User ${uid.slice(-4)}`
       );
+      const guildIdStr = vs.guild_id ? String(vs.guild_id) : undefined;
+      const isStreaming = Boolean(vs.self_stream);
+      const streamKey = isStreaming
+        ? guildIdStr
+          ? `guild:${guildIdStr}:${chId}:${uid}`
+          : `call:${chId}:${uid}`
+        : undefined;
       voiceStatesByChannel.get(chId).set(uid, {
         userId: uid,
         username: displayName,
@@ -512,7 +519,10 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
         selfMute: Boolean(vs.self_mute || vs.mute),
         selfDeaf: Boolean(vs.self_deaf || vs.deaf),
         selfVideo: Boolean(vs.self_video),
-        selfStream: Boolean(vs.self_stream),
+        selfStream: isStreaming,
+        streamKey,
+        guildId: guildIdStr,
+        channelId: chId,
       });
       affectedChannels.add(chId);
     }

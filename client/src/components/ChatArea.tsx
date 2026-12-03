@@ -41,6 +41,11 @@ import {
 } from 'lucide-react';
 import type { MatrixMessage, MatrixRoom } from '../types';
 import { EmojiPicker } from './EmojiPicker';
+import {
+  DiscordStreamPreviewCard,
+  DiscordStreamViewerModal,
+  type DiscordStreamTarget,
+} from './DiscordStreamViewerModal';
 import { matrix } from '../services/matrix';
 import { steamService } from '../services/steam';
 import { vencord } from '../services/vencord';
@@ -1701,6 +1706,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   const [inviteCopied, setInviteCopied] = useState(false);
   const [inviteSearch, setInviteSearch] = useState('');
   const [invitedRoomIds, setInvitedRoomIds] = useState<Record<string, boolean>>({});
+  const [activeStreamTarget, setActiveStreamTarget] = useState<DiscordStreamTarget | null>(null);
 
   useEffect(() => {
     setSlowmodeRemaining(0);
@@ -2311,9 +2317,24 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                       </div>
                     )}
                     {rawP.selfStream && (
-                      <span className="absolute -top-1 -right-1 px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[8px] font-extrabold uppercase shadow">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setActiveStreamTarget({
+                            userId: uid,
+                            username: displayName,
+                            avatarUrl,
+                            guildId: rawP.guildId || room.discordGuildId,
+                            channelId: rawP.channelId || room.discordChannelId,
+                            channelName: room.name,
+                            streamKey: rawP.streamKey,
+                          })
+                        }
+                        title={`Preview & Watch ${displayName}'s Screen Share`}
+                        className="absolute -top-1 -right-1 px-1.5 py-0.5 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-[8px] font-extrabold uppercase shadow cursor-pointer"
+                      >
                         LIVE
-                      </span>
+                      </button>
                     )}
                     {(rawP.selfDeaf || rawP.selfMute) && (
                       <span
@@ -2335,6 +2356,48 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               );
             })}
           </div>
+
+          {/* Live Discord Shared Screen Preview Cards */}
+          {(() => {
+            const streamers = room.activeCall!.participants.filter(p => p.selfStream);
+            if (streamers.length === 0) return null;
+            return (
+              <div className="flex items-center justify-center flex-wrap gap-2.5 pt-1">
+                {streamers.map(rawP => {
+                  const uid = String(rawP.userId || '');
+                  const matchedMember = (room.members || []).find(
+                    m =>
+                      String(m.discordId || '') === uid ||
+                      m.userId === `@dc_${uid}:discord.bridge` ||
+                      (uid.length >= 4 &&
+                        (String(m.discordId || '').endsWith(uid) || m.userId.includes(uid)))
+                  );
+                  const isGeneric = !rawP.username || /^User\s+\d+$/i.test(rawP.username.trim());
+                  const displayName =
+                    (isGeneric && matchedMember?.displayName) ||
+                    rawP.username ||
+                    matchedMember?.displayName ||
+                    'Discord User';
+                  const target: DiscordStreamTarget = {
+                    userId: uid,
+                    username: displayName,
+                    avatarUrl: rawP.avatarUrl || matchedMember?.avatarUrl,
+                    guildId: rawP.guildId || room.discordGuildId,
+                    channelId: rawP.channelId || room.discordChannelId,
+                    channelName: room.name,
+                    streamKey: rawP.streamKey,
+                  };
+                  return (
+                    <DiscordStreamPreviewCard
+                      key={`stream_${uid}`}
+                      target={target}
+                      onOpenViewer={setActiveStreamTarget}
+                    />
+                  );
+                })}
+              </div>
+            );
+          })()}
 
           <div className="flex items-center gap-2.5">
             <button
@@ -2548,6 +2611,11 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           </div>
         );
       })()}
+      {/* Discord Screen Share Live Preview & Viewer Modal */}
+      <DiscordStreamViewerModal
+        target={activeStreamTarget}
+        onClose={() => setActiveStreamTarget(null)}
+      />
     </div>
   );
 };
