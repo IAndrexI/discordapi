@@ -816,7 +816,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
             const qs = afterId
               ? `/users/@me/guilds?limit=200&after=${encodeURIComponent(afterId)}`
               : '/users/@me/guilds?limit=200';
-            const res = await discordApiRequest(token, qs);
+            const res = await api(qs, { token });
             if (!res.ok || !Array.isArray(res.data) || res.data.length === 0) break;
             for (const g of res.data) {
               if (upsertDiscordGuildFromGateway(g)) addedAny = true;
@@ -829,8 +829,8 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
             store.save();
             broadcastEvent('rooms_updated', { source: 'auto_rest_guilds' });
           }
-        } catch {
-          // Non-fatal background sync
+        } catch (err) {
+          console.error('[DiscordBridge] Auto REST guild sync error:', err);
         }
       })();
       return;

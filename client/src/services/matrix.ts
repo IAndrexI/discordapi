@@ -1321,13 +1321,8 @@ export class MatrixClientService {
         };
         if (Array.isArray(bootData.rooms) && Array.isArray(bootData.guilds)) {
           const applied = this.applyRoomsAndGuildsToCache(bootData.rooms, bootData.guilds, mode);
-          // Auto-sync all Discord servers, channels & DMs once per session if a Discord token is saved
-          if (
-            !this.didAutoSyncDiscord &&
-            mode !== 'proprietary' &&
-            typeof localStorage !== 'undefined' &&
-            localStorage.getItem(DISCORD_TOKEN_KEY)?.trim()
-          ) {
+          // Auto-sync all Discord servers, channels & DMs once per session (backend uses saved Discord token even if localStorage is empty)
+          if (!this.didAutoSyncDiscord && mode !== 'proprietary') {
             this.didAutoSyncDiscord = true;
             void this.fetchApi('/api/discord/sync-all', { method: 'POST' })
               .then(async (syncRes) => {

@@ -283,7 +283,7 @@ export const ServerRail: React.FC<ServerRailProps> = ({
   return (
     <aside
       aria-label="Servers"
-      className="w-[68px] h-full bg-[var(--bg-servers)] border-r border-[var(--border-subtle)] flex flex-col items-center py-3 select-none flex-shrink-0 z-20 overflow-y-auto overflow-x-hidden no-scrollbar"
+      className="w-[68px] h-full bg-[var(--bg-servers)] border-r border-[var(--border-subtle)] flex flex-col items-center py-3 select-none flex-shrink-0 z-20 overflow-y-auto overflow-x-hidden"
     >
       {/* Home / Direct Messages Squircle */}
       <div className="relative group flex items-center justify-center w-full mb-2 flex-shrink-0">
@@ -353,9 +353,9 @@ export const ServerRail: React.FC<ServerRailProps> = ({
                   )}
                   <div
                     title={`Discord Bridge 1:1 (${bridgedGuilds.length} synced servers)`}
-                    className="text-[8px] font-extrabold uppercase tracking-wider text-[#9aa4ff] px-1.5 py-0.5 rounded bg-[#5865F2]/15 border border-[#5865F2]/35 select-none"
+                    className="text-[8px] font-extrabold uppercase tracking-wider text-[#9aa4ff] px-1.5 py-0.5 rounded bg-[#5865F2]/15 border border-[#5865F2]/35 select-none text-center leading-tight"
                   >
-                    Bridge
+                    Bridge ({bridgedGuilds.length})
                   </div>
                   {bridgedGuilds.map(guild => renderGuildButton(guild))}
                 </>

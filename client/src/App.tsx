@@ -1318,7 +1318,15 @@ export const App: React.FC = () => {
           void fetch(`${base}/api/discord/guild/${encodeURIComponent(id)}/sync-channels`, {
             method: 'POST',
             headers: token ? { Authorization: `Bearer ${token}` } : {},
-          }).catch(() => {});
+          })
+            .then(async res => {
+              if (res.ok) {
+                const refreshed = await matrix.loadInitialRooms();
+                setRooms(refreshed.rooms);
+                setGuilds(refreshed.guilds);
+              }
+            })
+            .catch(() => {});
         }
       }
     },
