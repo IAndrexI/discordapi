@@ -37,6 +37,7 @@ import {
   UserPlus,
   Film,
   Copy,
+  Video,
 } from 'lucide-react';
 import type { MatrixMessage, MatrixRoom } from '../types';
 import { EmojiPicker } from './EmojiPicker';
@@ -2248,53 +2249,88 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         )}
       </div>
 
-      {/* Active Discord Call Banner with Live Participant Chips */}
+      {/* Discord-Style Centered Call Stage Banner (Large Profile Avatars + Green Call Buttons) */}
       {room.activeCall && room.activeCall.participants.length > 0 && (
-        <div className="px-4 py-2.5 bg-emerald-500/15 border-b border-emerald-500/35 flex flex-col gap-2 flex-shrink-0">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse flex-shrink-0" />
-              <PhoneCall className="w-3.5 h-3.5 text-emerald-300 flex-shrink-0" />
-              <span className="text-xs font-bold text-emerald-300 truncate">
-                Active Discord Call • {room.activeCall.participants.length}{' '}
-                {room.activeCall.participants.length === 1 ? 'person' : 'people'} in call
-              </span>
-            </div>
+        <div className="px-4 py-4 bg-[#0b0d12] border-b border-[var(--border-subtle)] flex flex-col items-center justify-center gap-3 flex-shrink-0 select-none">
+          <div className="flex items-center justify-center flex-wrap gap-4">
+            {room.activeCall.participants.map(rawP => {
+              const uid = String(rawP.userId || '');
+              const matchedMember = (room.members || []).find(
+                m =>
+                  String(m.discordId || '') === uid ||
+                  m.userId === `@dc_${uid}:discord.bridge` ||
+                  (uid.length >= 4 &&
+                    (String(m.discordId || '').endsWith(uid) || m.userId.includes(uid)))
+              );
+              const isGeneric = !rawP.username || /^User\s+\d+$/i.test(rawP.username.trim());
+              const displayName =
+                (isGeneric && matchedMember?.displayName) ||
+                rawP.username ||
+                matchedMember?.displayName ||
+                'Discord User';
+              const avatarUrl = rawP.avatarUrl || matchedMember?.avatarUrl;
+
+              return (
+                <div
+                  key={rawP.userId}
+                  title={displayName}
+                  className="flex flex-col items-center gap-1 group"
+                >
+                  <div className="relative">
+                    {avatarUrl ? (
+                      <img
+                        src={avatarUrl}
+                        alt={displayName}
+                        className="w-16 h-16 rounded-full object-cover ring-2 ring-emerald-500/70 shadow-lg transition-transform group-hover:scale-105"
+                      />
+                    ) : (
+                      <div className="w-16 h-16 rounded-full bg-[var(--discord-blurple)] text-white text-lg font-bold flex items-center justify-center ring-2 ring-emerald-500/70 shadow-lg">
+                        {displayName.slice(0, 2).toUpperCase()}
+                      </div>
+                    )}
+                    {rawP.selfStream && (
+                      <span className="absolute -top-1 -right-1 px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[8px] font-extrabold uppercase shadow">
+                        LIVE
+                      </span>
+                    )}
+                    {(rawP.selfDeaf || rawP.selfMute) && (
+                      <span
+                        title={rawP.selfDeaf ? 'Deafened' : 'Muted'}
+                        className="absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-[#da373c] ring-2 ring-[#0b0d12] flex items-center justify-center text-white shadow"
+                      >
+                        {rawP.selfDeaf ? (
+                          <HeadphoneOff className="w-3.5 h-3.5" />
+                        ) : (
+                          <MicOff className="w-3.5 h-3.5" />
+                        )}
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-[11px] font-medium text-[var(--text-normal)] max-w-[84px] truncate">
+                    {displayName}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-2.5">
             <button
               type="button"
               onClick={() => onJoinVoice(room)}
-              className="px-3 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex-shrink-0 cursor-pointer transition-colors"
+              title="Join Call with Video"
+              className="w-11 h-9 rounded-lg bg-[#23a559] hover:bg-[#1f934e] text-white flex items-center justify-center cursor-pointer transition-colors shadow"
             >
-              Join Call
+              <Video className="w-4 h-4" />
             </button>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {room.activeCall.participants.map(p => (
-              <div
-                key={p.userId}
-                className="inline-flex items-center gap-1.5 pl-1 pr-2 py-0.5 rounded-full bg-black/30 border border-emerald-500/30 text-[11px] text-emerald-100"
-              >
-                {p.avatarUrl ? (
-                  <img
-                    src={p.avatarUrl}
-                    alt={p.username}
-                    className="w-5 h-5 rounded-full object-cover ring-1 ring-emerald-400"
-                  />
-                ) : (
-                  <div className="w-5 h-5 rounded-full bg-emerald-600 text-white text-[9px] font-bold flex items-center justify-center">
-                    {p.username.slice(0, 2).toUpperCase()}
-                  </div>
-                )}
-                <span className="font-semibold max-w-[120px] truncate">{p.username}</span>
-                {p.selfStream && (
-                  <span className="px-1 py-0.2 rounded bg-rose-600 text-white text-[8px] font-bold uppercase">
-                    LIVE
-                  </span>
-                )}
-                {p.selfMute && <MicOff className="w-3 h-3 text-slate-300" />}
-                {p.selfDeaf && <HeadphoneOff className="w-3 h-3 text-rose-400" />}
-              </div>
-            ))}
+            <button
+              type="button"
+              onClick={() => onJoinVoice(room)}
+              title="Join Voice Call"
+              className="w-11 h-9 rounded-lg bg-[#23a559] hover:bg-[#1f934e] text-white flex items-center justify-center cursor-pointer transition-colors shadow"
+            >
+              <PhoneCall className="w-4 h-4" />
+            </button>
           </div>
         </div>
       )}

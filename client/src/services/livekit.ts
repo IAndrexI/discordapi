@@ -414,7 +414,10 @@ class LiveKitVoiceService {
       this.krispListeners.forEach((cb) => cb(stats));
     }
     if (this.localAudioTrack && typeof this.localAudioTrack.applyConstraints === 'function') {
-      void this.localAudioTrack.applyConstraints({ noiseSuppression: mode !== 'none' }).catch(() => {});
+      // Only enable Chromium built-in NS in 'standard' mode so Krisp (DeepFilterNet 3) never double-filters
+      void this.localAudioTrack
+        .applyConstraints({ noiseSuppression: mode === 'standard' })
+        .catch(() => {});
     }
     void discordSettingsSync.updateSetting('noiseSuppression', mode).catch(() => {});
     this.notify();
@@ -1022,8 +1025,10 @@ class LiveKitVoiceService {
     const targetId = deviceId ?? this.selectedInputDeviceId;
     const baseAudio: MediaTrackConstraints & { latency?: number } = {
       echoCancellation: true,
-      noiseSuppression: this.noiseSuppressionMode !== 'none',
+      // Disable Chromium's muddy NS when Krisp (DeepFilterNet 3) is active to avoid double-suppression artifacts
+      noiseSuppression: this.noiseSuppressionMode === 'standard',
       autoGainControl: true,
+      sampleRate: 48000,
       latency: 0.01,
     };
     if (targetId && targetId !== 'default') {
@@ -1641,7 +1646,7 @@ class LiveKitVoiceService {
         audioCaptureDefaults: {
           autoGainControl: true,
           echoCancellation: true,
-          noiseSuppression: true,
+          noiseSuppression: this.noiseSuppressionMode === 'standard',
           latency: 0.01,
           ...(this.selectedInputDeviceId && this.selectedInputDeviceId !== 'default'
             ? { deviceId: this.selectedInputDeviceId }

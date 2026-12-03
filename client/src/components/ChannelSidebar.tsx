@@ -39,6 +39,25 @@ function isDiscordRoom(room: MatrixRoom): boolean {
   );
 }
 
+function resolveCallParticipant(
+  p: { userId: string; username: string; avatarUrl?: string; selfMute?: boolean; selfDeaf?: boolean; selfStream?: boolean },
+  members: MatrixUser[] = []
+) {
+  const uid = String(p.userId || '');
+  const matched = members.find(
+    m =>
+      String(m.discordId || '') === uid ||
+      m.userId === `@dc_${uid}:discord.bridge` ||
+      (uid.length >= 4 && (String(m.discordId || '').endsWith(uid) || m.userId.includes(uid)))
+  );
+  const isGeneric = !p.username || /^User\s+\d+$/i.test(p.username.trim());
+  return {
+    ...p,
+    username: (isGeneric && matched?.displayName) || p.username || matched?.displayName || 'Discord User',
+    avatarUrl: p.avatarUrl || matched?.avatarUrl,
+  };
+}
+
 export interface ChannelSidebarProps {
   activeGuild: DiscordGuild | null; // null = DMs / Home
   rooms: MatrixRoom[];
@@ -516,37 +535,40 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                       </div>
                       {conv.activeCall && conv.activeCall.participants.length > 0 && (
                         <div className="mt-0.5 space-y-0.5 pb-1 pl-6 pr-2">
-                          {conv.activeCall.participants.map(p => (
-                            <div
-                              key={p.userId}
-                              onClick={() => onSelectRoom(conv.id)}
-                              className="flex items-center gap-2 px-2 py-1 rounded-md hover:bg-[var(--bg-item-hover)] text-[12px] cursor-pointer"
-                            >
-                              {p.avatarUrl ? (
-                                <img
-                                  src={p.avatarUrl}
-                                  alt={p.username}
-                                  className="w-5 h-5 rounded-full object-cover flex-shrink-0 ring-1 ring-emerald-500/60"
-                                />
-                              ) : (
-                                <div className="w-5 h-5 rounded-full bg-emerald-600/80 flex items-center justify-center text-white text-[9px] font-bold flex-shrink-0">
-                                  {p.username.slice(0, 2).toUpperCase()}
-                                </div>
-                              )}
-                              <span className="truncate flex-1 text-emerald-200/90 font-medium">
-                                {p.username}
-                              </span>
-                              <div className="flex items-center gap-1 flex-shrink-0">
-                                {p.selfStream && (
-                                  <span className="px-1 py-0.2 rounded bg-[var(--status-dnd)] text-white text-[8px] font-bold uppercase">
-                                    LIVE
-                                  </span>
+                          {conv.activeCall.participants.map(rawP => {
+                            const p = resolveCallParticipant(rawP, conv.members);
+                            return (
+                              <div
+                                key={p.userId}
+                                onClick={() => onSelectRoom(conv.id)}
+                                className="flex items-center gap-2 px-2 py-1 rounded-md hover:bg-[var(--bg-item-hover)] text-[12px] cursor-pointer"
+                              >
+                                {p.avatarUrl ? (
+                                  <img
+                                    src={p.avatarUrl}
+                                    alt={p.username}
+                                    className="w-5 h-5 rounded-full object-cover flex-shrink-0 ring-1 ring-emerald-500/60"
+                                  />
+                                ) : (
+                                  <div className="w-5 h-5 rounded-full bg-emerald-600/80 flex items-center justify-center text-white text-[9px] font-bold flex-shrink-0">
+                                    {p.username.slice(0, 2).toUpperCase()}
+                                  </div>
                                 )}
-                                {p.selfMute && <MicOff className="w-3 h-3 text-[var(--text-muted)]" />}
-                                {p.selfDeaf && <HeadphoneOff className="w-3 h-3 text-[var(--status-dnd)]" />}
+                                <span className="truncate flex-1 text-emerald-200/90 font-medium">
+                                  {p.username}
+                                </span>
+                                <div className="flex items-center gap-1 flex-shrink-0">
+                                  {p.selfStream && (
+                                    <span className="px-1 py-0.2 rounded bg-[var(--status-dnd)] text-white text-[8px] font-bold uppercase">
+                                      LIVE
+                                    </span>
+                                  )}
+                                  {p.selfMute && <MicOff className="w-3 h-3 text-[var(--text-muted)]" />}
+                                  {p.selfDeaf && <HeadphoneOff className="w-3 h-3 text-[var(--status-dnd)]" />}
+                                </div>
                               </div>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
                       </div>
@@ -660,37 +682,40 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                     </div>
                     {conv.activeCall && conv.activeCall.participants.length > 0 && (
                       <div className="mt-0.5 space-y-0.5 pb-1 pl-6 pr-2">
-                        {conv.activeCall.participants.map(p => (
-                          <div
-                            key={p.userId}
-                            onClick={() => onSelectRoom(conv.id)}
-                            className="flex items-center gap-2 px-2 py-1 rounded-md hover:bg-[var(--bg-item-hover)] text-[12px] cursor-pointer"
-                          >
-                            {p.avatarUrl ? (
-                              <img
-                                src={p.avatarUrl}
-                                alt={p.username}
-                                className="w-5 h-5 rounded-full object-cover flex-shrink-0 ring-1 ring-emerald-500/60"
-                              />
-                            ) : (
-                              <div className="w-5 h-5 rounded-full bg-emerald-600/80 flex items-center justify-center text-white text-[9px] font-bold flex-shrink-0">
-                                {p.username.slice(0, 2).toUpperCase()}
-                              </div>
-                            )}
-                            <span className="truncate flex-1 text-emerald-200/90 font-medium">
-                              {p.username}
-                            </span>
-                            <div className="flex items-center gap-1 flex-shrink-0">
-                              {p.selfStream && (
-                                <span className="px-1 py-0.2 rounded bg-[var(--status-dnd)] text-white text-[8px] font-bold uppercase">
-                                  LIVE
-                                </span>
+                        {conv.activeCall.participants.map(rawP => {
+                          const p = resolveCallParticipant(rawP, conv.members);
+                          return (
+                            <div
+                              key={p.userId}
+                              onClick={() => onSelectRoom(conv.id)}
+                              className="flex items-center gap-2 px-2 py-1 rounded-md hover:bg-[var(--bg-item-hover)] text-[12px] cursor-pointer"
+                            >
+                              {p.avatarUrl ? (
+                                <img
+                                  src={p.avatarUrl}
+                                  alt={p.username}
+                                  className="w-5 h-5 rounded-full object-cover flex-shrink-0 ring-1 ring-emerald-500/60"
+                                />
+                              ) : (
+                                <div className="w-5 h-5 rounded-full bg-emerald-600/80 flex items-center justify-center text-white text-[9px] font-bold flex-shrink-0">
+                                  {p.username.slice(0, 2).toUpperCase()}
+                                </div>
                               )}
-                              {p.selfMute && <MicOff className="w-3 h-3 text-[var(--text-muted)]" />}
-                              {p.selfDeaf && <HeadphoneOff className="w-3 h-3 text-[var(--status-dnd)]" />}
+                              <span className="truncate flex-1 text-emerald-200/90 font-medium">
+                                {p.username}
+                              </span>
+                              <div className="flex items-center gap-1 flex-shrink-0">
+                                {p.selfStream && (
+                                  <span className="px-1 py-0.2 rounded bg-[var(--status-dnd)] text-white text-[8px] font-bold uppercase">
+                                    LIVE
+                                  </span>
+                                )}
+                                {p.selfMute && <MicOff className="w-3 h-3 text-[var(--text-muted)]" />}
+                                {p.selfDeaf && <HeadphoneOff className="w-3 h-3 text-[var(--status-dnd)]" />}
+                              </div>
                             </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
                     </div>

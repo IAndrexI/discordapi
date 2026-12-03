@@ -295,14 +295,20 @@ export class KrispAudioProcessor {
       }
       const attenuationLimitDb =
         this.isolationLevel === 'studio-max'
-          ? 48
+          ? 34
           : this.isolationLevel === 'voice-only'
-            ? 40
-            : 28;
+            ? 28
+            : 22;
+      const presenceGainDb =
+        this.isolationLevel === 'studio-max'
+          ? 2
+          : this.isolationLevel === 'voice-only'
+            ? 1.5
+            : 1;
       const engine = new mod.DenoiseEngine({
         enabled: this.mode === 'krisp',
         attenuationLimitDb,
-        presenceGainDb: 3,
+        presenceGainDb,
       });
       await engine.init(audioTrack, this.ctx);
       if (seq !== this.attachSeq) {
@@ -433,19 +439,17 @@ export class KrispAudioProcessor {
   private applyModeParams(): void {
     const now = this.ctx.currentTime;
     if (this.mode === 'krisp') {
-      const hpFreq =
-        this.isolationLevel === 'studio-max' ? 140 : this.isolationLevel === 'voice-only' ? 120 : 105;
-      const lpFreq =
-        this.isolationLevel === 'studio-max' ? 6200 : this.isolationLevel === 'voice-only' ? 7200 : 8000;
-      this.highPass.frequency.setTargetAtTime(hpFreq, now, 0.02);
-      this.lowPass.frequency.setTargetAtTime(lpFreq, now, 0.02);
-      this.presenceEq.gain.setTargetAtTime(2.8, now, 0.02);
-      this.compressor.ratio.setTargetAtTime(3.8, now, 0.02);
-    } else if (this.mode === 'standard') {
-      this.highPass.frequency.setTargetAtTime(80, now, 0.02);
-      this.lowPass.frequency.setTargetAtTime(12000, now, 0.02);
+      // Transparent studio curve: gentle 70Hz rumble cut, FULL 20kHz bandwidth (no telephone muffling!)
+      // DeepFilterNet 3 WASM handles all transient/background noise suppression cleanly.
+      this.highPass.frequency.setTargetAtTime(70, now, 0.02);
+      this.lowPass.frequency.setTargetAtTime(20000, now, 0.02);
       this.presenceEq.gain.setTargetAtTime(0, now, 0.02);
-      this.compressor.ratio.setTargetAtTime(2, now, 0.02);
+      this.compressor.ratio.setTargetAtTime(1.6, now, 0.02);
+    } else if (this.mode === 'standard') {
+      this.highPass.frequency.setTargetAtTime(75, now, 0.02);
+      this.lowPass.frequency.setTargetAtTime(18000, now, 0.02);
+      this.presenceEq.gain.setTargetAtTime(0, now, 0.02);
+      this.compressor.ratio.setTargetAtTime(1.5, now, 0.02);
     } else {
       // 'none' — transparent bypass
       this.highPass.frequency.setTargetAtTime(10, now, 0.02);
@@ -559,33 +563,31 @@ export class KrispAudioProcessor {
         }
       }
 
-      // Voice-only formant filter: require human vocal band energy in voice-only / studio-max modes
-      const minVoiceConf =
-        this.mode === 'krisp'
-          ? this.isolationLevel === 'studio-max'
-            ? 42
-            : this.isolationLevel === 'voice-only'
-              ? 30
-              : 18
-          : 0;
-      const looksLikeHumanVoice = voiceConfidence >= minVoiceConf;
-
-      if (!cancellingSpeakerBleed && inputDb >= effectiveThreshold && looksLikeHumanVoice) {
-        this.lastAboveThresholdAt = nowMs;
-        if (!this.gateOpen) {
-          this.gateOpen = true;
-          this.gateGain.gain.setTargetAtTime(1.0, nowAudio, 0.004); // 4ms crisp attack
-        }
-      } else if (cancellingSpeakerBleed || nowMs - this.lastAboveThresholdAt > this.holdMs) {
-        if (this.gateOpen) {
+      // When DeepFilterNet 3 WASM is active, let the neural network handle all noise/snap/click removal cleanly
+      // without chopping speech starts/ends with an aggressive hard gate (just like Discord Krisp, but full-band 48kHz!).
+      if (this.mode === 'krisp' && this.neuralEngineActive) {
+        if (cancellingSpeakerBleed) {
           this.gateOpen = false;
-          const closedGain =
-            this.mode === 'krisp'
-              ? cancellingSpeakerBleed
-                ? 0.0004 // -68 dB speaker bleed clamp
-                : 0.001 // -60 dB background floor
-              : 0.05;
-          this.gateGain.gain.setTargetAtTime(closedGain, nowAudio, cancellingSpeakerBleed ? 0.015 : 0.055);
+          this.gateGain.gain.setTargetAtTime(0.05, nowAudio, 0.02);
+        } else {
+          this.gateOpen = inputDb >= this.thresholdDb - 8;
+          this.gateGain.gain.setTargetAtTime(1.0, nowAudio, 0.01);
+        }
+      } else {
+        // Fallback gentle DSP gate only when neural engine isn't active
+        const looksLikeHumanVoice = this.mode !== 'krisp' || voiceConfidence >= 18;
+        if (!cancellingSpeakerBleed && inputDb >= effectiveThreshold && looksLikeHumanVoice) {
+          this.lastAboveThresholdAt = nowMs;
+          if (!this.gateOpen) {
+            this.gateOpen = true;
+            this.gateGain.gain.setTargetAtTime(1.0, nowAudio, 0.008);
+          }
+        } else if (cancellingSpeakerBleed || nowMs - this.lastAboveThresholdAt > this.holdMs) {
+          if (this.gateOpen) {
+            this.gateOpen = false;
+            const closedGain = cancellingSpeakerBleed ? 0.02 : 0.08;
+            this.gateGain.gain.setTargetAtTime(closedGain, nowAudio, 0.05);
+          }
         }
       }
 
