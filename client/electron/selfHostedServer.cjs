@@ -3060,6 +3060,30 @@ startQr();
       return;
     }
 
+    // Return all cloned custom Discord server emojis (1:1 bridge)
+    if (pathname === '/api/discord/emojis' && method === 'GET') {
+      const emojiMap = db.discordEmojis && typeof db.discordEmojis === 'object' ? db.discordEmojis : {};
+      const groups = Object.values(emojiMap).filter(
+        (grp) => grp && Array.isArray(grp.emojis) && grp.emojis.length > 0
+      );
+      const emojis = [];
+      for (const grp of groups) {
+        for (const e of grp.emojis) {
+          emojis.push({
+            id: e.id,
+            name: e.name,
+            animated: Boolean(e.animated),
+            guildName: grp.guildName || 'Discord Server',
+            guildIcon: grp.guildIcon,
+            url: e.url,
+            token: e.token || `<${e.animated ? 'a' : ''}:${e.name}:${e.id}>`,
+          });
+        }
+      }
+      sendJson(res, 200, { ok: true, emojis, groups });
+      return;
+    }
+
     if (pathname === '/api/discord/typing' && method === 'POST') {
       const body = await readJsonBody(req);
       const targetRoom = db.rooms.find((r) => r.id === body.roomId);

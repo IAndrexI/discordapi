@@ -57,7 +57,7 @@ function normalizeDiscordMessage(raw, roomId, lookupCtx = null) {
       const chName = lookupCtx?.resolveChannelName?.(chId);
       return chName ? `#${chName}` : `#channel`;
     });
-    body = body.replace(/<a?:([a-zA-Z0-9_]+):\d+>/g, ':$1:');
+    // Keep <a?:name:id> custom emojis intact so ChatArea renders them 1:1 as real Discord CDN images!
   }
   const attachments = Array.isArray(raw.attachments) ? raw.attachments : [];
   let mediaUrl;
@@ -561,6 +561,28 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       localGuild.isAlwaysSynced = true;
     }
 
+    // Clone all custom emojis from this Discord server 1:1 into store.db.discordEmojis
+    if (Array.isArray(g.emojis) && g.emojis.length > 0) {
+      if (!store.db.discordEmojis || typeof store.db.discordEmojis !== 'object') {
+        store.db.discordEmojis = {};
+      }
+      store.db.discordEmojis[String(g.id)] = {
+        guildId: localGuild.id,
+        discordGuildId: String(g.id),
+        guildName,
+        guildIcon: iconUrl,
+        emojis: g.emojis
+          .filter((e) => e && e.id && e.name && e.available !== false)
+          .map((e) => ({
+            id: String(e.id),
+            name: String(e.name),
+            animated: Boolean(e.animated),
+            url: `https://cdn.discordapp.com/emojis/${e.id}.${e.animated ? 'gif' : 'webp'}?size=48`,
+            token: `<${e.animated ? 'a' : ''}:${e.name}:${e.id}>`,
+          })),
+      };
+    }
+
     const channels = Array.isArray(g.channels) ? g.channels : [];
     if (channels.length > 0) {
       const cats = new Map();
@@ -772,8 +794,35 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       }
       store.save();
       broadcastEvent('rooms_updated', { source: 'gateway_presences' });
-
       broadcastEvent('discord_status', getStatus());
+
+      // Auto-paginate /users/@me/guilds?limit=200 in background so 100% of servers (even lazy/unavailable ones) are ALWAYS synced!
+      void (async () => {
+        try {
+          if (!token) return;
+          let afterId = null;
+          let addedAny = false;
+          for (let page = 0; page < 10; page += 1) {
+            const qs = afterId
+              ? `/users/@me/guilds?limit=200&after=${encodeURIComponent(afterId)}`
+              : '/users/@me/guilds?limit=200';
+            const res = await discordApiRequest(token, qs);
+            if (!res.ok || !Array.isArray(res.data) || res.data.length === 0) break;
+            for (const g of res.data) {
+              if (upsertDiscordGuildFromGateway(g)) addedAny = true;
+            }
+            if (res.data.length < 200) break;
+            afterId = res.data[res.data.length - 1]?.id;
+            if (!afterId) break;
+          }
+          if (addedAny) {
+            store.save();
+            broadcastEvent('rooms_updated', { source: 'auto_rest_guilds' });
+          }
+        } catch {
+          // Non-fatal background sync
+        }
+      })();
       return;
     }
 

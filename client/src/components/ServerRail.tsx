@@ -328,10 +328,41 @@ export const ServerRail: React.FC<ServerRailProps> = ({
       {/* Divider */}
       <div className="w-8 h-[2px] bg-[var(--border-subtle)] rounded-full mb-2 flex-shrink-0" />
 
-      {/* Server Icons & Folders List */}
+      {/* Server Icons & Folders List (Separated: Built-in Protutech vs Discord Bridge 1:1) */}
       <div className="w-full flex flex-col items-center gap-2">
-        {/* Standalone Servers */}
-        {standaloneGuilds.map(guild => renderGuildButton(guild))}
+        {(() => {
+          const builtInGuilds = standaloneGuilds.filter(g => !isDiscordBridgedGuild(g));
+          const bridgedGuilds = standaloneGuilds.filter(g => isDiscordBridgedGuild(g));
+          return (
+            <>
+              {builtInGuilds.length > 0 && (
+                <>
+                  <div
+                    title="Built-in Protutech Servers"
+                    className="text-[8px] font-extrabold uppercase tracking-wider text-cyan-400/90 px-1.5 py-0.5 rounded bg-cyan-500/10 border border-cyan-500/25 select-none"
+                  >
+                    Built-In
+                  </div>
+                  {builtInGuilds.map(guild => renderGuildButton(guild))}
+                </>
+              )}
+              {bridgedGuilds.length > 0 && (
+                <>
+                  {builtInGuilds.length > 0 && (
+                    <div className="w-8 h-[2px] bg-[var(--border-subtle)] rounded-full my-0.5 flex-shrink-0" />
+                  )}
+                  <div
+                    title={`Discord Bridge 1:1 (${bridgedGuilds.length} synced servers)`}
+                    className="text-[8px] font-extrabold uppercase tracking-wider text-[#9aa4ff] px-1.5 py-0.5 rounded bg-[#5865F2]/15 border border-[#5865F2]/35 select-none"
+                  >
+                    Bridge
+                  </div>
+                  {bridgedGuilds.map(guild => renderGuildButton(guild))}
+                </>
+              )}
+            </>
+          );
+        })()}
 
         {/* Server Folders */}
         {folders.map(folder => {

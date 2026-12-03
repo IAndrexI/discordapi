@@ -1,7 +1,7 @@
 {
   "name": "protutech",
   "private": true,
-  "version": "1.0.32",
+  "version": "1.0.33",
   "author": "Protutech",
   "description": "Ultra-low latency voice, video, and community chat platform",
   "main": "electron/main.cjs",
@@ -78,6 +78,8 @@
     }
   },
   "dependencies": {
+    "@mediapipe/tasks-vision": "^1.3.0",
+    "@ricky0123/vad-web": "^0.0.31",
     "clsx": "^2.1.1",
     "denoise-voice-clarity": "^0.2.2",
     "livekit-client": "^2.22.3",

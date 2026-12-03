@@ -379,10 +379,32 @@ const MessageRow = React.memo<MessageRowProps>(
         );
       }
 
+      const renderRichBody = (rawText: string) => {
+        if (!rawText || !/<a?:[a-zA-Z0-9_]+:\d+>/.test(rawText)) return rawText;
+        const parts = rawText.split(/(<a?:[a-zA-Z0-9_]+:\d+>)/g);
+        return parts.map((part, idx) => {
+          const m = part.match(/^<(a?):([a-zA-Z0-9_]+):(\d+)>$/);
+          if (!m) return <React.Fragment key={idx}>{part}</React.Fragment>;
+          const animated = m[1] === 'a';
+          const name = m[2];
+          const id = m[3];
+          const url = `https://cdn.discordapp.com/emojis/${id}.${animated ? 'gif' : 'webp'}?size=48`;
+          return (
+            <img
+              key={`${id}_${idx}`}
+              src={url}
+              alt={`:${name}:`}
+              title={`:${name}:`}
+              className="inline-block w-5 h-5 align-text-bottom mx-0.5 object-contain"
+            />
+          );
+        });
+      };
+
       if (isCompactMode) {
         return (
           <span className="text-[var(--text-normal)] text-[14px] leading-[1.375rem] break-words select-text whitespace-pre-wrap">
-            {msg.body}
+            {renderRichBody(msg.body)}
             {msg.isEdited && (
               <span className="ml-1.5 text-[10px] text-[var(--text-muted)]">(edited)</span>
             )}
@@ -398,7 +420,7 @@ const MessageRow = React.memo<MessageRowProps>(
 
       return (
         <div className="text-[var(--text-normal)] text-[15px] leading-[1.375rem] break-words select-text whitespace-pre-wrap">
-          {msg.body}
+          {renderRichBody(msg.body)}
           {isSameSender && !msg.replyTo && msg.isEdited && (
             <span className="ml-1.5 text-[10px] text-[var(--text-muted)]">(edited)</span>
           )}

@@ -19,6 +19,12 @@ function svgToDataUri(innerSvg: string): string {
 
 export const WEBCAM_PRESETS: WebcamPreset[] = [
   {
+    id: 'virtual_green_screen',
+    name: 'Virtual Green Screen (Chroma)',
+    category: 'studio',
+    previewUrl: svgToDataUri(`<rect width="1280" height="720" fill="#00b140"/>`),
+  },
+  {
     id: 'discord_cozy_studio',
     name: 'Cozy Studio',
     category: 'studio',
@@ -994,6 +1000,52 @@ class WebcamBackgroundService {
     return stream;
   }
 
+  // MediaPipe ImageSegmenter (B1 — Real AI Person-Only Virtual Green Screen)
+  private segmenter: {
+    segmentForVideo: (
+      video: HTMLVideoElement,
+      timestampMs: number
+    ) => {
+      confidenceMasks?: Array<{ getAsFloat32Array: () => Float32Array; width: number; height: number; close?: () => void }>;
+      categoryMask?: { getAsUint8Array: () => Uint8Array; width: number; height: number; close?: () => void };
+      close?: () => void;
+    };
+    close?: () => void;
+  } | null = null;
+  private segmenterLoading = false;
+  private segmenterFailed = false;
+  private lastSegVideoTime = -1;
+  private maskCanvas: HTMLCanvasElement | null = null;
+  private personCanvas: HTMLCanvasElement | null = null;
+
+  private ensureSegmenter(): void {
+    if (this.segmenter || this.segmenterLoading || this.segmenterFailed) return;
+    this.segmenterLoading = true;
+    void (async () => {
+      try {
+        const vision = await import('@mediapipe/tasks-vision');
+        const fileset = await vision.FilesetResolver.forVisionTasks(
+          'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22/wasm'
+        );
+        const seg = await vision.ImageSegmenter.createFromOptions(fileset, {
+          baseOptions: {
+            modelAssetPath:
+              'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite',
+            delegate: 'GPU',
+          },
+          runningMode: 'VIDEO',
+          outputCategoryMask: false,
+          outputConfidenceMasks: true,
+        });
+        this.segmenter = seg as unknown as typeof this.segmenter;
+      } catch {
+        this.segmenterFailed = true;
+      } finally {
+        this.segmenterLoading = false;
+      }
+    })();
+  }
+
   public renderCompositeFrame(
     ctx: CanvasRenderingContext2D,
     video: HTMLVideoElement,
@@ -1006,23 +1058,27 @@ class WebcamBackgroundService {
     if (width <= 0 || height <= 0) return;
     ctx.clearRect(0, 0, width, height);
 
-    const drawVideo = (applyMirror: boolean) => {
-      ctx.save();
+    const drawVideoTo = (targetCtx: CanvasRenderingContext2D, applyMirror: boolean) => {
+      targetCtx.save();
       if (applyMirror) {
-        ctx.translate(width, 0);
-        ctx.scale(-1, 1);
+        targetCtx.translate(width, 0);
+        targetCtx.scale(-1, 1);
       }
-      ctx.drawImage(video, 0, 0, width, height);
-      ctx.restore();
+      targetCtx.drawImage(video, 0, 0, width, height);
+      targetCtx.restore();
     };
 
     if (config.type === 'none') {
-      drawVideo(mirror);
+      drawVideoTo(ctx, mirror);
       return;
     }
 
+    // Lazily initialize MediaPipe Selfie Segmenter on first background-removal frame
+    this.ensureSegmenter();
+
+    // 1. Draw chosen replacement background (Virtual Green Screen, Blur, Preset, or Custom Image)
     if (config.type === 'blur') {
-      const blurPx = config.blurAmount ?? 14;
+      const blurPx = config.blurAmount ?? 16;
       ctx.save();
       ctx.filter = `blur(${blurPx}px)`;
       if (mirror) {
@@ -1034,16 +1090,84 @@ class WebcamBackgroundService {
     } else if (bgImage && bgImage.complete && bgImage.naturalWidth > 0) {
       ctx.drawImage(bgImage, 0, 0, width, height);
     } else {
-      ctx.fillStyle = '#111214';
+      ctx.fillStyle = config.presetId === 'virtual_green_screen' ? '#00b140' : '#111214';
       ctx.fillRect(0, 0, width, height);
     }
 
-    // Center portrait elliptical blend mask
+    // 2. Run MediaPipe AI person segmentation mask (only user pixels pass through; real room behind is 100% hidden)
+    if (this.segmenter && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
+      try {
+        if (!this.maskCanvas) this.maskCanvas = document.createElement('canvas');
+        if (!this.personCanvas) this.personCanvas = document.createElement('canvas');
+
+        const nowMs = Math.max(this.lastSegVideoTime + 1, Math.round(performance.now()));
+        this.lastSegVideoTime = nowMs;
+        const result = this.segmenter.segmentForVideo(video, nowMs);
+        const confMask = result.confidenceMasks?.[0];
+
+        if (confMask) {
+          const mw = confMask.width;
+          const mh = confMask.height;
+          if (this.maskCanvas.width !== mw || this.maskCanvas.height !== mh) {
+            this.maskCanvas.width = mw;
+            this.maskCanvas.height = mh;
+          }
+          const mCtx = this.maskCanvas.getContext('2d');
+          if (mCtx) {
+            const floatData = confMask.getAsFloat32Array();
+            const imgData = mCtx.createImageData(mw, mh);
+            const pixels = imgData.data;
+            for (let i = 0; i < floatData.length; i += 1) {
+              // Smooth thresholded alpha: suppresses background completely while keeping natural edges around user
+              const v = floatData[i];
+              const alpha = v < 0.35 ? 0 : v > 0.72 ? 255 : Math.round(((v - 0.35) / 0.37) * 255);
+              const off = i * 4;
+              pixels[off] = 255;
+              pixels[off + 1] = 255;
+              pixels[off + 2] = 255;
+              pixels[off + 3] = alpha;
+            }
+            mCtx.putImageData(imgData, 0, 0);
+
+            if (this.personCanvas.width !== width || this.personCanvas.height !== height) {
+              this.personCanvas.width = width;
+              this.personCanvas.height = height;
+            }
+            const pCtx = this.personCanvas.getContext('2d');
+            if (pCtx) {
+              pCtx.clearRect(0, 0, width, height);
+              // Draw live camera frame
+              drawVideoTo(pCtx, mirror);
+              // Cut out ONLY the detected person using MediaPipe's alpha mask
+              pCtx.save();
+              pCtx.globalCompositeOperation = 'destination-in';
+              pCtx.filter = 'blur(1.2px)';
+              if (mirror) {
+                pCtx.translate(width, 0);
+                pCtx.scale(-1, 1);
+              }
+              pCtx.drawImage(this.maskCanvas, 0, 0, width, height);
+              pCtx.restore();
+
+              // Composite the isolated person cleanly onto the replacement background
+              ctx.drawImage(this.personCanvas, 0, 0, width, height);
+              result.close?.();
+              return;
+            }
+          }
+        }
+        result.close?.();
+      } catch {
+        // Fall through to safe fallback if GPU context resets
+      }
+    }
+
+    // Brief fallback while MediaPipe WASM/TFLite loads (first ~1s)
     ctx.save();
     ctx.beginPath();
-    ctx.ellipse(width / 2, height * 0.56, width * 0.28, height * 0.44, 0, 0, Math.PI * 2);
+    ctx.ellipse(width / 2, height * 0.56, width * 0.24, height * 0.42, 0, 0, Math.PI * 2);
     ctx.clip();
-    drawVideo(mirror);
+    drawVideoTo(ctx, mirror);
     ctx.restore();
   }
 }

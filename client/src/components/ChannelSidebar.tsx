@@ -105,6 +105,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
   onOpenDiscordConnect,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const [dmScope, setDmScope] = useState<'all' | 'discord' | 'builtin'>('all');
   const [joiningDiscordId, setJoiningDiscordId] = useState<string | null>(null);
   const [serverMenuState, setServerMenuState] = useState<{ guildId: string | null; open: boolean }>({
     guildId: activeGuild?.id ?? null,
@@ -451,8 +452,44 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                 </div>
               </div>
 
+              {/* Built-In vs Discord Bridge 1:1 Separation Tabs */}
+              <div className="px-2 mb-2 flex items-center gap-1">
+                {(
+                  [
+                    { id: 'all', label: 'All' },
+                    { id: 'discord', label: 'Bridge 1:1' },
+                    { id: 'builtin', label: 'Built-In' },
+                  ] as const
+                ).map(tab => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setDmScope(tab.id)}
+                    className={`flex-1 py-0.5 rounded text-[10px] font-bold transition-colors cursor-pointer ${
+                      dmScope === tab.id
+                        ? tab.id === 'discord'
+                          ? 'bg-[#5865F2] text-white'
+                          : tab.id === 'builtin'
+                            ? 'bg-cyan-600 text-white'
+                            : 'bg-[var(--bg-item-active)] text-[var(--text-header)]'
+                        : 'bg-[var(--bg-servers)] text-[var(--text-muted)] hover:text-[var(--text-normal)]'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
               <div className="space-y-0.5">
-                {filteredConversations.map(conv => {
+                {filteredConversations
+                  .filter(conv =>
+                    dmScope === 'all'
+                      ? true
+                      : dmScope === 'discord'
+                        ? isDiscordRoom(conv)
+                        : !isDiscordRoom(conv)
+                  )
+                  .map(conv => {
                   const isActive = activeRoomId === conv.id;
                   const isDiscord = isDiscordRoom(conv);
 

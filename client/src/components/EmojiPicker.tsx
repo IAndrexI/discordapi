@@ -58,9 +58,10 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({
   const [gifs, setGifs] = useState<GifItem[]>([]);
 
   useEffect(() => {
+    const customBase = (localStorage.getItem('protutech_custom_server_url') || '').replace(/\/+$/, '');
+    const base = customBase || (window.location.protocol === 'file:' ? 'http://127.0.0.1:4175' : '');
     if (pickerTab === 'custom') {
       const token = localStorage.getItem('protutech_discord_token') || '';
-      const base = window.location.protocol === 'file:' ? 'http://127.0.0.1:4175' : '';
       fetch(`${base}/api/discord/emojis`, {
         headers: token ? { 'X-Discord-Token': token } : undefined,
       })
@@ -70,7 +71,6 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({
         })
         .catch(() => setCustomEmojis(BUILTIN_CUSTOM_EMOJIS));
     } else if (pickerTab === 'gifs') {
-      const base = window.location.protocol === 'file:' ? 'http://127.0.0.1:4175' : '';
       fetch(`${base}/api/gifs/search?q=${encodeURIComponent(query)}`)
         .then(r => (r.ok ? r.json() : null))
         .then((d: { gifs?: GifItem[] } | null) => {

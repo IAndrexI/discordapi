@@ -282,7 +282,50 @@ export class KrispAudioProcessor {
 
   private denoiseEngine: { setEnabled(enabled: boolean): void; destroy(): Promise<void> } | null = null;
   private neuralEngineActive = false;
+  private sileroVad: { destroy(): Promise<void> | void; pause(): Promise<void> | void; start(): Promise<void> | void } | null = null;
+  private sileroVadActive = false;
+  private sileroSpeechDetected = false;
+  private sileroLastSpeechAt = 0;
   private attachSeq = 0;
+
+  private async initSileroVad(stream: MediaStream, seq: number): Promise<void> {
+    if (!stream || stream.getAudioTracks().length === 0) return;
+    try {
+      const vadMod = await import('@ricky0123/vad-web');
+      if (seq !== this.attachSeq) return;
+      const vad = await vadMod.MicVAD.new({
+        getStream: async () => stream.clone(),
+        pauseStream: async (s: MediaStream) => {
+          s.getTracks().forEach(t => t.stop());
+        },
+        resumeStream: async () => stream.clone(),
+        positiveSpeechThreshold: 0.65,
+        negativeSpeechThreshold: 0.4,
+        redemptionMs: 260,
+        preSpeechPadMs: 80,
+        onSpeechStart: () => {
+          this.sileroSpeechDetected = true;
+          this.sileroLastSpeechAt = performance.now();
+        },
+        onSpeechEnd: () => {
+          this.sileroSpeechDetected = false;
+          this.sileroLastSpeechAt = performance.now();
+        },
+        onVADMisfire: () => {
+          this.sileroSpeechDetected = false;
+        },
+      });
+      if (seq !== this.attachSeq) {
+        await vad.destroy();
+        return;
+      }
+      await vad.start();
+      this.sileroVad = vad;
+      this.sileroVadActive = true;
+    } catch {
+      this.sileroVadActive = false;
+    }
+  }
 
   private async initDeepFilterNet(stream: MediaStream, seq: number): Promise<void> {
     const audioTrack = stream.getAudioTracks()[0];
@@ -344,12 +387,24 @@ export class KrispAudioProcessor {
     // Immediately attach raw stream for zero startup latency
     this.sourceNode = this.ctx.createMediaStreamSource(stream);
     this.sourceNode.connect(this.inputBus);
-    // Lazily upgrade input stream through DeepFilterNet 3 (WASM AudioWorklet) to kill finger snaps & clicks
+    // Lazily upgrade input stream through DeepFilterNet 3 (WASM) + Silero VAD (Neural Voice Detector)
     void this.initDeepFilterNet(stream, seq);
+    void this.initSileroVad(stream, seq);
   }
 
   public detachInputStream(): void {
     this.attachSeq += 1;
+    if (this.sileroVad) {
+      const prevVad = this.sileroVad;
+      this.sileroVad = null;
+      this.sileroVadActive = false;
+      this.sileroSpeechDetected = false;
+      try {
+        void Promise.resolve(prevVad.destroy()).catch(() => {});
+      } catch {
+        // Ignore
+      }
+    }
     if (this.denoiseEngine) {
       const prev = this.denoiseEngine;
       this.denoiseEngine = null;
@@ -563,12 +618,21 @@ export class KrispAudioProcessor {
         }
       }
 
-      // When DeepFilterNet 3 WASM is active, let the neural network handle all noise/snap/click removal cleanly
-      // without chopping speech starts/ends with an aggressive hard gate (just like Discord Krisp, but full-band 48kHz!).
-      if (this.mode === 'krisp' && this.neuralEngineActive) {
+      // A1: DeepFilterNet 3 + Silero VAD Neural Speech Gate
+      // DeepFilterNet 3 cleans speech at full 48kHz while Silero VAD mutes non-speech (keyboard/mouse clicks, snaps)
+      if (this.mode === 'krisp' && (this.neuralEngineActive || this.sileroVadActive)) {
         if (cancellingSpeakerBleed) {
           this.gateOpen = false;
-          this.gateGain.gain.setTargetAtTime(0.05, nowAudio, 0.02);
+          this.gateGain.gain.setTargetAtTime(0.002, nowAudio, 0.015);
+        } else if (this.sileroVadActive) {
+          const speechActive =
+            this.sileroSpeechDetected || nowMs - this.sileroLastSpeechAt < 280;
+          this.gateOpen = speechActive;
+          this.gateGain.gain.setTargetAtTime(
+            speechActive ? 1.0 : 0.0005, // -66 dB dead-silent on keyboard/mouse clicks when not speaking!
+            nowAudio,
+            speechActive ? 0.004 : 0.045
+          );
         } else {
           this.gateOpen = inputDb >= this.thresholdDb - 8;
           this.gateGain.gain.setTargetAtTime(1.0, nowAudio, 0.01);

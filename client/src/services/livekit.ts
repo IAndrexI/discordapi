@@ -494,10 +494,14 @@ class LiveKitVoiceService {
           autoGainControl: false,
         } as MediaTrackConstraints,
       });
-      // Immediately drop the dummy video track so zero GPU/video capture overhead is used
-      displayStream.getVideoTracks().forEach(t => t.stop());
+      // Disable (do NOT .stop()) the dummy video track: on Windows Chromium/Electron WASAPI loopback,
+      // stopping the video track kills the loopback audio track!
+      displayStream.getVideoTracks().forEach(t => {
+        t.enabled = false;
+      });
       const audioTracks = displayStream.getAudioTracks();
       if (audioTracks.length === 0) {
+        displayStream.getTracks().forEach(t => t.stop());
         return { ok: false, error: 'No system speaker audio track was shared. Enable "Share system audio" and retry.' };
       }
 
@@ -505,8 +509,10 @@ class LiveKitVoiceService {
       if (this.systemRefStream) {
         this.systemRefStream.getTracks().forEach(t => t.stop());
       }
-      this.systemRefStream = audioOnlyStream;
+      // Keep reference to full displayStream so video track stays paused (not stopped) until disabled
+      this.systemRefStream = displayStream;
       audioTracks[0].onended = () => {
+        this.systemRefStream?.getTracks().forEach(t => t.stop());
         this.systemRefStream = null;
         this.krispProcessor?.detachSystemReferenceStream();
         this.notify();
@@ -516,7 +522,10 @@ class LiveKitVoiceService {
         const AudioCtx =
           window.AudioContext ||
           (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        if (AudioCtx) this.audioContext = new AudioCtx();
+        if (AudioCtx) this.audioContext = new AudioCtx({ sampleRate: 48000 });
+      }
+      if (this.audioContext && this.audioContext.state === 'suspended') {
+        await this.audioContext.resume().catch(() => {});
       }
       if (this.audioContext && !this.krispProcessor) {
         this.krispProcessor = new KrispAudioProcessor(
