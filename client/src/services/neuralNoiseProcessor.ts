@@ -112,13 +112,14 @@ class NeuralAecWorklet extends AudioWorkletProcessor {
       }
 
       const err = micIn[i] - y;
-      out[i] = Math.max(-1, Math.min(1, err));
+      // Soft-clip safety so NLMS can never emit a loud peak/burst
+      out[i] = Math.tanh(err);
 
       if (refPower > 1e-7) {
         const gain = (step * err) / norm;
         idx = ptr;
         for (let k = 0; k < N; k++) {
-          w[k] = Math.max(-1.5, Math.min(1.5, w[k] + gain * h[idx]));
+          w[k] = Math.max(-0.5, Math.min(0.5, w[k] + gain * h[idx]));
           idx = idx === 0 ? N - 1 : idx - 1;
         }
       }
@@ -147,9 +148,11 @@ export class NeuralNoiseProcessor {
   private rawAnalyser: AnalyserNode;
   private preAnalyser: AnalyserNode;
   private vadGain: GainNode;
+  private peakLimiter: DynamicsCompressorNode;
   private postAnalyser: AnalyserNode;
   private refAnalyser: AnalyserNode;
   private destination: MediaStreamAudioDestinationNode;
+  private aecSpliced = false;
 
   private rawInputStream: MediaStream | null = null;
   private rawMeterSource: MediaStreamAudioSourceNode | null = null;
@@ -235,19 +238,52 @@ export class NeuralNoiseProcessor {
     this.vadGain = ctx.createGain();
     this.vadGain.gain.value = 1.0;
 
+    // Transparent brickwall safety peak limiter: untouched below -3 dB, stops loud audio peaks/pops/feedback bursts!
+    this.peakLimiter = ctx.createDynamicsCompressor();
+    this.peakLimiter.threshold.value = -3;
+    this.peakLimiter.knee.value = 3;
+    this.peakLimiter.ratio.value = 20;
+    this.peakLimiter.attack.value = 0.001;
+    this.peakLimiter.release.value = 0.08;
+
     this.postAnalyser = ctx.createAnalyser();
     this.postAnalyser.fftSize = 256;
     this.postBuf = new Float32Array(new ArrayBuffer(this.postAnalyser.fftSize * 4));
 
     this.destination = ctx.createMediaStreamDestination();
 
+    // Direct clean path by default (AEC is ONLY spliced in when Speaker Mode is actively enabled!)
     this.inputBus.connect(this.preAnalyser);
     this.preAnalyser.connect(this.vadGain);
-    this.vadGain.connect(this.postAnalyser);
+    this.vadGain.connect(this.peakLimiter);
+    this.peakLimiter.connect(this.postAnalyser);
     this.postAnalyser.connect(this.destination);
 
     this.startMeterLoop();
     void this.initAecWorklet();
+  }
+
+  private spliceAec(enable: boolean): void {
+    if (!this.aecNode) return;
+    if (enable && !this.aecSpliced) {
+      try {
+        this.inputBus.disconnect(this.preAnalyser);
+      } catch {
+        // Ignore
+      }
+      this.inputBus.connect(this.aecNode, 0, 0);
+      this.aecNode.connect(this.preAnalyser, 0, 0);
+      this.aecSpliced = true;
+    } else if (!enable && this.aecSpliced) {
+      try {
+        this.inputBus.disconnect(this.aecNode);
+        this.aecNode.disconnect(this.preAnalyser);
+      } catch {
+        // Ignore
+      }
+      this.inputBus.connect(this.preAnalyser);
+      this.aecSpliced = false;
+    }
   }
 
   private async initAecWorklet(): Promise<void> {
@@ -266,16 +302,9 @@ export class NeuralNoiseProcessor {
       });
       this.aecNode = aec;
 
-      try {
-        this.inputBus.disconnect(this.preAnalyser);
-      } catch {
-        // Ignore
-      }
-      this.inputBus.connect(aec, 0, 0);
-      aec.connect(this.preAnalyser, 0, 0);
-
-      if (this.refSourceNode) {
+      if (this.refSourceNode && this.speakerCancellationActive) {
         this.refSourceNode.connect(aec, 0, 1);
+        this.spliceAec(true);
       }
       this.syncAecParams();
     } catch {
@@ -538,6 +567,7 @@ export class NeuralNoiseProcessor {
     this.refSourceNode.connect(this.refAnalyser);
     if (this.aecNode) {
       this.refSourceNode.connect(this.aecNode, 0, 1);
+      this.spliceAec(true);
     }
     this.speakerCancellationActive = true;
     this.stats.speakerCancellationActive = true;
@@ -545,6 +575,8 @@ export class NeuralNoiseProcessor {
   }
 
   public detachSystemReferenceStream(): void {
+    // Immediately unsplice AEC worklet when Speaker Mode is turned OFF so zero static/peak noise can occur
+    this.spliceAec(false);
     if (this.refSourceNode) {
       try {
         this.refSourceNode.disconnect();
@@ -705,6 +737,7 @@ export class NeuralNoiseProcessor {
       this.refAnalyser.disconnect();
       this.preAnalyser.disconnect();
       this.vadGain.disconnect();
+      this.peakLimiter.disconnect();
       this.postAnalyser.disconnect();
       this.destination.disconnect();
     } catch {
