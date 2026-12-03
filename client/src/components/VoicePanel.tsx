@@ -93,7 +93,7 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({
   const [isStudio, setIsStudio] = useState(livekit.isStudioAudio);
   const [isGamingMode, setIsGamingMode] = useState(livekit.isLowResourceGamingMode);
   const [micLoopback, setMicLoopback] = useState(() => livekit.isMicLoopbackEnabled());
-  const [krispMode, setKrispMode] = useState(() => livekit.getNoiseSuppressionMode());
+  const [noiseMode, setNoiseMode] = useState(() => livekit.getNoiseSuppressionMode());
   const [audioLevel, setAudioLevel] = useState(() => livekit.getAudioLevel());
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [proxySession, setProxySession] = useState(() => voiceProxy.getSession());
@@ -393,24 +393,29 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({
         </div>
         <button
           type="button"
-          data-testid="voicepanel-krisp-btn"
-          aria-label={`Noise Suppression: ${krispMode}`}
-          aria-pressed={krispMode === 'krisp'}
+          data-testid="voicepanel-noise-btn"
+          aria-label={`AI Noise Suppression: ${noiseMode}`}
+          aria-pressed={noiseMode !== 'none'}
           onClick={() => {
-            const next = krispMode === 'krisp' ? 'standard' : krispMode === 'standard' ? 'none' : 'krisp';
+            const next =
+              noiseMode === 'deepfilternet3'
+                ? 'gtcrn'
+                : noiseMode === 'gtcrn'
+                  ? 'none'
+                  : 'deepfilternet3';
             livekit.setNoiseSuppressionMode(next);
-            setKrispMode(next);
+            setNoiseMode(next);
           }}
-          title={`Noise Suppression: ${krispMode.toUpperCase()} (click to cycle)`}
+          title={`Noise Engine: ${noiseMode === 'deepfilternet3' ? 'DeepFilterNet 3 + Silero VAD' : noiseMode === 'gtcrn' ? 'GTCRN (<1% CPU)' : 'Off'} (click to switch)`}
           className={`px-1.5 py-0.5 rounded text-[10px] font-semibold flex items-center gap-1 transition-colors cursor-pointer flex-shrink-0 border ${
-            krispMode === 'krisp'
+            noiseMode === 'deepfilternet3'
               ? 'bg-[var(--discord-blurple)]/20 text-[var(--accent-cyan)] border-[var(--discord-blurple)]/45'
-              : krispMode === 'standard'
-                ? 'bg-[var(--bg-card)] text-[var(--text-header)] border-[var(--border-subtle)]'
+              : noiseMode === 'gtcrn'
+                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/45'
                 : 'bg-[var(--bg-card)] text-[var(--text-muted)] border-[var(--border-subtle)] opacity-70'
           }`}
         >
-          <span>{krispMode === 'krisp' ? 'Krisp' : krispMode === 'standard' ? 'Std' : 'NS Off'}</span>
+          <span>{noiseMode === 'deepfilternet3' ? 'DF3+VAD' : noiseMode === 'gtcrn' ? 'GTCRN' : 'NS Off'}</span>
         </button>
         <button
           type="button"

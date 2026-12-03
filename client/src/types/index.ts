@@ -386,7 +386,7 @@ export interface DiscordSyncedSettings {
   developerMode: boolean;
   animateEmoji: boolean;
   gifAutoPlay: boolean;
-  noiseSuppression: 'krisp' | 'standard' | 'none';
+  noiseSuppression: 'deepfilternet3' | 'gtcrn' | 'none';
   echoCancellation: boolean;
   automaticGainControl: boolean;
   inputVolume: number;

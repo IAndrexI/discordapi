@@ -646,19 +646,29 @@ export const TeamSpeakLayout: React.FC<TeamSpeakLayoutProps> = ({
 
           <button
           type="button"
-          data-testid="ts6-krisp-btn"
+          data-testid="ts-noise-btn"
           onClick={() => {
             const cur = livekit.getNoiseSuppressionMode();
-            livekit.setNoiseSuppressionMode(cur === 'krisp' ? 'none' : 'krisp');
+            const next =
+              cur === 'deepfilternet3' ? 'gtcrn' : cur === 'gtcrn' ? 'none' : 'deepfilternet3';
+            livekit.setNoiseSuppressionMode(next);
           }}
-          title="Toggle Krisp AI Noise Suppression"
+          title="Switch AI Noise Suppression (DeepFilterNet 3 + Silero VAD / GTCRN / Off)"
           className={`px-2 py-1 rounded text-[11px] font-medium flex items-center gap-1 cursor-pointer transition-colors border ${
-            livekit.getNoiseSuppressionMode() === 'krisp'
+            livekit.getNoiseSuppressionMode() === 'deepfilternet3'
               ? 'bg-[var(--discord-blurple)]/20 text-[var(--accent-cyan)] border-[var(--discord-blurple)]/40'
-              : 'bg-[var(--bg-card)] text-[var(--text-muted)] border-[var(--border-subtle)]'
+              : livekit.getNoiseSuppressionMode() === 'gtcrn'
+                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                : 'bg-[var(--bg-card)] text-[var(--text-muted)] border-[var(--border-subtle)]'
           }`}
         >
-          <span>{livekit.getNoiseSuppressionMode() === 'krisp' ? 'Krisp' : 'NS Off'}</span>
+          <span>
+            {livekit.getNoiseSuppressionMode() === 'deepfilternet3'
+              ? 'DF3+VAD'
+              : livekit.getNoiseSuppressionMode() === 'gtcrn'
+                ? 'GTCRN'
+                : 'NS Off'}
+          </span>
         </button>
 
         {/* Soundboard */}

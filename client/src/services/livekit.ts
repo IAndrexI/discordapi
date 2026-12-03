@@ -13,7 +13,11 @@ import type { VoiceParticipant, WebcamBackgroundConfig } from '../types';
 import { vencord } from './vencord';
 import { webcamBackground } from './webcamBackground';
 import { desktopBridge } from './desktopBridge';
-import { KrispAudioProcessor, type KrispStats, type VoiceIsolationLevel } from './krispProcessor';
+import {
+  NeuralNoiseProcessor,
+  type NeuralNoiseStats,
+  type VoiceIsolationLevel,
+} from './neuralNoiseProcessor';
 import { discordSettingsSync, type NoiseSuppressionMode } from './discordSettingsSync';
 
 export type VoiceStateCallback = (participants: VoiceParticipant[], rtcPing: number) => void;
@@ -35,7 +39,7 @@ const VOICE_BROADCAST_CHANNEL = 'protutech_voice_room_v2';
 const STORAGE_KEY_LOOPBACK_VOLUME = 'protutech_loopback_volume';
 const STORAGE_KEY_INPUT_DEVICE = 'protutech_audio_input_device';
 const STORAGE_KEY_OUTPUT_DEVICE = 'protutech_audio_output_device';
-const STORAGE_KEY_KRISP_THRESHOLD = 'protutech_krisp_threshold_db';
+const STORAGE_KEY_NOISE_THRESHOLD = 'protutech_noise_threshold_db';
 
 const SCREEN_QUALITY_MAP: Record<
   ScreenShareQuality,
@@ -199,12 +203,12 @@ class LiveKitVoiceService {
   private analyser: AnalyserNode | null = null;
   private loopbackGainNode: GainNode | null = null;
   private localMediaSourceNode: MediaStreamAudioSourceNode | null = null;
-  private krispProcessor: KrispAudioProcessor | null = null;
-  private noiseSuppressionMode: NoiseSuppressionMode = 'krisp';
-  private krispThresholdDb: number = -36;
-  private krispIsolationLevel: VoiceIsolationLevel = 'voice-only';
+  private noiseProcessor: NeuralNoiseProcessor | null = null;
+  private noiseSuppressionMode: NoiseSuppressionMode = 'deepfilternet3';
+  private noiseThresholdDb: number = -36;
+  private noiseIsolationLevel: VoiceIsolationLevel = 'voice-only';
   private systemRefStream: MediaStream | null = null;
-  private krispListeners: Set<(stats: KrispStats) => void> = new Set();
+  private noiseListeners: Set<(stats: NeuralNoiseStats) => void> = new Set();
   private localAudioStream: MediaStream | null = null;
   private localAudioTrack: MediaStreamTrack | null = null;
   private fallbackOscillator: OscillatorNode | null = null;
@@ -252,11 +256,11 @@ class LiveKitVoiceService {
         if (savedIn) this.selectedInputDeviceId = savedIn;
         const savedOut = localStorage.getItem(STORAGE_KEY_OUTPUT_DEVICE);
         if (savedOut) this.selectedOutputDeviceId = savedOut;
-        const savedThresh = localStorage.getItem(STORAGE_KEY_KRISP_THRESHOLD);
+        const savedThresh = localStorage.getItem(STORAGE_KEY_NOISE_THRESHOLD);
         if (savedThresh !== null) {
           const parsedT = Number(savedThresh);
           if (Number.isFinite(parsedT)) {
-            this.krispThresholdDb = Math.max(-60, Math.min(-18, Math.round(parsedT)));
+            this.noiseThresholdDb = Math.max(-60, Math.min(-18, Math.round(parsedT)));
           }
         }
         const synced = discordSettingsSync.getSettings();
@@ -408,57 +412,54 @@ class LiveKitVoiceService {
 
   public setNoiseSuppressionMode(mode: NoiseSuppressionMode): void {
     this.noiseSuppressionMode = mode;
-    if (this.krispProcessor) {
-      this.krispProcessor.setMode(mode);
-      const stats = this.krispProcessor.getStats();
-      this.krispListeners.forEach((cb) => cb(stats));
+    if (this.noiseProcessor) {
+      this.noiseProcessor.setMode(mode);
+      const stats = this.noiseProcessor.getStats();
+      this.noiseListeners.forEach((cb) => cb(stats));
     }
     if (this.localAudioTrack && typeof this.localAudioTrack.applyConstraints === 'function') {
-      // Only enable Chromium built-in NS in 'standard' mode so Krisp (DeepFilterNet 3) never double-filters
-      void this.localAudioTrack
-        .applyConstraints({ noiseSuppression: mode === 'standard' })
-        .catch(() => {});
+      void this.localAudioTrack.applyConstraints({ noiseSuppression: false }).catch(() => {});
     }
     void discordSettingsSync.updateSetting('noiseSuppression', mode).catch(() => {});
     this.notify();
   }
 
-  public getKrispThresholdDb(): number {
-    return this.krispThresholdDb;
+  public getNoiseThresholdDb(): number {
+    return this.noiseThresholdDb;
   }
 
-  public setKrispThresholdDb(db: number): void {
+  public setNoiseThresholdDb(db: number): void {
     const clamped = Math.max(-60, Math.min(-18, Math.round(Number(db) || -36)));
-    this.krispThresholdDb = clamped;
+    this.noiseThresholdDb = clamped;
     if (typeof localStorage !== 'undefined') {
       try {
-        localStorage.setItem(STORAGE_KEY_KRISP_THRESHOLD, String(clamped));
+        localStorage.setItem(STORAGE_KEY_NOISE_THRESHOLD, String(clamped));
       } catch {
         // Ignore storage errors
       }
     }
-    if (this.krispProcessor) {
-      this.krispProcessor.setThresholdDb(clamped);
+    if (this.noiseProcessor) {
+      this.noiseProcessor.setThresholdDb(clamped);
     }
     this.notify();
   }
 
-  public getKrispIsolationLevel(): VoiceIsolationLevel {
-    return this.krispIsolationLevel;
+  public getVoiceIsolationLevel(): VoiceIsolationLevel {
+    return this.noiseIsolationLevel;
   }
 
-  public setKrispIsolationLevel(level: VoiceIsolationLevel): void {
-    this.krispIsolationLevel = level;
+  public setVoiceIsolationLevel(level: VoiceIsolationLevel): void {
+    this.noiseIsolationLevel = level;
     if (typeof localStorage !== 'undefined') {
       try {
-        localStorage.setItem('protutech_krisp_isolation', level);
+        localStorage.setItem('protutech_noise_isolation', level);
       } catch {
         // Ignore
       }
     }
-    if (this.krispProcessor) {
-      this.krispProcessor.setVoiceIsolationLevel(level);
-      this.krispListeners.forEach((cb) => cb(this.krispProcessor!.getStats()));
+    if (this.noiseProcessor) {
+      this.noiseProcessor.setVoiceIsolationLevel(level);
+      this.noiseListeners.forEach((cb) => cb(this.noiseProcessor!.getStats()));
     }
     this.notify();
   }
@@ -473,9 +474,9 @@ class LiveKitVoiceService {
         this.systemRefStream.getTracks().forEach(t => t.stop());
         this.systemRefStream = null;
       }
-      this.krispProcessor?.detachSystemReferenceStream();
-      if (this.krispProcessor) {
-        this.krispListeners.forEach((cb) => cb(this.krispProcessor!.getStats()));
+      this.noiseProcessor?.detachSystemReferenceStream();
+      if (this.noiseProcessor) {
+        this.noiseListeners.forEach((cb) => cb(this.noiseProcessor!.getStats()));
       }
       this.notify();
       return { ok: true };
@@ -494,8 +495,6 @@ class LiveKitVoiceService {
           autoGainControl: false,
         } as MediaTrackConstraints,
       });
-      // Disable (do NOT .stop()) the dummy video track: on Windows Chromium/Electron WASAPI loopback,
-      // stopping the video track kills the loopback audio track!
       displayStream.getVideoTracks().forEach(t => {
         t.enabled = false;
       });
@@ -509,12 +508,11 @@ class LiveKitVoiceService {
       if (this.systemRefStream) {
         this.systemRefStream.getTracks().forEach(t => t.stop());
       }
-      // Keep reference to full displayStream so video track stays paused (not stopped) until disabled
       this.systemRefStream = displayStream;
       audioTracks[0].onended = () => {
         this.systemRefStream?.getTracks().forEach(t => t.stop());
         this.systemRefStream = null;
-        this.krispProcessor?.detachSystemReferenceStream();
+        this.noiseProcessor?.detachSystemReferenceStream();
         this.notify();
       };
 
@@ -527,17 +525,17 @@ class LiveKitVoiceService {
       if (this.audioContext && this.audioContext.state === 'suspended') {
         await this.audioContext.resume().catch(() => {});
       }
-      if (this.audioContext && !this.krispProcessor) {
-        this.krispProcessor = new KrispAudioProcessor(
+      if (this.audioContext && !this.noiseProcessor) {
+        this.noiseProcessor = new NeuralNoiseProcessor(
           this.audioContext,
           this.noiseSuppressionMode,
-          this.krispThresholdDb,
-          this.krispIsolationLevel
+          this.noiseThresholdDb,
+          this.noiseIsolationLevel
         );
       }
-      this.krispProcessor?.attachSystemReferenceStream(audioOnlyStream);
-      if (this.krispProcessor) {
-        this.krispListeners.forEach((cb) => cb(this.krispProcessor!.getStats()));
+      this.noiseProcessor?.attachSystemReferenceStream(audioOnlyStream);
+      if (this.noiseProcessor) {
+        this.noiseListeners.forEach((cb) => cb(this.noiseProcessor!.getStats()));
       }
       this.notify();
       return { ok: true };
@@ -549,9 +547,9 @@ class LiveKitVoiceService {
     }
   }
 
-  public getKrispStats(): KrispStats {
-    if (this.krispProcessor) {
-      return this.krispProcessor.getStats();
+  public getNoiseStats(): NeuralNoiseStats {
+    if (this.noiseProcessor) {
+      return this.noiseProcessor.getStats();
     }
     return {
       inputDb: -90,
@@ -559,21 +557,23 @@ class LiveKitVoiceService {
       reductionDb: 0,
       gateOpen: false,
       mode: this.noiseSuppressionMode,
-      thresholdDb: this.krispThresholdDb,
+      thresholdDb: this.noiseThresholdDb,
       speakerRefDb: -90,
       speakerCancellationActive: this.isSpeakerCancellationActive(),
       echoCancelledDb: 0,
       voiceConfidence: 0,
       cancellingSpeakerBleed: false,
-      isolationLevel: this.krispIsolationLevel,
+      isolationLevel: this.noiseIsolationLevel,
+      activeEngine: 'none',
+      sileroVadActive: false,
     };
   }
 
-  public subscribeKrisp(cb: (stats: KrispStats) => void): () => void {
-    this.krispListeners.add(cb);
-    cb(this.getKrispStats());
+  public subscribeNoise(cb: (stats: NeuralNoiseStats) => void): () => void {
+    this.noiseListeners.add(cb);
+    cb(this.getNoiseStats());
     return () => {
-      this.krispListeners.delete(cb);
+      this.noiseListeners.delete(cb);
     };
   }
 
@@ -1034,8 +1034,8 @@ class LiveKitVoiceService {
     const targetId = deviceId ?? this.selectedInputDeviceId;
     const baseAudio: MediaTrackConstraints & { latency?: number } = {
       echoCancellation: true,
-      // Disable Chromium's muddy NS when Krisp (DeepFilterNet 3) is active to avoid double-suppression artifacts
-      noiseSuppression: this.noiseSuppressionMode === 'standard',
+      // Always disable Chromium built-in NS so ONLY our selected open-source AI engine runs
+      noiseSuppression: false,
       autoGainControl: true,
       sampleRate: 48000,
       latency: 0.01,
@@ -1070,9 +1070,9 @@ class LiveKitVoiceService {
   }
 
   private disconnectCurrentAudioSource(): void {
-    if (this.krispProcessor) {
-      this.krispProcessor.destroy();
-      this.krispProcessor = null;
+    if (this.noiseProcessor) {
+      this.noiseProcessor.destroy();
+      this.noiseProcessor = null;
     }
     if (this.localMediaSourceNode) {
       try {
@@ -1115,14 +1115,15 @@ class LiveKitVoiceService {
 
     if (micStream && micStream.getAudioTracks().length > 0) {
       this.localAudioStream = micStream;
-      const processor = new KrispAudioProcessor(
+      const processor = new NeuralNoiseProcessor(
         ctx,
         this.noiseSuppressionMode,
-        this.krispThresholdDb
+        this.noiseThresholdDb,
+        this.noiseIsolationLevel
       );
       processor.attachInputStream(micStream);
       processor.getOutputNode().connect(analyser);
-      this.krispProcessor = processor;
+      this.noiseProcessor = processor;
 
       const processedTrack = processor.getProcessedStream().getAudioTracks()[0] || null;
       this.localAudioTrack = processedTrack || micStream.getAudioTracks()[0];
@@ -1249,9 +1250,9 @@ class LiveKitVoiceService {
 
         const speakingNow = this.audioLevel > 8;
         this.notifyAudioLevel(speakingNow);
-        if (this.krispProcessor && this.krispListeners.size > 0) {
-          const stats = this.krispProcessor.getStats();
-          this.krispListeners.forEach((cb) => cb(stats));
+        if (this.noiseProcessor && this.noiseListeners.size > 0) {
+          const stats = this.noiseProcessor.getStats();
+          this.noiseListeners.forEach((cb) => cb(stats));
         }
 
         const local = this.participants.get(this.localIdentity);
@@ -1655,7 +1656,7 @@ class LiveKitVoiceService {
         audioCaptureDefaults: {
           autoGainControl: true,
           echoCancellation: true,
-          noiseSuppression: this.noiseSuppressionMode === 'standard',
+          noiseSuppression: false,
           latency: 0.01,
           ...(this.selectedInputDeviceId && this.selectedInputDeviceId !== 'default'
             ? { deviceId: this.selectedInputDeviceId }

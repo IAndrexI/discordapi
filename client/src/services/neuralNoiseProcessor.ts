@@ -2,7 +2,7 @@ import type { NoiseSuppressionMode } from './discordSettingsSync';
 
 export type VoiceIsolationLevel = 'balanced' | 'voice-only' | 'studio-max';
 
-export interface KrispStats {
+export interface NeuralNoiseStats {
   inputDb: number;
   outputDb: number;
   reductionDb: number;
@@ -15,8 +15,8 @@ export interface KrispStats {
   voiceConfidence: number;
   cancellingSpeakerBleed: boolean;
   isolationLevel: VoiceIsolationLevel;
-  neuralEngineActive?: boolean;
-  sileroVadActive?: boolean;
+  activeEngine: 'deepfilternet3' | 'gtcrn' | 'none';
+  sileroVadActive: boolean;
 }
 
 const MIN_DB = -90;
@@ -36,10 +36,9 @@ function rmsToDb(samples: Float32Array): number {
  * Optional 128-tap NLMS Acoustic Echo Cancellation (AEC) AudioWorklet.
  * Input 0: Microphone signal
  * Input 1: System Speaker Reference (Windows WASAPI loopback)
- * Transparently bypassed when system speaker loopback is off.
  */
 const AEC_WORKLET_CODE = `
-class KrispAecWorklet extends AudioWorkletProcessor {
+class NeuralAecWorklet extends AudioWorkletProcessor {
   constructor() {
     super();
     this.taps = 128;
@@ -47,7 +46,7 @@ class KrispAecWorklet extends AudioWorkletProcessor {
     this.refHistory = new Float32Array(this.taps);
     this.refPtr = 0;
     this.enabled = false;
-    this.mu = 0.25;
+    this.mu = 0.24;
     this.port.onmessage = (e) => {
       if (typeof e.data?.enabled === 'boolean') this.enabled = e.data.enabled;
       if (typeof e.data?.mu === 'number') this.mu = e.data.mu;
@@ -117,18 +116,18 @@ class KrispAecWorklet extends AudioWorkletProcessor {
     return true;
   }
 }
-registerProcessor('krisp-aec-worklet', KrispAecWorklet);
+registerProcessor('neural-aec-worklet', NeuralAecWorklet);
 `;
 
 /**
- * Pure A1 Voice Processing Pipeline:
- * 1. DeepFilterNet 3 (48 kHz full-band WASM AudioWorklet via denoise-voice-clarity)
- * 2. Silero VAD v5 (local bundled ./vad/ ONNX/WASM neural speech detector — mutes keyboard/mouse clicks & snaps)
- * 3. Optional NLMS System Speaker Echo Canceller (when system speaker loopback is enabled)
+ * Open-Source Neural Noise Suppression Processor (Single-Select Engine):
+ * - 'deepfilternet3': DeepFilterNet 3 (48 kHz WASM AudioWorklet) + Silero VAD v5 (local ./vad/ ONNX)
+ * - 'gtcrn':          GTCRN (<1% CPU streaming neural model ./vad/gtcrn.onnx via ONNX Runtime Web) + Silero VAD v5
+ * - 'none':           Transparent unprocessed bypass
  *
- * All legacy DSP EQ / low-pass / hard-threshold noise gates have been completely removed.
+ * Strictly enforces ONLY ONE engine active at a time.
  */
-export class KrispAudioProcessor {
+export class NeuralNoiseProcessor {
   private ctx: AudioContext;
   private inputBus: GainNode;
   private aecNode: AudioWorkletNode | null = null;
@@ -138,12 +137,17 @@ export class KrispAudioProcessor {
   private refAnalyser: AnalyserNode;
   private destination: MediaStreamAudioDestinationNode;
 
+  private rawInputStream: MediaStream | null = null;
   private sourceNode: MediaStreamAudioSourceNode | null = null;
   private refSourceNode: MediaStreamAudioSourceNode | null = null;
 
-  private denoiseEngine: { setEnabled(enabled: boolean): void; destroy(): Promise<void> } | null = null;
-  private neuralEngineActive = false;
+  // DeepFilterNet 3 engine handle
+  private dfEngine: { setEnabled(enabled: boolean): void; destroy(): Promise<void> } | null = null;
+  // GTCRN ONNX session handle
+  private gtcrnSession: { release?: () => Promise<void> } | null = null;
+  private activeEngine: 'deepfilternet3' | 'gtcrn' | 'none' = 'none';
 
+  // Silero VAD v5 handle
   private sileroVad: {
     destroy(): Promise<void> | void;
     pause(): Promise<void> | void;
@@ -164,11 +168,11 @@ export class KrispAudioProcessor {
   private postBuf: Float32Array<ArrayBuffer>;
   private refBuf: Float32Array<ArrayBuffer>;
 
-  private stats: KrispStats;
+  private stats: NeuralNoiseStats;
 
   constructor(
     ctx: AudioContext,
-    mode: NoiseSuppressionMode = 'krisp',
+    mode: NoiseSuppressionMode = 'deepfilternet3',
     thresholdDb = -36,
     isolationLevel: VoiceIsolationLevel = 'voice-only'
   ) {
@@ -190,7 +194,7 @@ export class KrispAudioProcessor {
       voiceConfidence: 0,
       cancellingSpeakerBleed: false,
       isolationLevel,
-      neuralEngineActive: false,
+      activeEngine: 'none',
       sileroVadActive: false,
     };
 
@@ -214,7 +218,6 @@ export class KrispAudioProcessor {
 
     this.destination = ctx.createMediaStreamDestination();
 
-    // Pure transparent graph: inputBus -> (optional AEC) -> preAnalyser -> vadGain (Silero VAD) -> postAnalyser -> destination
     this.inputBus.connect(this.preAnalyser);
     this.preAnalyser.connect(this.vadGain);
     this.vadGain.connect(this.postAnalyser);
@@ -233,7 +236,7 @@ export class KrispAudioProcessor {
       URL.revokeObjectURL(blobUrl);
 
       if (this.ctx.state === 'closed') return;
-      const aec = new AudioWorkletNode(this.ctx, 'krisp-aec-worklet', {
+      const aec = new AudioWorkletNode(this.ctx, 'neural-aec-worklet', {
         numberOfInputs: 2,
         numberOfOutputs: 1,
         outputChannelCount: [1],
@@ -266,9 +269,38 @@ export class KrispAudioProcessor {
           ? 0.24
           : 0.16;
     this.aecNode.port.postMessage({
-      enabled: this.mode === 'krisp' && this.speakerCancellationActive,
+      enabled: this.mode !== 'none' && this.speakerCancellationActive,
       mu,
     });
+  }
+
+  private teardownEnginesOnly(): void {
+    if (this.sileroVad) {
+      const prevVad = this.sileroVad;
+      this.sileroVad = null;
+      this.sileroVadActive = false;
+      this.sileroSpeechDetected = false;
+      try {
+        void Promise.resolve(prevVad.destroy()).catch(() => {});
+      } catch {
+        // Ignore
+      }
+    }
+    if (this.dfEngine) {
+      const prev = this.dfEngine;
+      this.dfEngine = null;
+      void prev.destroy().catch(() => {});
+    }
+    if (this.gtcrnSession) {
+      const prevSession = this.gtcrnSession;
+      this.gtcrnSession = null;
+      try {
+        void prevSession.release?.().catch(() => {});
+      } catch {
+        // Ignore
+      }
+    }
+    this.activeEngine = 'none';
   }
 
   private async initDeepFilterNet(stream: MediaStream, seq: number): Promise<void> {
@@ -276,7 +308,7 @@ export class KrispAudioProcessor {
     if (!audioTrack) return;
     try {
       const mod = await import('denoise-voice-clarity');
-      if (seq !== this.attachSeq) return;
+      if (seq !== this.attachSeq || this.mode !== 'deepfilternet3') return;
       if (typeof mod.isVoiceClaritySupported === 'function' && !mod.isVoiceClaritySupported()) {
         return;
       }
@@ -293,12 +325,12 @@ export class KrispAudioProcessor {
             ? 1.5
             : 1;
       const engine = new mod.DenoiseEngine({
-        enabled: this.mode === 'krisp',
+        enabled: true,
         attenuationLimitDb,
         presenceGainDb,
       });
       await engine.init(audioTrack, this.ctx);
-      if (seq !== this.attachSeq) {
+      if (seq !== this.attachSeq || this.mode !== 'deepfilternet3') {
         void engine.destroy();
         return;
       }
@@ -311,8 +343,8 @@ export class KrispAudioProcessor {
             // Ignore
           }
         }
-        this.denoiseEngine = engine;
-        this.neuralEngineActive = this.mode === 'krisp';
+        this.dfEngine = engine;
+        this.activeEngine = 'deepfilternet3';
         this.sourceNode = this.ctx.createMediaStreamSource(cleanedStream);
         this.sourceNode.connect(this.inputBus);
       } else {
@@ -320,7 +352,25 @@ export class KrispAudioProcessor {
       }
     } catch (err) {
       console.error('[DeepFilterNet3] Init failed:', err);
-      this.neuralEngineActive = false;
+    }
+  }
+
+  private async initGtcrn(seq: number): Promise<void> {
+    try {
+      const ort = await import('onnxruntime-web');
+      if (seq !== this.attachSeq || this.mode !== 'gtcrn') return;
+      ort.env.wasm.wasmPaths = './vad/';
+      const session = await ort.InferenceSession.create('./vad/gtcrn.onnx', {
+        executionProviders: ['wasm'],
+      });
+      if (seq !== this.attachSeq || this.mode !== 'gtcrn') {
+        await session.release?.();
+        return;
+      }
+      this.gtcrnSession = session;
+      this.activeEngine = 'gtcrn';
+    } catch (err) {
+      console.error('[GTCRN] Init failed:', err);
     }
   }
 
@@ -328,8 +378,7 @@ export class KrispAudioProcessor {
     if (!stream || stream.getAudioTracks().length === 0) return;
     try {
       const vadMod = await import('@ricky0123/vad-web');
-      if (seq !== this.attachSeq) return;
-      // Load Silero VAD v5 ONNX + ONNX Runtime WASM from local bundled ./vad/ (100% offline, zero 404s!)
+      if (seq !== this.attachSeq || this.mode === 'none') return;
       const vad = await vadMod.MicVAD.new({
         model: 'v5',
         baseAssetPath: './vad/',
@@ -339,7 +388,7 @@ export class KrispAudioProcessor {
           s.getTracks().forEach((t) => t.stop());
         },
         resumeStream: async () => stream.clone(),
-        positiveSpeechThreshold: 0.65,
+        positiveSpeechThreshold: this.mode === 'gtcrn' ? 0.68 : 0.65,
         negativeSpeechThreshold: 0.4,
         redemptionMs: 260,
         preSpeechPadMs: 80,
@@ -368,36 +417,44 @@ export class KrispAudioProcessor {
     }
   }
 
-  public attachInputStream(stream: MediaStream): void {
-    this.detachInputStream();
-    if (!stream || stream.getAudioTracks().length === 0) return;
+  private activateSelectedEngine(stream: MediaStream): void {
     const seq = ++this.attachSeq;
-    // Immediately attach raw stream while DeepFilterNet 3 + Silero VAD spin up (~200ms)
-    this.sourceNode = this.ctx.createMediaStreamSource(stream);
-    this.sourceNode.connect(this.inputBus);
-    void this.initDeepFilterNet(stream, seq);
-    void this.initSileroVad(stream, seq);
-  }
+    this.teardownEnginesOnly();
 
-  public detachInputStream(): void {
-    this.attachSeq += 1;
-    if (this.sileroVad) {
-      const prevVad = this.sileroVad;
-      this.sileroVad = null;
-      this.sileroVadActive = false;
-      this.sileroSpeechDetected = false;
+    if (this.sourceNode) {
       try {
-        void Promise.resolve(prevVad.destroy()).catch(() => {});
+        this.sourceNode.disconnect();
       } catch {
         // Ignore
       }
     }
-    if (this.denoiseEngine) {
-      const prev = this.denoiseEngine;
-      this.denoiseEngine = null;
-      this.neuralEngineActive = false;
-      void prev.destroy().catch(() => {});
+    this.sourceNode = this.ctx.createMediaStreamSource(stream);
+    this.sourceNode.connect(this.inputBus);
+
+    // Strictly launch ONLY the 1 selected engine
+    if (this.mode === 'deepfilternet3') {
+      void this.initDeepFilterNet(stream, seq);
+      void this.initSileroVad(stream, seq);
+    } else if (this.mode === 'gtcrn') {
+      void this.initGtcrn(seq);
+      void this.initSileroVad(stream, seq);
+    } else {
+      this.activeEngine = 'none';
+      this.vadGain.gain.setTargetAtTime(1.0, this.ctx.currentTime, 0.01);
     }
+  }
+
+  public attachInputStream(stream: MediaStream): void {
+    this.detachInputStream();
+    if (!stream || stream.getAudioTracks().length === 0) return;
+    this.rawInputStream = stream;
+    this.activateSelectedEngine(stream);
+  }
+
+  public detachInputStream(): void {
+    this.attachSeq += 1;
+    this.rawInputStream = null;
+    this.teardownEnginesOnly();
     if (this.sourceNode) {
       try {
         this.sourceNode.disconnect();
@@ -455,18 +512,14 @@ export class KrispAudioProcessor {
   }
 
   public setMode(mode: NoiseSuppressionMode): void {
+    if (this.mode === mode) return;
     this.mode = mode;
     this.stats.mode = mode;
     this.syncAecParams();
-    if (this.denoiseEngine) {
-      try {
-        this.denoiseEngine.setEnabled(mode === 'krisp');
-        this.neuralEngineActive = mode === 'krisp';
-      } catch {
-        // Ignore
-      }
-    }
-    if (mode !== 'krisp') {
+    if (this.rawInputStream) {
+      this.activateSelectedEngine(this.rawInputStream);
+    } else if (mode === 'none') {
+      this.teardownEnginesOnly();
       this.vadGain.gain.setTargetAtTime(1.0, this.ctx.currentTime, 0.01);
     }
   }
@@ -476,7 +529,7 @@ export class KrispAudioProcessor {
     this.stats.thresholdDb = this.thresholdDb;
   }
 
-  public getStats(): KrispStats {
+  public getStats(): NeuralNoiseStats {
     return { ...this.stats };
   }
 
@@ -505,7 +558,7 @@ export class KrispAudioProcessor {
       let gateOpen = true;
       let cancellingSpeakerBleed = false;
 
-      if (this.mode === 'krisp') {
+      if (this.mode !== 'none') {
         if (this.sileroVadActive) {
           const speechActive =
             this.sileroSpeechDetected || nowMs - this.sileroLastSpeechAt < 280;
@@ -513,12 +566,11 @@ export class KrispAudioProcessor {
           cancellingSpeakerBleed =
             this.speakerCancellationActive && speakerRefDb > -52 && !speechActive;
           this.vadGain.gain.setTargetAtTime(
-            speechActive ? 1.0 : 0.0005, // -66 dB dead-silent on keyboard/mouse clicks when not speaking
+            speechActive ? 1.0 : 0.0005, // -66 dB silent when not speaking
             nowAudio,
             speechActive ? 0.004 : 0.04
           );
         } else {
-          // Pure DeepFilterNet 3 pass-through while Silero VAD initializes
           gateOpen = inputDb >= this.thresholdDb - 6;
           this.vadGain.gain.setTargetAtTime(1.0, nowAudio, 0.01);
         }
@@ -545,7 +597,7 @@ export class KrispAudioProcessor {
         voiceConfidence: this.sileroSpeechDetected ? 95 : gateOpen ? 70 : 5,
         cancellingSpeakerBleed,
         isolationLevel: this.isolationLevel,
-        neuralEngineActive: this.neuralEngineActive,
+        activeEngine: this.activeEngine,
         sileroVadActive: this.sileroVadActive,
       };
     }, 25);

@@ -248,9 +248,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [loopbackVolume, setLoopbackVolume] = useState<number>(() => livekit.getLoopbackVolume());
   const [micAudioLevel, setMicAudioLevel] = useState<number>(() => livekit.getAudioLevel());
   const [isMicSpeaking, setIsMicSpeaking] = useState(false);
-  const [krispMode, setKrispMode] = useState<NoiseSuppressionMode>(() => livekit.getNoiseSuppressionMode());
-  const [krispThresholdDb, setKrispThresholdDb] = useState<number>(() => livekit.getKrispThresholdDb());
-  const [krispStats, setKrispStats] = useState(() => livekit.getKrispStats());
+  const [noiseMode, setNoiseMode] = useState<NoiseSuppressionMode>(() => livekit.getNoiseSuppressionMode());
+  const [noiseThresholdDb, setNoiseThresholdDb] = useState<number>(() => livekit.getNoiseThresholdDb());
+  const [noiseStats, setNoiseStats] = useState(() => livekit.getNoiseStats());
   const [autoInputSensitivity, setAutoInputSensitivity] = useState<boolean>(() =>
     livekit.getAutoInputSensitivity()
   );
@@ -597,10 +597,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setMicAudioLevel(lvl);
       setIsMicSpeaking(speaking);
     });
-    const unsubKrisp = livekit.subscribeKrisp(stats => {
-      setKrispStats(stats);
-      setKrispMode(stats.mode);
-      setKrispThresholdDb(stats.thresholdDb);
+    const unsubNoise = livekit.subscribeNoise(stats => {
+      setNoiseStats(stats);
+      setNoiseMode(stats.mode);
+      setNoiseThresholdDb(stats.thresholdDb);
     });
     const unsubLivekit = livekit.subscribe(() => {
       setMicLoopbackEnabled(livekit.isMicLoopbackEnabled());
@@ -616,7 +616,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       unsubZoom();
       unsubSoundboard();
       unsubAudioLevel();
-      unsubKrisp();
+      unsubNoise();
       unsubLivekit();
     };
   }, []);
@@ -3245,59 +3245,71 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
 
-                {/* Krisp AI Noise Suppression */}
+                {/* Open-Source AI Noise Suppression (Single-Select Engine: DeepFilterNet 3 + Silero VAD or GTCRN) */}
                 <div className="p-4 rounded-lg bg-[var(--bg-userpanel)] border border-[var(--border-subtle)] space-y-3">
                   <div className="flex items-center justify-between gap-3 flex-wrap">
                     <div>
                       <div className="flex items-center gap-2">
                         <Sparkles className="w-4 h-4 text-[var(--accent-cyan)]" />
                         <h3 className="text-sm font-bold text-[var(--text-header)]">
-                          Krisp AI Noise Suppression
+                          Open-Source AI Noise Suppression
                         </h3>
                         <span
                           className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
-                            krispMode === 'krisp'
+                            noiseMode === 'deepfilternet3'
                               ? 'bg-[var(--discord-blurple)]/20 text-[var(--accent-cyan)] border border-[var(--discord-blurple)]/40'
-                              : 'bg-[var(--bg-channels)] text-[var(--text-muted)]'
+                              : noiseMode === 'gtcrn'
+                                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                                : 'bg-[var(--bg-channels)] text-[var(--text-muted)]'
                           }`}
                         >
-                          {krispMode === 'krisp' ? 'Krisp Active' : krispMode === 'standard' ? 'Standard' : 'Off'}
+                          {noiseMode === 'deepfilternet3'
+                            ? 'DeepFilterNet 3 + Silero VAD'
+                            : noiseMode === 'gtcrn'
+                              ? 'GTCRN (<1% CPU)'
+                              : 'Off'}
                         </span>
                       </div>
                       <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                        Real-time Web Audio DSP noise gate, rumble filter, and voice isolation.
+                        Select 1 local neural engine (mutually exclusive): full-band 48 kHz DeepFilterNet 3 + Silero VAD, or ultra-light GTCRN ONNX.
                       </p>
                     </div>
                     <div className="flex items-center gap-1 bg-[var(--bg-channels)] p-1 rounded-md border border-[var(--border-subtle)]">
-                      {(['krisp', 'standard', 'none'] as const).map(modeOpt => (
+                      {(
+                        [
+                          { id: 'deepfilternet3', label: 'DeepFilterNet 3 + VAD' },
+                          { id: 'gtcrn', label: 'GTCRN (<1% CPU)' },
+                          { id: 'none', label: 'Off' },
+                        ] as const
+                      ).map(modeOpt => (
                         <button
-                          key={modeOpt}
+                          key={modeOpt.id}
                           type="button"
-                          data-testid={`settings-krisp-mode-${modeOpt}`}
+                          data-testid={`settings-noise-mode-${modeOpt.id}`}
                           onClick={() => {
-                            livekit.setNoiseSuppressionMode(modeOpt);
-                            setKrispMode(modeOpt);
+                            livekit.setNoiseSuppressionMode(modeOpt.id);
+                            setNoiseMode(modeOpt.id);
                           }}
                           className={`px-2.5 py-1 rounded text-xs font-semibold cursor-pointer transition-colors ${
-                            krispMode === modeOpt
+                            noiseMode === modeOpt.id
                               ? 'bg-[var(--discord-blurple)] text-white'
                               : 'text-[var(--text-normal)] hover:text-[var(--text-header)]'
                           }`}
                         >
-                          {modeOpt === 'krisp' ? 'Krisp' : modeOpt === 'standard' ? 'Standard' : 'Off'}
+                          {modeOpt.label}
                         </button>
                       ))}
                     </div>
                   </div>
 
-                  {krispMode !== 'none' && (
+                  {noiseMode !== 'none' && (
                     <div className="space-y-2 pt-2 border-t border-[var(--border-subtle)]">
                       <div className="flex items-center justify-between text-xs">
                         <span className="text-[var(--text-normal)] font-semibold">
-                          Noise Gate Sensitivity
+                          Voice Gate Sensitivity
                         </span>
                         <span className="font-mono text-[var(--accent-cyan)] font-bold">
-                          {krispThresholdDb} dB
+                          {noiseThresholdDb} dB
                         </span>
                       </div>
                       <input
@@ -3305,13 +3317,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         min={-60}
                         max={-18}
                         step={1}
-                        aria-label="Krisp Noise Gate Sensitivity"
-                        data-testid="settings-krisp-threshold-slider"
-                        value={krispThresholdDb}
+                        aria-label="Voice Gate Sensitivity"
+                        data-testid="settings-noise-threshold-slider"
+                        value={noiseThresholdDb}
                         onChange={e => {
                           const nextDb = Number(e.target.value);
-                          setKrispThresholdDb(nextDb);
-                          livekit.setKrispThresholdDb(nextDb);
+                          setNoiseThresholdDb(nextDb);
+                          livekit.setNoiseThresholdDb(nextDb);
                         }}
                         className="w-full accent-[var(--discord-blurple)] cursor-pointer"
                       />
@@ -3319,30 +3331,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <div>
                           <span className="text-[var(--text-muted)] block">Raw Input</span>
                           <span className="font-mono font-bold text-[var(--text-header)]">
-                            {krispStats.inputDb} dB
+                            {noiseStats.inputDb} dB
                           </span>
                         </div>
                         <div>
                           <span className="text-[var(--text-muted)] block">Filtered Output</span>
                           <span className="font-mono font-bold text-[var(--status-online)]">
-                            {krispStats.outputDb} dB
+                            {noiseStats.outputDb} dB
                           </span>
                         </div>
                         <div>
                           <span className="text-[var(--text-muted)] block">Noise Suppressed</span>
                           <span className="font-mono font-bold text-[var(--accent-cyan)]">
-                            -{krispStats.reductionDb} dB {krispStats.gateOpen ? '(Open)' : '(Gated)'}
+                            -{noiseStats.reductionDb} dB {noiseStats.gateOpen ? '(Speaking)' : '(Muted)'}
                           </span>
                         </div>
                       </div>
 
-                      {/* Krisp System Speaker Echo Cancellation (Voice-Only Isolation) */}
+                      {/* System Speaker Echo Cancellation (Voice-Only Isolation) */}
                       <div className="p-3 rounded-lg bg-[var(--bg-channels)] border border-[var(--discord-blurple)]/35 space-y-2.5">
                         <div className="flex items-center justify-between gap-2 flex-wrap">
                           <div>
                             <div className="text-xs font-bold text-[var(--text-header)] flex items-center gap-1.5">
                               <span>System Speaker Cancellation (Voice-Only)</span>
-                              {krispStats.cancellingSpeakerBleed && (
+                              {noiseStats.cancellingSpeakerBleed && (
                                 <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold uppercase">
                                   Cancelling Speakers
                                 </span>
@@ -3356,16 +3368,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             type="button"
                             onClick={() =>
                               void livekit.enableSystemSpeakerCancellation(
-                                !krispStats.speakerCancellationActive
+                                !noiseStats.speakerCancellationActive
                               )
                             }
                             className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
-                              krispStats.speakerCancellationActive
+                              noiseStats.speakerCancellationActive
                                 ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
                                 : 'bg-[var(--discord-blurple)] hover:bg-[var(--discord-blurple-hover)] text-white'
                             }`}
                           >
-                            {krispStats.speakerCancellationActive
+                            {noiseStats.speakerCancellationActive
                               ? 'Speaker AEC Active ✓'
                               : 'Detect & Cancel Speakers'}
                           </button>
@@ -3373,7 +3385,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                         <div className="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-[var(--border-subtle)]">
                           <span className="text-[11px] font-semibold text-[var(--text-muted)]">
-                            Voice Isolation Mode
+                            Voice Isolation Strength
                           </span>
                           <div className="flex items-center gap-1">
                             {(
@@ -3386,9 +3398,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               <button
                                 key={lvl}
                                 type="button"
-                                onClick={() => livekit.setKrispIsolationLevel(lvl)}
+                                onClick={() => livekit.setVoiceIsolationLevel(lvl)}
                                 className={`px-2 py-1 rounded text-[11px] font-semibold cursor-pointer ${
-                                  krispStats.isolationLevel === lvl
+                                  noiseStats.isolationLevel === lvl
                                     ? 'bg-[var(--discord-blurple)] text-white'
                                     : 'bg-[var(--bg-userpanel)] text-[var(--text-normal)] hover:bg-[var(--bg-item-hover)]'
                                 }`}
@@ -3403,19 +3415,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <div>
                             <span className="text-[var(--text-muted)] block">Speaker Audio</span>
                             <span className="font-mono font-bold text-[var(--text-header)]">
-                              {krispStats.speakerCancellationActive ? `${krispStats.speakerRefDb} dB` : 'Off'}
+                              {noiseStats.speakerCancellationActive ? `${noiseStats.speakerRefDb} dB` : 'Off'}
                             </span>
                           </div>
                           <div>
                             <span className="text-[var(--text-muted)] block">Echo Cancelled</span>
                             <span className="font-mono font-bold text-emerald-400">
-                              -{krispStats.echoCancelledDb} dB
+                              -{noiseStats.echoCancelledDb} dB
                             </span>
                           </div>
                           <div>
-                            <span className="text-[var(--text-muted)] block">Voice Confidence</span>
+                            <span className="text-[var(--text-muted)] block">Silero VAD</span>
                             <span className="font-mono font-bold text-cyan-300">
-                              {krispStats.voiceConfidence}%
+                              {noiseStats.sileroVadActive ? `${noiseStats.voiceConfidence}%` : 'Loading...'}
                             </span>
                           </div>
                         </div>
@@ -3464,7 +3476,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
 
                   {(() => {
-                    const liveDb = Math.max(-100, Math.min(0, Math.round(krispStats.inputDb || -100)));
+                    const liveDb = Math.max(-100, Math.min(0, Math.round(noiseStats.inputDb || -100)));
                     const livePercent = Math.max(0, Math.min(100, liveDb + 100));
                     const thresholdPercent = Math.max(0, Math.min(100, inputSensitivityDb + 100));
                     const isTransmitting = autoInputSensitivity
@@ -3742,17 +3754,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <div className="grid grid-cols-3 gap-2">
                       {(
                         [
-                          { id: 'krisp', label: 'Krisp / RNNoise' },
-                          { id: 'standard', label: 'Standard' },
-                          { id: 'none', label: 'None' },
+                          { id: 'deepfilternet3', label: 'DeepFilterNet 3 + Silero VAD' },
+                          { id: 'gtcrn', label: 'GTCRN (<1% CPU)' },
+                          { id: 'none', label: 'Off' },
                         ] as ReadonlyArray<{ id: NoiseSuppressionMode; label: string }>
                       ).map(mode => (
                         <button
                           key={mode.id}
                           type="button"
-                          onClick={() =>
-                            void discordSettingsSync.updateSetting('noiseSuppression', mode.id)
-                          }
+                          onClick={() => {
+                            livekit.setNoiseSuppressionMode(mode.id);
+                            setNoiseMode(mode.id);
+                          }}
                           className={`py-2 px-3 rounded border text-xs font-semibold cursor-pointer transition-colors ${
                             syncSettings.noiseSuppression === mode.id
                               ? 'border-[var(--discord-blurple)] bg-[var(--bg-item-active)] text-[var(--text-header)]'

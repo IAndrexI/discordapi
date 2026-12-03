@@ -2,7 +2,7 @@ import { userProfileService, type UserProfileCustomizations } from './userProfil
 
 export type DiscordPresenceStatus = 'online' | 'idle' | 'dnd' | 'invisible';
 export type DiscordBaseTheme = 'dark' | 'light' | 'midnight';
-export type NoiseSuppressionMode = 'krisp' | 'standard' | 'none';
+export type NoiseSuppressionMode = 'deepfilternet3' | 'gtcrn' | 'none';
 export type SyncDirection = 'app_to_discord' | 'discord_to_app' | null;
 
 export interface SyncedDiscordSettings {
@@ -38,7 +38,7 @@ const DISCORD_TOKEN_KEY = 'protutech_discord_token';
 
 const VALID_STATUSES: ReadonlyArray<DiscordPresenceStatus> = ['online', 'idle', 'dnd', 'invisible'];
 const VALID_THEMES: ReadonlyArray<DiscordBaseTheme> = ['dark', 'light', 'midnight'];
-const VALID_NOISE_MODES: ReadonlyArray<NoiseSuppressionMode> = ['krisp', 'standard', 'none'];
+const VALID_NOISE_MODES: ReadonlyArray<NoiseSuppressionMode> = ['deepfilternet3', 'gtcrn', 'none'];
 
 const PROFILE_SYNC_KEYS: ReadonlyArray<keyof SyncedDiscordSettings> = [
   'status',
@@ -98,7 +98,7 @@ function createDefaultSettings(): SyncedDiscordSettings {
     developerMode: true,
     animateEmoji: true,
     gifAutoPlay: true,
-    noiseSuppression: 'krisp',
+    noiseSuppression: 'deepfilternet3',
     echoCancellation: true,
     automaticGainControl: true,
     inputVolume: 100,
