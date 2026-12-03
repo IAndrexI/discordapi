@@ -30,20 +30,6 @@ interface StreamMeta {
   fps: number;
 }
 
-const SUBJECT_ISOLATION_MASK: React.CSSProperties = {
-  maskImage:
-    'radial-gradient(ellipse 46% 68% at 50% 58%, rgba(0,0,0,1) 44%, rgba(0,0,0,0.88) 60%, rgba(0,0,0,0) 84%)',
-  WebkitMaskImage:
-    'radial-gradient(ellipse 46% 68% at 50% 58%, rgba(0,0,0,1) 44%, rgba(0,0,0,0.88) 60%, rgba(0,0,0,0) 84%)',
-};
-
-const BLUR_SUBJECT_MASK: React.CSSProperties = {
-  maskImage:
-    'radial-gradient(ellipse 52% 72% at 50% 56%, rgba(0,0,0,1) 50%, rgba(0,0,0,0.85) 68%, rgba(0,0,0,0) 92%)',
-  WebkitMaskImage:
-    'radial-gradient(ellipse 52% 72% at 50% 56%, rgba(0,0,0,1) 50%, rgba(0,0,0,0.85) 68%, rgba(0,0,0,0) 92%)',
-};
-
 export const CameraPreviewPanel: React.FC<CameraPreviewPanelProps> = ({
   compact = false,
   autoStart = false,
@@ -146,7 +132,8 @@ export const CameraPreviewPanel: React.FC<CameraPreviewPanelProps> = ({
       setIsStarting(true);
     }
     try {
-      const stream = await webcamBackground.acquireCameraPreviewStream(targetDevice);
+      const rawStream = await webcamBackground.acquireCameraPreviewStream(targetDevice);
+      const stream = webcamBackground.createSegmentedStream(rawStream);
       if (!mountedRef.current || seq !== requestSeqRef.current) {
         stopStreamTracks(stream);
         return;
@@ -295,7 +282,6 @@ export const CameraPreviewPanel: React.FC<CameraPreviewPanelProps> = ({
     onTurnOnCamera();
   };
 
-  const activeBgUrl = webcamBackground.resolveBackgroundUrl(config);
   const activeBgName = webcamBackground.getBackgroundDisplayName(config);
   const isPreviewRunning = Boolean(previewStream);
   const isStudioFxActive = config.type !== 'none';
@@ -386,33 +372,7 @@ export const CameraPreviewPanel: React.FC<CameraPreviewPanelProps> = ({
       >
         {isPreviewRunning ? (
           <>
-            {/* Background FX Layer */}
-            {config.type === 'blur' && (
-              <video
-                ref={blurVideoRef}
-                autoPlay
-                playsInline
-                muted
-                className={`absolute inset-0 w-full h-full object-cover scale-110 pointer-events-none ${
-                  mirrorPreview ? 'scale-x-[-1]' : ''
-                }`}
-                style={{ filter: `blur(${blurAmount}px)` }}
-              />
-            )}
-
-            {(config.type === 'preset' || config.type === 'custom') &&
-              activeBgUrl && (
-                <>
-                  <img
-                    src={activeBgUrl}
-                    alt={activeBgName}
-                    className="absolute inset-0 w-full h-full object-cover scale-[1.03] pointer-events-none"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/35 via-transparent to-black/20 pointer-events-none" />
-                </>
-              )}
-
-            {/* Primary Live Camera Feed */}
+            {/* Pure MediaPipe AI Segmented Live Camera Feed (no fake CSS oval/blur layers) */}
             <video
               ref={videoRef}
               data-testid="camera-preview-video"
@@ -429,19 +389,8 @@ export const CameraPreviewPanel: React.FC<CameraPreviewPanelProps> = ({
                   }));
                 }
               }}
-              style={
-                config.type === 'blur'
-                  ? BLUR_SUBJECT_MASK
-                  : config.type === 'preset' || config.type === 'custom'
-                    ? SUBJECT_ISOLATION_MASK
-                    : undefined
-              }
               className={`relative z-10 w-full h-full object-cover transition-transform duration-150 ${
                 mirrorPreview ? 'scale-x-[-1]' : 'scale-x-100'
-              } ${
-                isStudioFxActive
-                  ? 'drop-shadow-[0_10px_28px_rgba(0,0,0,0.75)]'
-                  : ''
               }`}
             />
 

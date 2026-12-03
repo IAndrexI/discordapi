@@ -1024,26 +1024,141 @@ class WebcamBackgroundService {
     void (async () => {
       try {
         const vision = await import('@mediapipe/tasks-vision');
-        const fileset = await vision.FilesetResolver.forVisionTasks(
-          'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22/wasm'
-        );
-        const seg = await vision.ImageSegmenter.createFromOptions(fileset, {
-          baseOptions: {
-            modelAssetPath:
-              'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite',
-            delegate: 'GPU',
-          },
-          runningMode: 'VIDEO',
-          outputCategoryMask: false,
-          outputConfidenceMasks: true,
-        });
+        // Load 100% local bundled MediaPipe WASM & Selfie Segmenter TFLite from ./mediapipe/
+        const fileset = await vision.FilesetResolver.forVisionTasks('./mediapipe');
+        let seg: unknown;
+        try {
+          seg = await vision.ImageSegmenter.createFromOptions(fileset, {
+            baseOptions: {
+              modelAssetPath: './mediapipe/selfie_segmenter.tflite',
+              delegate: 'GPU',
+            },
+            runningMode: 'VIDEO',
+            outputCategoryMask: false,
+            outputConfidenceMasks: true,
+          });
+        } catch {
+          // Automatic CPU fallback if WebGL2 GPU delegate is unavailable
+          seg = await vision.ImageSegmenter.createFromOptions(fileset, {
+            baseOptions: {
+              modelAssetPath: './mediapipe/selfie_segmenter.tflite',
+              delegate: 'CPU',
+            },
+            runningMode: 'VIDEO',
+            outputCategoryMask: false,
+            outputConfidenceMasks: true,
+          });
+        }
         this.segmenter = seg as unknown as typeof this.segmenter;
-      } catch {
+      } catch (err) {
+        console.error('[MediaPipe] Failed to initialize ImageSegmenter:', err);
         this.segmenterFailed = true;
       } finally {
         this.segmenterLoading = false;
       }
     })();
+  }
+
+  /**
+   * Wraps any raw webcam MediaStream in a real-time 30 FPS MediaPipe AI Virtual Green Screen stream.
+   * Dynamically reacts to background changes (None / Virtual Green Screen / Blur / Presets / Custom Image).
+   */
+  public createSegmentedStream(
+    rawStream: MediaStream,
+    options?: { width?: number; height?: number }
+  ): MediaStream {
+    if (typeof document === 'undefined') return rawStream;
+    const rawTrack = rawStream.getVideoTracks()[0];
+    if (!rawTrack) return rawStream;
+
+    const settings = rawTrack.getSettings?.() || {};
+    const width = options?.width || Math.min(1280, Math.max(640, settings.width || 640));
+    const height = options?.height || Math.min(720, Math.max(360, settings.height || 360));
+
+    const sourceVideo = document.createElement('video');
+    sourceVideo.srcObject = rawStream;
+    sourceVideo.muted = true;
+    sourceVideo.playsInline = true;
+    void sourceVideo.play().catch(() => {});
+
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = width;
+    outCanvas.height = height;
+    const outCtx = outCanvas.getContext('2d', { willReadFrequently: false });
+
+    let activeConfig = this.getConfig();
+    let bgImg: HTMLImageElement | null = null;
+    const loadBgImg = (cfg: WebcamBackgroundConfig) => {
+      const url = this.resolveBackgroundUrl(cfg);
+      if (url && (cfg.type === 'preset' || cfg.type === 'custom')) {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.src = url;
+        bgImg = img;
+      } else {
+        bgImg = null;
+      }
+    };
+    loadBgImg(activeConfig);
+
+    const unsubscribe = this.subscribe((nextCfg) => {
+      activeConfig = nextCfg;
+      loadBgImg(nextCfg);
+    });
+
+    this.ensureSegmenter();
+
+    let stopped = false;
+    let rafId: number | null = null;
+    let lastDrawAt = 0;
+
+    const tick = (now: number) => {
+      if (stopped) return;
+      rafId = window.requestAnimationFrame(tick);
+      if (now - lastDrawAt < 30) return; // ~33 FPS smooth cap
+      lastDrawAt = now;
+      if (outCtx && sourceVideo.readyState >= 2) {
+        this.renderCompositeFrame(outCtx, sourceVideo, bgImg, activeConfig, width, height, false);
+      }
+    };
+    rafId = window.requestAnimationFrame(tick);
+
+    const captureFn = (outCanvas as HTMLCanvasElement & { captureStream?: (fps?: number) => MediaStream })
+      .captureStream;
+    const outStream = typeof captureFn === 'function' ? outCanvas.captureStream(30) : rawStream;
+    const outTrack = outStream.getVideoTracks()[0];
+
+    const cleanup = () => {
+      if (stopped) return;
+      stopped = true;
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      unsubscribe();
+      try {
+        sourceVideo.pause();
+        sourceVideo.srcObject = null;
+      } catch {
+        // Ignore
+      }
+      rawStream.getTracks().forEach((t) => {
+        try {
+          t.stop();
+        } catch {
+          // Ignore
+        }
+      });
+    };
+
+    if (outTrack && outTrack !== rawTrack) {
+      const origStop = outTrack.stop.bind(outTrack);
+      outTrack.stop = () => {
+        cleanup();
+        origStop();
+      };
+      outTrack.addEventListener('ended', cleanup);
+    }
+    rawTrack.addEventListener('ended', cleanup);
+
+    return outStream;
   }
 
   public renderCompositeFrame(
@@ -1162,13 +1277,8 @@ class WebcamBackgroundService {
       }
     }
 
-    // Brief fallback while MediaPipe WASM/TFLite loads (first ~1s)
-    ctx.save();
-    ctx.beginPath();
-    ctx.ellipse(width / 2, height * 0.56, width * 0.24, height * 0.42, 0, 0, Math.PI * 2);
-    ctx.clip();
-    drawVideoTo(ctx, mirror);
-    ctx.restore();
+    // While MediaPipe WASM initializes (~200ms), show only the replacement background (never expose unmasked room)
+    return;
   }
 }
 

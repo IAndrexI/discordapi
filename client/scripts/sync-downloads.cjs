@@ -69,6 +69,20 @@ if (fs.existsSync(path.join(clientDistDir, 'index.html')) && fs.existsSync(path.
       fs.copyFileSync(src, path.join(otaBundleDir, 'assets', f));
     }
   }
+  // Copy bundled local AI models (MediaPipe Selfie Segmenter + Silero VAD v5 ONNX/WASM) into OTA bundle
+  for (const subDir of ['mediapipe', 'vad']) {
+    const srcSub = path.join(clientDistDir, subDir);
+    if (fs.existsSync(srcSub)) {
+      const destSub = path.join(otaBundleDir, subDir);
+      fs.mkdirSync(destSub, { recursive: true });
+      for (const f of fs.readdirSync(srcSub)) {
+        const srcFile = path.join(srcSub, f);
+        if (fs.statSync(srcFile).isFile()) {
+          fs.copyFileSync(srcFile, path.join(destSub, f));
+        }
+      }
+    }
+  }
   const otaVersionPayload = {
     version: packageJson.version,
     updatedAt: new Date().toISOString(),

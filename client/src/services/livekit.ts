@@ -1921,35 +1921,29 @@ class LiveKitVoiceService {
 
     this.stopLocalCameraStream();
 
-    // Try SFU camera first if an external LiveKit SFU room is connected
-    if (this.room?.localParticipant && this.room.state === 'connected') {
-      try {
-        await this.room.localParticipant.setCameraEnabled(true);
-        this.syncParticipant(this.room.localParticipant);
-        const sfuCam = this.participants.get(this.localIdentity);
-        if (sfuCam?.hasVideo && sfuCam.videoTrack && sfuCam.videoTrack.readyState === 'live') {
-          this.notify();
-          return true;
-        }
-      } catch {
-        // Fall through to local/synthetic camera capture
-      }
-    }
-
-    let stream: MediaStream | null = null;
+    let rawStream: MediaStream | null = null;
     if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
+        const preferredCamId = webcamBackground.getCameraDeviceId();
+        rawStream = await navigator.mediaDevices.getUserMedia({
           video: {
             width: { ideal: 1280 },
             height: { ideal: 720 },
             frameRate: { ideal: 30 },
+            ...(preferredCamId && preferredCamId !== 'default'
+              ? { deviceId: { exact: preferredCamId } }
+              : {}),
           },
         });
       } catch {
-        stream = null;
+        rawStream = null;
       }
     }
+
+    // Wrap raw camera in real-time Google MediaPipe AI Virtual Green Screen stream
+    let stream: MediaStream | null = rawStream
+      ? webcamBackground.createSegmentedStream(rawStream)
+      : null;
 
     let videoTrack = stream?.getVideoTracks().find((t) => t.readyState === 'live') ?? null;
     if (!videoTrack) {
@@ -1962,6 +1956,17 @@ class LiveKitVoiceService {
 
     if (!videoTrack) {
       return false;
+    }
+
+    // Publish the MediaPipe-segmented video track to LiveKit SFU if connected
+    if (this.room?.localParticipant && this.room.state === 'connected') {
+      try {
+        await this.room.localParticipant.publishTrack(videoTrack, {
+          source: Track.Source.Camera,
+        });
+      } catch {
+        // Fallback: keep local track active
+      }
     }
 
     videoTrack.onended = () => {

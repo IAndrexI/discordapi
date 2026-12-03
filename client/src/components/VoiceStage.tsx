@@ -685,13 +685,13 @@ const ParticipantTile: React.FC<ParticipantTileProps> = ({
   const camTelemetry =
     p.hasVideo && p.videoTrack ? readTrackTelemetry(p.videoTrack, false) : null;
   const bgType = p.customBackground?.type ?? 'none';
-  const blurPx = p.customBackground?.blurAmount ?? 14;
   const resolvedPresetUrl =
     p.customBackground?.customUrl ||
     (p.customBackground?.presetId
       ? WEBCAM_PRESETS.find((pr) => pr.id === p.customBackground?.presetId)?.previewUrl
       : undefined);
-  const hasVirtualBg = bgType !== 'none' && (bgType === 'blur' || Boolean(resolvedPresetUrl));
+  void bgType;
+  void resolvedPresetUrl;
 
   return (
     <div
@@ -707,28 +707,6 @@ const ParticipantTile: React.FC<ParticipantTileProps> = ({
       }`}
     >
       <div className="w-full h-full rounded-lg overflow-hidden flex items-center justify-center relative bg-[var(--bg-popout)]">
-        {/* Custom Webcam Background Layer */}
-        {p.hasVideo && p.videoTrack && hasVirtualBg && (
-          <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
-            {bgType === 'blur' ? (
-              <video
-                ref={blurVideoRef}
-                autoPlay
-                playsInline
-                muted
-                style={{ filter: `blur(${blurPx}px)` }}
-                className="w-full h-full object-cover scale-125 opacity-90"
-              />
-            ) : resolvedPresetUrl ? (
-              <img
-                src={resolvedPresetUrl}
-                alt="Webcam Background"
-                className="w-full h-full object-cover scale-105"
-              />
-            ) : null}
-          </div>
-        )}
-
         {p.hasVideo && p.videoTrack ? (
           <video
             ref={videoRef}
@@ -736,23 +714,7 @@ const ParticipantTile: React.FC<ParticipantTileProps> = ({
             autoPlay
             playsInline
             muted
-            style={
-              hasVirtualBg
-                ? {
-                    WebkitMaskImage:
-                      'radial-gradient(ellipse 68% 76% at 50% 48%, #000 50%, transparent 94%)',
-                    maskImage:
-                      'radial-gradient(ellipse 68% 76% at 50% 48%, #000 50%, transparent 94%)',
-                  }
-                : undefined
-            }
-            className={`w-full h-full object-cover z-10 transition-all ${
-              bgType === 'blur'
-                ? 'drop-shadow-[0_8px_24px_rgba(0,0,0,0.8)]'
-                : hasVirtualBg
-                  ? 'contrast-[1.05] brightness-[1.02]'
-                  : ''
-            }`}
+            className="w-full h-full object-cover z-10"
           />
         ) : (
           <div
