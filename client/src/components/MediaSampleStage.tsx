@@ -146,13 +146,15 @@ export const MediaSampleStage: React.FC<MediaSampleStageProps> = ({
   const startCameraTest = async () => {
     try {
       setCameraError(null);
-      const stream = await navigator.mediaDevices.getUserMedia({
+      const rawStream = await navigator.mediaDevices.getUserMedia({
         video: {
           width: { ideal: 1280 },
           height: { ideal: 720 },
           frameRate: { ideal: 30 },
         },
       });
+      const { webcamBackground } = await import('../services/webcamBackground');
+      const stream = webcamBackground.createSegmentedStream(rawStream);
 
       videoStreamRef.current = stream;
       if (videoElementRef.current) {

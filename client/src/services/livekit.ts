@@ -566,6 +566,8 @@ class LiveKitVoiceService {
       isolationLevel: this.noiseIsolationLevel,
       activeEngine: 'none',
       sileroVadActive: false,
+      engineStatus: 'idle',
+      vadStatus: 'idle',
     };
   }
 

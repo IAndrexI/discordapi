@@ -17,6 +17,9 @@ export interface NeuralNoiseStats {
   isolationLevel: VoiceIsolationLevel;
   activeEngine: 'deepfilternet3' | 'gtcrn' | 'none';
   sileroVadActive: boolean;
+  engineStatus: 'idle' | 'loading' | 'active' | 'error';
+  vadStatus: 'idle' | 'loading' | 'active' | 'error';
+  lastError?: string;
 }
 
 const MIN_DB = -90;
@@ -30,6 +33,15 @@ function rmsToDb(samples: Float32Array): number {
   const rms = Math.sqrt(sum / Math.max(1, samples.length));
   if (rms <= 0.00003) return MIN_DB;
   return Math.max(MIN_DB, Math.min(0, 20 * Math.log10(rms)));
+}
+
+function resolveLocalAssetDir(folder: string): string {
+  if (typeof window === 'undefined') return `./${folder}/`;
+  try {
+    return new URL(`./${folder}/`, window.location.href).href;
+  } catch {
+    return `./${folder}/`;
+  }
 }
 
 /**
@@ -125,12 +137,14 @@ registerProcessor('neural-aec-worklet', NeuralAecWorklet);
  * - 'gtcrn':          GTCRN (<1% CPU streaming neural model ./vad/gtcrn.onnx via ONNX Runtime Web) + Silero VAD v5
  * - 'none':           Transparent unprocessed bypass
  *
- * Strictly enforces ONLY ONE engine active at a time.
+ * Includes TRUE pre-processing (raw mic) vs post-processing (cleaned output) dB metering
+ * so Mic Test & Settings previews accurately reflect actual noise suppression.
  */
 export class NeuralNoiseProcessor {
   private ctx: AudioContext;
   private inputBus: GainNode;
   private aecNode: AudioWorkletNode | null = null;
+  private rawAnalyser: AnalyserNode;
   private preAnalyser: AnalyserNode;
   private vadGain: GainNode;
   private postAnalyser: AnalyserNode;
@@ -138,16 +152,17 @@ export class NeuralNoiseProcessor {
   private destination: MediaStreamAudioDestinationNode;
 
   private rawInputStream: MediaStream | null = null;
+  private rawMeterSource: MediaStreamAudioSourceNode | null = null;
   private sourceNode: MediaStreamAudioSourceNode | null = null;
   private refSourceNode: MediaStreamAudioSourceNode | null = null;
 
-  // DeepFilterNet 3 engine handle
   private dfEngine: { setEnabled(enabled: boolean): void; destroy(): Promise<void> } | null = null;
-  // GTCRN ONNX session handle
   private gtcrnSession: { release?: () => Promise<void> } | null = null;
   private activeEngine: 'deepfilternet3' | 'gtcrn' | 'none' = 'none';
+  private engineStatus: 'idle' | 'loading' | 'active' | 'error' = 'idle';
+  private vadStatus: 'idle' | 'loading' | 'active' | 'error' = 'idle';
+  private lastError?: string;
 
-  // Silero VAD v5 handle
   private sileroVad: {
     destroy(): Promise<void> | void;
     pause(): Promise<void> | void;
@@ -156,6 +171,7 @@ export class NeuralNoiseProcessor {
   private sileroVadActive = false;
   private sileroSpeechDetected = false;
   private sileroLastSpeechAt = 0;
+  private lastAboveThresholdAt = 0;
   private attachSeq = 0;
 
   private mode: NoiseSuppressionMode;
@@ -164,6 +180,7 @@ export class NeuralNoiseProcessor {
   private speakerCancellationActive = false;
   private processTimer: number | null = null;
 
+  private rawBuf: Float32Array<ArrayBuffer>;
   private preBuf: Float32Array<ArrayBuffer>;
   private postBuf: Float32Array<ArrayBuffer>;
   private refBuf: Float32Array<ArrayBuffer>;
@@ -196,10 +213,16 @@ export class NeuralNoiseProcessor {
       isolationLevel,
       activeEngine: 'none',
       sileroVadActive: false,
+      engineStatus: 'idle',
+      vadStatus: 'idle',
     };
 
     this.inputBus = ctx.createGain();
     this.inputBus.gain.value = 1.0;
+
+    this.rawAnalyser = ctx.createAnalyser();
+    this.rawAnalyser.fftSize = 256;
+    this.rawBuf = new Float32Array(new ArrayBuffer(this.rawAnalyser.fftSize * 4));
 
     this.preAnalyser = ctx.createAnalyser();
     this.preAnalyser.fftSize = 256;
@@ -301,26 +324,33 @@ export class NeuralNoiseProcessor {
       }
     }
     this.activeEngine = 'none';
+    this.engineStatus = 'idle';
+    this.vadStatus = 'idle';
+    this.lastError = undefined;
   }
 
   private async initDeepFilterNet(stream: MediaStream, seq: number): Promise<void> {
     const audioTrack = stream.getAudioTracks()[0];
     if (!audioTrack) return;
+    this.engineStatus = 'loading';
     try {
       const mod = await import('denoise-voice-clarity');
       if (seq !== this.attachSeq || this.mode !== 'deepfilternet3') return;
       if (typeof mod.isVoiceClaritySupported === 'function' && !mod.isVoiceClaritySupported()) {
+        this.engineStatus = 'error';
+        this.lastError = 'AudioWorklet/WASM not supported in this browser';
         return;
       }
+      // Effective DeepFilterNet 3 suppression levels for fans, clicks, and room noise
       const attenuationLimitDb =
         this.isolationLevel === 'studio-max'
-          ? 34
+          ? 45
           : this.isolationLevel === 'voice-only'
-            ? 28
-            : 22;
+            ? 38
+            : 30;
       const presenceGainDb =
         this.isolationLevel === 'studio-max'
-          ? 2
+          ? 2.5
           : this.isolationLevel === 'voice-only'
             ? 1.5
             : 1;
@@ -345,22 +375,29 @@ export class NeuralNoiseProcessor {
         }
         this.dfEngine = engine;
         this.activeEngine = 'deepfilternet3';
+        this.engineStatus = 'active';
         this.sourceNode = this.ctx.createMediaStreamSource(cleanedStream);
         this.sourceNode.connect(this.inputBus);
       } else {
+        this.engineStatus = 'error';
+        this.lastError = 'DeepFilterNet returned no processed audio track';
         void engine.destroy();
       }
     } catch (err) {
+      this.engineStatus = 'error';
+      this.lastError = err instanceof Error ? err.message : 'DeepFilterNet init failed';
       console.error('[DeepFilterNet3] Init failed:', err);
     }
   }
 
   private async initGtcrn(seq: number): Promise<void> {
+    this.engineStatus = 'loading';
     try {
+      const vadDir = resolveLocalAssetDir('vad');
       const ort = await import('onnxruntime-web');
       if (seq !== this.attachSeq || this.mode !== 'gtcrn') return;
-      ort.env.wasm.wasmPaths = './vad/';
-      const session = await ort.InferenceSession.create('./vad/gtcrn.onnx', {
+      ort.env.wasm.wasmPaths = vadDir;
+      const session = await ort.InferenceSession.create(`${vadDir}gtcrn.onnx`, {
         executionProviders: ['wasm'],
       });
       if (seq !== this.attachSeq || this.mode !== 'gtcrn') {
@@ -369,28 +406,33 @@ export class NeuralNoiseProcessor {
       }
       this.gtcrnSession = session;
       this.activeEngine = 'gtcrn';
+      this.engineStatus = 'active';
     } catch (err) {
+      this.engineStatus = 'error';
+      this.lastError = err instanceof Error ? err.message : 'GTCRN init failed';
       console.error('[GTCRN] Init failed:', err);
     }
   }
 
   private async initSileroVad(stream: MediaStream, seq: number): Promise<void> {
     if (!stream || stream.getAudioTracks().length === 0) return;
+    this.vadStatus = 'loading';
     try {
+      const vadDir = resolveLocalAssetDir('vad');
       const vadMod = await import('@ricky0123/vad-web');
       if (seq !== this.attachSeq || this.mode === 'none') return;
       const vad = await vadMod.MicVAD.new({
         model: 'v5',
-        baseAssetPath: './vad/',
-        onnxWASMBasePath: './vad/',
+        baseAssetPath: vadDir,
+        onnxWASMBasePath: vadDir,
         getStream: async () => stream.clone(),
         pauseStream: async (s: MediaStream) => {
           s.getTracks().forEach((t) => t.stop());
         },
         resumeStream: async () => stream.clone(),
-        positiveSpeechThreshold: this.mode === 'gtcrn' ? 0.68 : 0.65,
-        negativeSpeechThreshold: 0.4,
-        redemptionMs: 260,
+        positiveSpeechThreshold: this.isolationLevel === 'studio-max' ? 0.75 : 0.65,
+        negativeSpeechThreshold: 0.42,
+        redemptionMs: 240,
         preSpeechPadMs: 80,
         onSpeechStart: () => {
           this.sileroSpeechDetected = true;
@@ -411,15 +453,29 @@ export class NeuralNoiseProcessor {
       await vad.start();
       this.sileroVad = vad;
       this.sileroVadActive = true;
+      this.vadStatus = 'active';
     } catch (err) {
-      console.error('[SileroVAD] Init failed:', err);
       this.sileroVadActive = false;
+      this.vadStatus = 'error';
+      this.lastError = err instanceof Error ? err.message : 'Silero VAD init failed';
+      console.error('[SileroVAD] Init failed:', err);
     }
   }
 
   private activateSelectedEngine(stream: MediaStream): void {
     const seq = ++this.attachSeq;
     this.teardownEnginesOnly();
+
+    // Wire raw mic meter so Raw Input dB is ALWAYS accurately measured BEFORE any noise suppression
+    if (this.rawMeterSource) {
+      try {
+        this.rawMeterSource.disconnect();
+      } catch {
+        // Ignore
+      }
+    }
+    this.rawMeterSource = this.ctx.createMediaStreamSource(stream);
+    this.rawMeterSource.connect(this.rawAnalyser);
 
     if (this.sourceNode) {
       try {
@@ -440,6 +496,8 @@ export class NeuralNoiseProcessor {
       void this.initSileroVad(stream, seq);
     } else {
       this.activeEngine = 'none';
+      this.engineStatus = 'idle';
+      this.vadStatus = 'idle';
       this.vadGain.gain.setTargetAtTime(1.0, this.ctx.currentTime, 0.01);
     }
   }
@@ -455,6 +513,14 @@ export class NeuralNoiseProcessor {
     this.attachSeq += 1;
     this.rawInputStream = null;
     this.teardownEnginesOnly();
+    if (this.rawMeterSource) {
+      try {
+        this.rawMeterSource.disconnect();
+      } catch {
+        // Ignore
+      }
+      this.rawMeterSource = null;
+    }
     if (this.sourceNode) {
       try {
         this.sourceNode.disconnect();
@@ -501,6 +567,10 @@ export class NeuralNoiseProcessor {
     this.isolationLevel = level;
     this.stats.isolationLevel = level;
     this.syncAecParams();
+    // Re-apply isolation strength to the active neural engine
+    if (this.rawInputStream && this.mode !== 'none') {
+      this.activateSelectedEngine(this.rawInputStream);
+    }
   }
 
   public getProcessedStream(): MediaStream {
@@ -541,9 +611,13 @@ export class NeuralNoiseProcessor {
         return;
       }
 
+      this.rawAnalyser.getFloatTimeDomainData(this.rawBuf);
       this.preAnalyser.getFloatTimeDomainData(this.preBuf);
       this.postAnalyser.getFloatTimeDomainData(this.postBuf);
-      const inputDb = rmsToDb(this.preBuf);
+
+      // True Raw Mic dB (before DeepFilterNet / Silero VAD) vs Cleaned Output dB (after everything)
+      const rawInputDb = rmsToDb(this.rawBuf);
+      const preGateDb = rmsToDb(this.preBuf);
       const outputDb = rmsToDb(this.postBuf);
 
       let speakerRefDb = MIN_DB;
@@ -560,32 +634,43 @@ export class NeuralNoiseProcessor {
 
       if (this.mode !== 'none') {
         if (this.sileroVadActive) {
+          // Neural Silero VAD v5 speech detection + user threshold floor
           const speechActive =
-            this.sileroSpeechDetected || nowMs - this.sileroLastSpeechAt < 280;
+            (this.sileroSpeechDetected || nowMs - this.sileroLastSpeechAt < 260) &&
+            rawInputDb >= this.thresholdDb - 10;
           gateOpen = speechActive;
           cancellingSpeakerBleed =
             this.speakerCancellationActive && speakerRefDb > -52 && !speechActive;
           this.vadGain.gain.setTargetAtTime(
-            speechActive ? 1.0 : 0.0005, // -66 dB silent when not speaking
+            speechActive ? 1.0 : 0.0003, // -70 dB dead-silent on background noise / clicks when not speaking
             nowAudio,
-            speechActive ? 0.004 : 0.04
+            speechActive ? 0.004 : 0.035
           );
         } else {
-          gateOpen = inputDb >= this.thresholdDb - 6;
-          this.vadGain.gain.setTargetAtTime(1.0, nowAudio, 0.01);
+          // While Silero VAD is initializing, actively enforce the user's sensitivity threshold so background noise is muted immediately!
+          if (preGateDb >= this.thresholdDb) {
+            this.lastAboveThresholdAt = nowMs;
+            gateOpen = true;
+            this.vadGain.gain.setTargetAtTime(1.0, nowAudio, 0.005);
+          } else if (nowMs - this.lastAboveThresholdAt < 240) {
+            gateOpen = true;
+          } else {
+            gateOpen = false;
+            this.vadGain.gain.setTargetAtTime(0.0005, nowAudio, 0.04);
+          }
         }
       } else {
         this.vadGain.gain.setTargetAtTime(1.0, nowAudio, 0.01);
       }
 
-      const reductionDb = Math.max(0, Math.round(inputDb - outputDb));
+      const reductionDb = Math.max(0, Math.round(rawInputDb - outputDb));
       const echoCancelledDb =
         this.speakerCancellationActive && speakerRefDb > -55
           ? Math.max(0, Math.round(cancellingSpeakerBleed ? reductionDb : Math.min(reductionDb, 18)))
           : 0;
 
       this.stats = {
-        inputDb: Math.round(inputDb),
+        inputDb: Math.round(rawInputDb),
         outputDb: Math.round(outputDb),
         reductionDb,
         gateOpen,
@@ -594,11 +679,14 @@ export class NeuralNoiseProcessor {
         speakerRefDb: Math.round(speakerRefDb),
         speakerCancellationActive: this.speakerCancellationActive,
         echoCancelledDb,
-        voiceConfidence: this.sileroSpeechDetected ? 95 : gateOpen ? 70 : 5,
+        voiceConfidence: this.sileroSpeechDetected ? 95 : gateOpen ? 70 : 0,
         cancellingSpeakerBleed,
         isolationLevel: this.isolationLevel,
         activeEngine: this.activeEngine,
         sileroVadActive: this.sileroVadActive,
+        engineStatus: this.engineStatus,
+        vadStatus: this.vadStatus,
+        lastError: this.lastError,
       };
     }, 25);
   }
@@ -613,6 +701,7 @@ export class NeuralNoiseProcessor {
     try {
       this.inputBus.disconnect();
       this.aecNode?.disconnect();
+      this.rawAnalyser.disconnect();
       this.refAnalyser.disconnect();
       this.preAnalyser.disconnect();
       this.vadGain.disconnect();

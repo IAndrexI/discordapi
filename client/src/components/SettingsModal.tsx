@@ -3419,18 +3419,51 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             </span>
                           </div>
                           <div>
-                            <span className="text-[var(--text-muted)] block">Echo Cancelled</span>
-                            <span className="font-mono font-bold text-emerald-400">
-                              -{noiseStats.echoCancelledDb} dB
+                            <span className="text-[var(--text-muted)] block">Neural Engine</span>
+                            <span
+                              className={`font-mono font-bold ${
+                                noiseStats.engineStatus === 'active'
+                                  ? 'text-emerald-400'
+                                  : noiseStats.engineStatus === 'error'
+                                    ? 'text-rose-400'
+                                    : 'text-amber-300'
+                              }`}
+                            >
+                              {noiseStats.engineStatus === 'active'
+                                ? `${noiseStats.activeEngine === 'deepfilternet3' ? 'DF3' : 'GTCRN'} Active ✓`
+                                : noiseStats.engineStatus === 'loading'
+                                  ? 'Loading...'
+                                  : noiseStats.engineStatus === 'error'
+                                    ? 'Error'
+                                    : 'Idle (Start Test)'}
                             </span>
                           </div>
                           <div>
                             <span className="text-[var(--text-muted)] block">Silero VAD</span>
-                            <span className="font-mono font-bold text-cyan-300">
-                              {noiseStats.sileroVadActive ? `${noiseStats.voiceConfidence}%` : 'Loading...'}
+                            <span
+                              className={`font-mono font-bold ${
+                                noiseStats.vadStatus === 'active'
+                                  ? 'text-cyan-300'
+                                  : noiseStats.vadStatus === 'error'
+                                    ? 'text-rose-400'
+                                    : 'text-amber-300'
+                              }`}
+                            >
+                              {noiseStats.vadStatus === 'active'
+                                ? `${noiseStats.voiceConfidence}% ✓`
+                                : noiseStats.vadStatus === 'loading'
+                                  ? 'Loading...'
+                                  : noiseStats.vadStatus === 'error'
+                                    ? 'Error'
+                                    : 'Idle'}
                             </span>
                           </div>
                         </div>
+                        {noiseStats.lastError && (
+                          <div className="text-[10px] text-rose-400 font-mono truncate">
+                            {noiseStats.lastError}
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}
