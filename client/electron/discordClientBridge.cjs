@@ -112,6 +112,69 @@ function normalizeDiscordMessage(raw, roomId) {
     }
   }
 
+  // 5. Forwarded messages (message_snapshots)
+  if (!body && Array.isArray(raw.message_snapshots) && raw.message_snapshots.length > 0) {
+    const snap = raw.message_snapshots[0]?.message;
+    if (snap) {
+      if (snap.content) body = `↪️ Forwarded: ${String(snap.content)}`;
+      if (!mediaUrl && Array.isArray(snap.attachments) && snap.attachments.length > 0) {
+        const fa = snap.attachments[0];
+        const rawUrl = fa.proxy_url || fa.url;
+        mediaType = detectMediaTypeFromUrl(rawUrl, fa.content_type) || 'file';
+        mediaUrl = toClientMediaUrl(rawUrl);
+        if (!body) body = `↪️ Forwarded: 📎 ${fa.filename || 'Attachment'}`;
+      }
+    }
+  }
+
+  // 6. Discord Native Polls
+  if (!body && raw.poll && raw.poll.question?.text) {
+    const numEmojis = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣', '6️⃣', '7️⃣', '8️⃣', '9️⃣', '🔟'];
+    const answers = Array.isArray(raw.poll.answers) ? raw.poll.answers : [];
+    body = [
+      `📊 **POLL: ${raw.poll.question.text}**`,
+      ...answers.map((a, idx) => `${numEmojis[idx] || `${idx + 1}.`} ${a?.poll_media?.text || ''}`),
+    ].join('\n');
+  }
+
+  // 7. Discord System Messages (CALL, RECIPIENT_ADD/REMOVE, PIN, JOIN, BOOST, THREAD, etc.)
+  const authorDisplay = String(author.global_name || author.username || 'User');
+  const mentionNames = Array.isArray(raw.mentions)
+    ? raw.mentions.map((u) => String(u.global_name || u.username || 'User')).join(', ')
+    : '';
+  const msgType = Number(raw.type || 0);
+  if (!body && !mediaUrl) {
+    if (msgType === 3) {
+      if (raw.call?.ended_timestamp && raw.timestamp) {
+        const mins = Math.max(
+          1,
+          Math.round((Date.parse(raw.call.ended_timestamp) - Date.parse(raw.timestamp)) / 60000)
+        );
+        body = `📞 ${authorDisplay} started a call that lasted ${mins} min.`;
+      } else {
+        body = `📞 ${authorDisplay} started a call.`;
+      }
+    } else if (msgType === 1) {
+      body = `➡️ ${authorDisplay} added ${mentionNames || 'someone'} to the group.`;
+    } else if (msgType === 2) {
+      body = `⬅️ ${authorDisplay} removed ${mentionNames || 'someone'} from the group.`;
+    } else if (msgType === 4) {
+      body = `✏️ ${authorDisplay} changed the channel name.`;
+    } else if (msgType === 5) {
+      body = `🖼️ ${authorDisplay} changed the channel icon.`;
+    } else if (msgType === 6) {
+      body = `📌 ${authorDisplay} pinned a message to this channel.`;
+    } else if (msgType === 7) {
+      body = `👋 ${authorDisplay} joined the server!`;
+    } else if (msgType === 8 || msgType === 9 || msgType === 10 || msgType === 11) {
+      body = `💎 ${authorDisplay} just boosted the server!`;
+    } else if (msgType === 18) {
+      body = `🧵 ${authorDisplay} started a thread.`;
+    } else if (msgType === 20 || msgType === 23) {
+      body = `⚡ ${authorDisplay} used /${raw.interaction?.name || 'command'}.`;
+    }
+  }
+
   if (!body && !mediaUrl && Array.isArray(raw.embeds) && raw.embeds.length > 0) {
     const emb = raw.embeds[0];
     body = [emb.title, emb.description].filter(Boolean).join('\n') || '[Embed]';
@@ -313,6 +376,56 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       }
       ws = null;
     }
+  }
+
+  function syncRoomActiveCall(channelId, ringing = false) {
+    if (!channelId) return;
+    const room = findRoomByDiscordChannelId(channelId);
+    if (!room) return;
+    const participants = Array.from((voiceStatesByChannel.get(String(channelId)) || new Map()).values());
+    if (participants.length > 0) {
+      room.activeCall = {
+        participants,
+        startedAt: room.activeCall?.startedAt || Date.now(),
+        ringing,
+      };
+    } else {
+      delete room.activeCall;
+    }
+  }
+
+  function applyVoiceStateEntry(vs, usersMap) {
+    if (!vs || !vs.user_id) return null;
+    const chId = vs.channel_id ? String(vs.channel_id) : null;
+    const uid = String(vs.user_id);
+    const affectedChannels = new Set();
+    for (const [existingCh, map] of voiceStatesByChannel.entries()) {
+      if (map.has(uid) && existingCh !== chId) {
+        map.delete(uid);
+        affectedChannels.add(existingCh);
+      }
+    }
+    if (chId) {
+      if (!voiceStatesByChannel.has(chId)) voiceStatesByChannel.set(chId, new Map());
+      const uObj = vs.member?.user || (usersMap ? usersMap.get(uid) : null);
+      const avatarUrl = uObj?.avatar
+        ? `https://cdn.discordapp.com/avatars/${uid}/${uObj.avatar}.png?size=64`
+        : undefined;
+      voiceStatesByChannel.get(chId).set(uid, {
+        userId: uid,
+        username: String(uObj?.global_name || uObj?.username || `User ${uid.slice(-4)}`),
+        avatarUrl,
+        selfMute: Boolean(vs.self_mute || vs.mute),
+        selfDeaf: Boolean(vs.self_deaf || vs.deaf),
+        selfVideo: Boolean(vs.self_video),
+        selfStream: Boolean(vs.self_stream),
+      });
+      affectedChannels.add(chId);
+    }
+    for (const cid of affectedChannels) {
+      syncRoomActiveCall(cid);
+    }
+    return chId;
   }
 
   function findRoomByDiscordChannelId(channelId) {
@@ -544,6 +657,20 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       if (Array.isArray(d.guilds)) {
         for (const g of d.guilds) {
           ingestPresenceList(g?.presences);
+          if (Array.isArray(g?.voice_states)) {
+            for (const vs of g.voice_states) {
+              applyVoiceStateEntry(vs, usersMap);
+            }
+          }
+        }
+      }
+      if (Array.isArray(d.calls)) {
+        for (const c of d.calls) {
+          if (c?.channel_id && Array.isArray(c.voice_states)) {
+            for (const vs of c.voice_states) {
+              applyVoiceStateEntry({ ...vs, channel_id: c.channel_id }, usersMap);
+            }
+          }
         }
       }
       store.save();
@@ -646,9 +773,40 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
           if (uid) applyFriendDiscordPresence(uid, p.status, p.activities, false);
         }
       }
-      if (ok || (Array.isArray(d.presences) && d.presences.length > 0)) {
+      if (Array.isArray(d.voice_states)) {
+        for (const vs of d.voice_states) {
+          applyVoiceStateEntry(vs, null);
+        }
+      }
+      if (ok || (Array.isArray(d.presences) && d.presences.length > 0) || (Array.isArray(d.voice_states) && d.voice_states.length > 0)) {
         store.save();
         broadcastEvent('rooms_updated', { source: 'guild_create', guildId: String(d.id || '') });
+      }
+      return;
+    }
+
+    if (eventName === 'CALL_CREATE' || eventName === 'CALL_UPDATE') {
+      const chId = d.channel_id ? String(d.channel_id) : null;
+      if (chId) {
+        if (Array.isArray(d.voice_states)) {
+          for (const vs of d.voice_states) {
+            applyVoiceStateEntry({ ...vs, channel_id: chId }, null);
+          }
+        }
+        syncRoomActiveCall(chId, Array.isArray(d.ringing) && d.ringing.length > 0);
+        store.save();
+        broadcastEvent('rooms_updated', { source: eventName.toLowerCase(), channelId: chId });
+      }
+      return;
+    }
+
+    if (eventName === 'CALL_DELETE') {
+      const chId = d.channel_id ? String(d.channel_id) : null;
+      if (chId) {
+        voiceStatesByChannel.delete(chId);
+        syncRoomActiveCall(chId, false);
+        store.save();
+        broadcastEvent('rooms_updated', { source: 'call_delete', channelId: chId });
       }
       return;
     }
@@ -847,26 +1005,10 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
     }
 
     if (eventName === 'VOICE_STATE_UPDATE') {
-      const chId = d.channel_id ? String(d.channel_id) : null;
-      const uid = String(d.user_id || '');
-      if (!uid) return;
-      for (const [existingCh, map] of voiceStatesByChannel.entries()) {
-        if (map.has(uid) && existingCh !== chId) {
-          map.delete(uid);
-        }
-      }
-      if (chId) {
-        if (!voiceStatesByChannel.has(chId)) voiceStatesByChannel.set(chId, new Map());
-        voiceStatesByChannel.get(chId).set(uid, {
-          userId: uid,
-          username: String(d.member?.user?.global_name || d.member?.user?.username || `User ${uid.slice(-4)}`),
-          selfMute: Boolean(d.self_mute || d.mute),
-          selfDeaf: Boolean(d.self_deaf || d.deaf),
-          selfVideo: Boolean(d.self_video),
-          selfStream: Boolean(d.self_stream),
-        });
-      }
+      const chId = applyVoiceStateEntry(d, null);
+      store.save();
       broadcastEvent('discord_voice_state', { channelId: chId });
+      broadcastEvent('rooms_updated', { source: 'voice_state_update', channelId: chId });
     }
   }
 

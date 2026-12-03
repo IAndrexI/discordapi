@@ -303,38 +303,6 @@ function createSeedDatabase() {
       badges: ['Self-Hosted Admin', 'Hybrid Bridge'],
       isDiscordBridged: false,
     },
-    {
-      userId: '@protutech_bot:local.protutech',
-      displayName: 'Protutech Core',
-      presence: 'online',
-      statusMsg: 'Node v24 Self-Hosted Engine',
-      badges: ['System'],
-      isDiscordBridged: false,
-    },
-    {
-      userId: '@_discord_1001:local.protutech',
-      displayName: 'Alex (Bridge)',
-      presence: 'online',
-      statusMsg: 'External Hybrid Bridge',
-      badges: ['Bridge'],
-      isDiscordBridged: true,
-    },
-    {
-      userId: '@_discord_1002:local.protutech',
-      displayName: 'Nova (Bridge)',
-      presence: 'idle',
-      statusMsg: 'In Bridged Lounge',
-      badges: ['Bridge'],
-      isDiscordBridged: true,
-    },
-    {
-      userId: '@mc_bridge:local.protutech',
-      displayName: 'Minecraft SMP Bridge',
-      presence: 'online',
-      statusMsg: 'Survival SMP (1.21)',
-      badges: ['Minecraft Bridge'],
-      isDiscordBridged: false,
-    },
   ];
 
   const rooms = [
@@ -478,124 +446,6 @@ function createSeedDatabase() {
       userLimit: 0,
       isAfkChannel: true,
       rtcRegion: 'auto',
-    },
-
-    // Hybrid Bridged Server: Bridged Lounge
-    {
-      id: '!disc_general:local.protutech',
-      name: 'bridge-general',
-      topic: 'Bidirectional Bridge <-> Protutech hybrid channel',
-      isDirect: false,
-      isGroupChat: false,
-      isVoice: false,
-      guildId: 'guild_discord_bridged',
-      guildName: 'Bridged Lounge',
-      isSynced: true,
-      syncSource: 'discord',
-      serverKind: 'discord',
-      discordGuildId: '987654321098765432',
-      discordChannelId: '111000111000111001',
-      members: [...members],
-      unreadCount: 0,
-      lastMessageTimestamp: now - 90000,
-    },
-    {
-      id: '!disc_quests:local.protutech',
-      name: 'quests-and-drops',
-      topic: 'Community Quests tracker, plugin perks, and reward claims',
-      isDirect: false,
-      isGroupChat: false,
-      isVoice: false,
-      guildId: 'guild_discord_bridged',
-      guildName: 'Bridged Lounge',
-      isSynced: true,
-      syncSource: 'discord',
-      serverKind: 'discord',
-      discordGuildId: '987654321098765432',
-      discordChannelId: '111000111000111002',
-      members: [...members],
-      unreadCount: 0,
-      lastMessageTimestamp: now - 200000,
-    },
-    {
-      id: '!disc_memes:local.protutech',
-      name: 'media-and-clips',
-      topic: 'Bridged media, embeds, and clips',
-      isDirect: false,
-      isGroupChat: false,
-      isVoice: false,
-      guildId: 'guild_discord_bridged',
-      guildName: 'Bridged Lounge',
-      isSynced: true,
-      syncSource: 'discord',
-      serverKind: 'discord',
-      discordGuildId: '987654321098765432',
-      discordChannelId: '111000111000111003',
-      members: [...members],
-      unreadCount: 0,
-      lastMessageTimestamp: now - 250000,
-    },
-    {
-      id: '!disc_voice:local.protutech',
-      name: '🔊 Bridged VC',
-      topic: 'Hybrid Bridge & Local WebRTC Voice Channel',
-      isDirect: false,
-      isGroupChat: false,
-      isVoice: true,
-      guildId: 'guild_discord_bridged',
-      guildName: 'Bridged Lounge',
-      isSynced: true,
-      syncSource: 'discord',
-      serverKind: 'discord',
-      discordGuildId: '987654321098765432',
-      discordChannelId: '111000111000111004',
-      members: [...members],
-      unreadCount: 0,
-      lastMessageTimestamp: now - 280000,
-    },
-
-    // DMs & Group Chats
-    {
-      id: '!dm_protutech_bot:local.protutech',
-      name: 'Protutech Core',
-      topic: 'Direct line to your self-hosted Protutech server',
-      isDirect: true,
-      isGroupChat: false,
-      isVoice: false,
-      isSynced: false,
-      syncSource: 'matrix',
-      serverKind: 'proprietary',
-      members: [members[0], members[1]],
-      unreadCount: 0,
-      lastMessageTimestamp: now - 60000,
-    },
-    {
-      id: '!dm_alex_discord:local.protutech',
-      name: 'Alex (Bridge)',
-      topic: 'Bridged Direct Message',
-      isDirect: true,
-      isGroupChat: false,
-      isVoice: false,
-      isSynced: true,
-      syncSource: 'discord',
-      serverKind: 'discord',
-      members: [members[0], members[2]],
-      unreadCount: 0,
-      lastMessageTimestamp: now - 150000,
-    },
-    {
-      id: '!grp_squad_ops:local.protutech',
-      name: 'Squad Ops',
-      topic: 'Private squad group chat + voice & co-browse',
-      isDirect: false,
-      isGroupChat: true,
-      isVoice: false,
-      isSynced: false,
-      syncSource: 'matrix',
-      serverKind: 'hybrid',
-      members: [members[0], members[2], members[3]],
-      unreadCount: 0,
-      lastMessageTimestamp: now - 170000,
     },
   ];
 
@@ -1009,6 +859,54 @@ function createDatabaseStore(dataDir) {
       if (!Array.isArray(db.files)) db.files = [];
       if (!Array.isArray(db.soundboard)) db.soundboard = [];
       if (!db.media || typeof db.media !== 'object') db.media = {};
+
+      // Migration cleanup: permanently remove legacy Bridged Lounge, Protutech HQ, and seed bots/people
+      const LEGACY_USER_IDS = new Set([
+        '@protutech_bot:local.protutech',
+        '@_discord_1001:local.protutech',
+        '@_discord_1002:local.protutech',
+        '@mc_bridge:local.protutech',
+      ]);
+      const LEGACY_GUILD_IDS = new Set(['guild_discord_bridged', 'guild_protutech_hq']);
+      const LEGACY_ROOM_IDS = new Set([
+        '!disc_general:local.protutech',
+        '!disc_quests:local.protutech',
+        '!disc_memes:local.protutech',
+        '!disc_voice:local.protutech',
+        '!dm_protutech_bot:local.protutech',
+        '!dm_alex_discord:local.protutech',
+        '!grp_squad_ops:local.protutech',
+      ]);
+      for (const uid of LEGACY_USER_IDS) {
+        delete db.users[uid];
+      }
+      db.guilds = db.guilds.filter(
+        (g) =>
+          !LEGACY_GUILD_IDS.has(g.id) &&
+          g.name !== 'Bridged Lounge' &&
+          g.name !== 'Protutech HQ' &&
+          g.name !== 'Protutech Hub'
+      );
+      if (db.guilds.length === 0) db.guilds = defaults.guilds;
+      db.rooms = db.rooms
+        .filter(
+          (r) =>
+            !LEGACY_ROOM_IDS.has(r.id) &&
+            !LEGACY_GUILD_IDS.has(r.guildId) &&
+            r.guildName !== 'Bridged Lounge' &&
+            r.guildName !== 'Protutech HQ' &&
+            r.name !== 'Protutech Core' &&
+            r.name !== 'Alex (Bridge)' &&
+            r.name !== 'Nova (Bridge)' &&
+            r.name !== 'Minecraft SMP Bridge'
+        )
+        .map((r) => ({
+          ...r,
+          members: Array.isArray(r.members)
+            ? r.members.filter((m) => !LEGACY_USER_IDS.has(m.userId))
+            : [],
+        }));
+      if (db.rooms.length === 0) db.rooms = defaults.rooms;
     } catch {
       db = defaults;
     }

@@ -94,6 +94,19 @@ export interface MatrixMessage {
 
 export interface MatrixRoom {
   id: string;
+  activeCall?: {
+    participants: Array<{
+      userId: string;
+      username: string;
+      avatarUrl?: string;
+      selfMute?: boolean;
+      selfDeaf?: boolean;
+      selfVideo?: boolean;
+      selfStream?: boolean;
+    }>;
+    startedAt?: number;
+    ringing?: boolean;
+  };
   name: string;
   topic?: string;
   avatarUrl?: string;

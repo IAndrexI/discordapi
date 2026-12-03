@@ -2078,6 +2078,34 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         )}
       </div>
 
+      {/* Active Discord Call Banner */}
+      {room.activeCall && room.activeCall.participants.length > 0 && (
+        <div className="px-4 py-2 bg-emerald-500/15 border-b border-emerald-500/35 flex items-center justify-between gap-3 flex-shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse flex-shrink-0" />
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
+                <PhoneCall className="w-3.5 h-3.5" />
+                <span>
+                  Active Discord Call • {room.activeCall.participants.length}{' '}
+                  {room.activeCall.participants.length === 1 ? 'person' : 'people'} in call
+                </span>
+              </div>
+              <div className="text-[11px] text-emerald-200/80 truncate">
+                {room.activeCall.participants.map(p => p.username).join(', ')}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onJoinVoice(room)}
+            className="px-3 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex-shrink-0 cursor-pointer transition-colors"
+          >
+            Join Call
+          </button>
+        </div>
+      )}
+
       {/* Messages Scroll Viewport */}
       <div className="flex-1 overflow-y-auto px-4 py-4">
         {displayedMessages.length === 0 ? (

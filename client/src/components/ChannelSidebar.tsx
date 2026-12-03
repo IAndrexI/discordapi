@@ -476,8 +476,13 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                               {isDiscord ? 'Discord' : 'Protutech'}
                             </span>
                           </div>
-                          <div className="text-[11px] text-[var(--text-muted)]">
-                            {Math.max(conv.members.length, 2)} Members
+                          <div className="text-[11px] text-[var(--text-muted)] flex items-center gap-1.5">
+                            <span>{Math.max(conv.members.length, 2)} Members</span>
+                            {conv.activeCall && conv.activeCall.participants.length > 0 && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-full bg-emerald-500/20 text-emerald-300 font-bold text-[9px] animate-pulse">
+                                📞 Call ({conv.activeCall.participants.length})
+                              </span>
+                            )}
                           </div>
                         </div>
                         <div className="flex items-center gap-0.5 flex-shrink-0">
@@ -591,11 +596,16 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                             {isDiscord ? 'Discord' : 'Protutech'}
                           </span>
                         </div>
-                        {(otherUser?.statusMsg || conv.topic) && (
+                        {conv.activeCall && conv.activeCall.participants.length > 0 ? (
+                          <div className="text-[10px] text-emerald-400 font-bold truncate flex items-center gap-1">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse flex-shrink-0" />
+                            <span>In Call ({conv.activeCall.participants.length})</span>
+                          </div>
+                        ) : (otherUser?.statusMsg || conv.topic) ? (
                           <div className="text-[11px] text-[var(--text-muted)] truncate">
                             {otherUser?.statusMsg || conv.topic}
                           </div>
-                        )}
+                        ) : null}
                       </div>
 
                       {isDiscord && (
@@ -790,9 +800,20 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                             )}
                             {(ch.userLimit || 0) > 0 && (
                               <span className="px-1.5 py-0.5 rounded bg-[#1e212b] border border-[#2d323e] text-[10px] font-mono text-[#b5bac1]">
-                                {isVoiceActive ? voiceParticipants.length : 0}/{ch.userLimit}
+                                {isVoiceActive
+                                  ? voiceParticipants.length
+                                  : ch.activeCall?.participants.length || 0}
+                                /{ch.userLimit}
                               </span>
                             )}
+                            {!isVoiceActive &&
+                              ch.activeCall &&
+                              ch.activeCall.participants.length > 0 &&
+                              !(ch.userLimit || 0) && (
+                                <span className="px-1.5 py-0.2 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-bold">
+                                  {ch.activeCall.participants.length}
+                                </span>
+                              )}
                             {onEditChannel && !isLounge && (
                               <button
                                 type="button"
@@ -823,6 +844,48 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                             )}
                           </div>
                         </div>
+
+                        {/* Nested Live Discord Voice Channel Participants (even when you're not in the VC) */}
+                        {!isVoiceActive &&
+                          ch.activeCall &&
+                          ch.activeCall.participants.length > 0 && (
+                            <div className="mt-0.5 space-y-0.5 pb-1">
+                              {ch.activeCall.participants.map(p => (
+                                <div
+                                  key={p.userId}
+                                  className="pl-7 pr-2 py-1 flex items-center gap-2 rounded-md hover:bg-[var(--bg-item-hover)] text-[13px]"
+                                >
+                                  {p.avatarUrl ? (
+                                    <img
+                                      src={p.avatarUrl}
+                                      alt={p.username}
+                                      className="w-6 h-6 rounded-full object-cover flex-shrink-0"
+                                    />
+                                  ) : (
+                                    <div className="w-6 h-6 rounded-full bg-[var(--discord-blurple)] flex items-center justify-center text-white text-[10px] font-bold flex-shrink-0">
+                                      {p.username.slice(0, 2).toUpperCase()}
+                                    </div>
+                                  )}
+                                  <span className="truncate flex-1 text-[var(--text-normal)]">
+                                    {p.username}
+                                  </span>
+                                  <div className="flex items-center gap-1 flex-shrink-0">
+                                    {p.selfStream && (
+                                      <span className="px-1 py-0.2 rounded bg-[var(--status-dnd)] text-white text-[9px] font-bold uppercase leading-tight">
+                                        LIVE
+                                      </span>
+                                    )}
+                                    {p.selfMute && (
+                                      <MicOff className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                                    )}
+                                    {p.selfDeaf && (
+                                      <HeadphoneOff className="w-3.5 h-3.5 text-[var(--status-dnd)]" />
+                                    )}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
 
                         {/* Nested Voice Participants */}
                         {isVoiceActive && voiceParticipants.length > 0 && (
