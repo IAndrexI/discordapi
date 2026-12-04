@@ -3060,6 +3060,230 @@ startQr();
       return;
     }
 
+    // Universal AI Agent Proxy (supports ALL Cloud APIs + Self-Hosted Ollama / LM Studio / vLLM / OpenAI-compatible)
+    if (pathname === '/api/ai/chat' && method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        const provider = String(body.provider || 'ollama').toLowerCase();
+        const apiKey = String(body.apiKey || '').trim();
+        const model = String(body.model || '').trim();
+        const systemPrompt = String(body.systemPrompt || '').trim();
+        const temperature = typeof body.temperature === 'number' ? body.temperature : 0.7;
+        const maxTokens = typeof body.maxTokens === 'number' ? body.maxTokens : 2048;
+        const rawMessages = Array.isArray(body.messages) ? body.messages : [];
+        let baseUrl = String(body.baseUrl || '').trim().replace(/\/+$/, '');
+
+        if (!baseUrl) {
+          const defaults = {
+            ollama: 'http://127.0.0.1:11434',
+            lmstudio: 'http://127.0.0.1:1234/v1',
+            openai: 'https://api.openai.com/v1',
+            gemini: 'https://generativelanguage.googleapis.com/v1beta',
+            anthropic: 'https://api.anthropic.com/v1',
+            openrouter: 'https://openrouter.ai/api/v1',
+            groq: 'https://api.groq.com/openai/v1',
+            xai: 'https://api.x.ai/v1',
+            deepseek: 'https://api.deepseek.com/v1',
+            custom: 'http://127.0.0.1:8000/v1',
+          };
+          baseUrl = defaults[provider] || 'http://127.0.0.1:11434';
+        }
+
+        if (provider === 'anthropic') {
+          const anthMessages = rawMessages
+            .filter((m) => m && m.role !== 'system')
+            .map((m) => ({
+              role: m.role === 'assistant' ? 'assistant' : 'user',
+              content: String(m.content || ''),
+            }));
+          const resp = await fetch(`${baseUrl}/messages`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-api-key': apiKey,
+              'anthropic-version': '2023-06-01',
+            },
+            body: JSON.stringify({
+              model: model || 'claude-3-5-sonnet-latest',
+              max_tokens: maxTokens,
+              temperature,
+              ...(systemPrompt ? { system: systemPrompt } : {}),
+              messages: anthMessages,
+            }),
+            signal: AbortSignal.timeout(90000),
+          });
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok) {
+            sendJson(res, 200, { ok: false, error: data?.error?.message || `Anthropic HTTP ${resp.status}` });
+            return;
+          }
+          const reply = Array.isArray(data.content)
+            ? data.content.map((c) => c?.text || '').join('')
+            : '';
+          sendJson(res, 200, { ok: true, reply: reply || '(Empty response)', model: data.model || model });
+          return;
+        }
+
+        if (provider === 'gemini') {
+          const targetModel = model || 'gemini-2.5-flash';
+          const contents = rawMessages
+            .filter((m) => m && m.role !== 'system')
+            .map((m) => ({
+              role: m.role === 'assistant' ? 'model' : 'user',
+              parts: [{ text: String(m.content || '') }],
+            }));
+          const url = `${baseUrl}/models/${encodeURIComponent(targetModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+          const resp = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              ...(systemPrompt ? { system_instruction: { parts: [{ text: systemPrompt }] } } : {}),
+              contents,
+              generationConfig: { temperature, maxOutputTokens: maxTokens },
+            }),
+            signal: AbortSignal.timeout(90000),
+          });
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok) {
+            sendJson(res, 200, { ok: false, error: data?.error?.message || `Gemini HTTP ${resp.status}` });
+            return;
+          }
+          const reply =
+            data?.candidates?.[0]?.content?.parts?.map((p) => p?.text || '').join('') || '';
+          sendJson(res, 200, { ok: true, reply: reply || '(Empty response)', model: targetModel });
+          return;
+        }
+
+        if (provider === 'ollama') {
+          const ollamaMessages = [
+            ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
+            ...rawMessages.map((m) => ({
+              role: m.role === 'assistant' ? 'assistant' : 'user',
+              content: String(m.content || ''),
+            })),
+          ];
+          const resp = await fetch(`${baseUrl}/api/chat`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+            },
+            body: JSON.stringify({
+              model: model || 'llama3.2',
+              messages: ollamaMessages,
+              stream: false,
+              options: { temperature },
+            }),
+            signal: AbortSignal.timeout(120000),
+          });
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok) {
+            sendJson(res, 200, { ok: false, error: data?.error || `Ollama HTTP ${resp.status}` });
+            return;
+          }
+          const reply = data?.message?.content || data?.response || '';
+          sendJson(res, 200, { ok: true, reply: reply || '(Empty response)', model: data.model || model });
+          return;
+        }
+
+        // OpenAI-compatible (OpenAI, OpenRouter, Groq, xAI, DeepSeek, LM Studio, vLLM, LocalAI, OpenWebUI, Custom)
+        const chatMessages = [
+          ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
+          ...rawMessages.map((m) => ({
+            role: m.role === 'assistant' ? 'assistant' : m.role === 'system' ? 'system' : 'user',
+            content: String(m.content || ''),
+          })),
+        ];
+        const headers = { 'Content-Type': 'application/json' };
+        if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+        if (provider === 'openrouter') {
+          headers['HTTP-Referer'] = 'https://chat.protutech.vip';
+          headers['X-Title'] = 'Protutech Chat';
+        }
+        const endpoint = baseUrl.endsWith('/chat/completions')
+          ? baseUrl
+          : `${baseUrl}/chat/completions`;
+        const resp = await fetch(endpoint, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            model: model || 'gpt-4o-mini',
+            messages: chatMessages,
+            temperature,
+            max_tokens: maxTokens,
+          }),
+          signal: AbortSignal.timeout(90000),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          sendJson(res, 200, {
+            ok: false,
+            error: data?.error?.message || data?.error || `HTTP ${resp.status}`,
+          });
+          return;
+        }
+        const reply = data?.choices?.[0]?.message?.content || '';
+        sendJson(res, 200, { ok: true, reply: reply || '(Empty response)', model: data.model || model });
+      } catch (err) {
+        sendJson(res, 200, {
+          ok: false,
+          error: err instanceof Error ? err.message : 'AI request failed',
+        });
+      }
+      return;
+    }
+
+    if (pathname === '/api/ai/models' && method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        const provider = String(body.provider || 'ollama').toLowerCase();
+        const apiKey = String(body.apiKey || '').trim();
+        const baseUrl = String(body.baseUrl || '').trim().replace(/\/+$/, '');
+        if (!baseUrl) {
+          sendJson(res, 200, { ok: false, models: [], error: 'Missing Base URL' });
+          return;
+        }
+        if (provider === 'ollama') {
+          const resp = await fetch(`${baseUrl}/api/tags`, {
+            headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined,
+            signal: AbortSignal.timeout(10000),
+          });
+          const data = await resp.json().catch(() => ({}));
+          const models = Array.isArray(data.models) ? data.models.map((m) => String(m.name || m.model)).filter(Boolean) : [];
+          sendJson(res, 200, { ok: resp.ok, models });
+          return;
+        }
+        if (provider === 'gemini') {
+          const resp = await fetch(`${baseUrl}/models?key=${encodeURIComponent(apiKey)}`, {
+            signal: AbortSignal.timeout(10000),
+          });
+          const data = await resp.json().catch(() => ({}));
+          const models = Array.isArray(data.models)
+            ? data.models
+                .map((m) => String(m.name || '').replace(/^models\//, ''))
+                .filter((n) => n.includes('gemini'))
+            : [];
+          sendJson(res, 200, { ok: resp.ok, models });
+          return;
+        }
+        const resp = await fetch(`${baseUrl}/models`, {
+          headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined,
+          signal: AbortSignal.timeout(10000),
+        });
+        const data = await resp.json().catch(() => ({}));
+        const rawList = Array.isArray(data.data) ? data.data : Array.isArray(data.models) ? data.models : [];
+        const models = rawList.map((m) => String(m.id || m.name || '')).filter(Boolean).slice(0, 80);
+        sendJson(res, 200, { ok: resp.ok, models });
+      } catch (err) {
+        sendJson(res, 200, {
+          ok: false,
+          models: [],
+          error: err instanceof Error ? err.message : 'Failed to fetch models',
+        });
+      }
+      return;
+    }
+
     // Fetch live Discord Go Live screen share preview thumbnail & watch URL
     if (pathname === '/api/discord/stream-preview' && method === 'GET') {
       const activeDcToken = discordToken || discordBridge.getToken();

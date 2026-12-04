@@ -22,6 +22,7 @@ import { DiscordConnectModal } from './components/DiscordConnectModal';
 import { DiscordNativeEmbed } from './components/DiscordNativeEmbed';
 import { ClipsModal } from './components/ClipsModal';
 import { ClipperModal } from './components/ClipperModal';
+import { AiAgentModal } from './components/AiAgentModal';
 import { MusicAppsModal } from './components/MusicAppsModal';
 import { clipsService } from './services/clips';
 import { ActivityModal, EmbeddedActivityStage, type ActivityItem } from './components/ActivityModal';
@@ -317,6 +318,7 @@ export const App: React.FC = () => {
   const [isLargeFileModalOpen, setIsLargeFileModalOpen] = useState(false);
   const [isCoBrowseOpen, setIsCoBrowseOpen] = useState(false);
   const [isClipperOpen, setIsClipperOpen] = useState(false);
+  const [isAiAgentOpen, setIsAiAgentOpen] = useState(false);
   const [coBrowseInitialQuery, setCoBrowseInitialQuery] = useState<string | undefined>(undefined);
 
   // Layout Format, Zoom, Soundboard, & Voice Stage Display States
@@ -1711,6 +1713,7 @@ export const App: React.FC = () => {
               onOpenLargeFileShare={() => setIsLargeFileModalOpen(true)}
               onOpenCoBrowse={() => setIsCoBrowseOpen(prev => !prev)}
               onOpenClipper={() => setIsClipperOpen(true)}
+              onOpenAiAgent={() => setIsAiAgentOpen(true)}
               onOpenScripts={() => setIsScriptsOpen(true)}
               onMessageInjected={handleInjectedMessage}
               currentUserId={effectiveUserId}
@@ -1730,6 +1733,20 @@ export const App: React.FC = () => {
           )}
         </div>
       )}
+
+      {/* Optional Universal AI Agent Modal (All Cloud APIs + Self-Hosted LLMs) */}
+      <AiAgentModal
+        isOpen={isAiAgentOpen}
+        onClose={() => setIsAiAgentOpen(false)}
+        activeRoomName={currentRoom?.name || 'chat'}
+        recentRoomContext={messages
+          .slice(-12)
+          .map(m => `${m.senderName}: ${m.body}`)
+          .join('\n')}
+        onShareToChat={text => {
+          void handleSendMessage(text);
+        }}
+      />
 
       {/* Medal-Style Low-CPU Game Clipper & Direct Clip Insert Modal */}
       <ClipperModal

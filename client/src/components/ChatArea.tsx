@@ -38,6 +38,7 @@ import {
   Film,
   Copy,
   Video,
+  Bot,
 } from 'lucide-react';
 import type { MatrixMessage, MatrixRoom } from '../types';
 import { EmojiPicker } from './EmojiPicker';
@@ -50,6 +51,7 @@ import { matrix } from '../services/matrix';
 import { steamService } from '../services/steam';
 import { vencord } from '../services/vencord';
 import { scriptEngine } from '../services/scriptEngine';
+import { aiAgent } from '../services/aiAgent';
 import { discordSettingsSync } from '../services/discordSettingsSync';
 import {
   fileTransferService,
@@ -103,6 +105,7 @@ export interface ChatAreaProps {
   onOpenLargeFileShare?: () => void;
   onOpenCoBrowse?: () => void;
   onOpenClipper?: () => void;
+  onOpenAiAgent?: () => void;
   onOpenScripts?: () => void;
   onMessageInjected?: (message: MatrixMessage) => void;
   currentUserId?: string;
@@ -1076,6 +1079,23 @@ const ChatInputBar = React.memo<ChatInputBarProps>(
       const activeReply = replyingTo || undefined;
       if (replyingTo) onCancelReply();
 
+      // Direct /ai or @ai question to connected AI Agent (optional feature)
+      const aiMatch = trimmed.match(/^(?:\/ai|@ai)\s+(.+)$/is);
+      if (aiMatch) {
+        const aiCfg = aiAgent.getConfig();
+        if (aiCfg.enabled && aiCfg.allowSlashAiInChat) {
+          const question = aiMatch[1].trim();
+          onSendMessage(trimmed, activeReply);
+          const aiRes = await aiAgent.ask(question, { saveToHistory: true });
+          if (aiRes.ok && aiRes.reply) {
+            onSendMessage(`🤖 **AI (${aiRes.model || aiCfg.model}):**\n${aiRes.reply}`);
+          } else if (aiRes.error) {
+            onSendMessage(`🤖 **AI Error:** ${aiRes.error}`);
+          }
+          return;
+        }
+      }
+
       if (trimmed.startsWith('/')) {
         const cmdResult = await scriptEngine.executeSlashCommand(
           trimmed,
@@ -1694,6 +1714,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   onOpenLargeFileShare,
   onOpenCoBrowse,
   onOpenClipper,
+  onOpenAiAgent,
   onOpenScripts,
   onMessageInjected,
   currentUserId,
@@ -2039,6 +2060,20 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               title="Large Files"
             >
               <Package className="w-[18px] h-[18px]" />
+            </button>
+          )}
+
+          {/* Optional AI Agent (All APIs + Self-Hosted) */}
+          {onOpenAiAgent && (
+            <button
+              type="button"
+              onClick={onOpenAiAgent}
+              data-testid="chat-ai-agent-btn"
+              aria-label="AI Agent"
+              className="w-8 h-8 rounded hover:bg-[var(--bg-item-hover)] hover:text-indigo-400 flex items-center justify-center transition-colors cursor-pointer"
+              title="AI Agent (Connect API or Self-Hosted LLM)"
+            >
+              <Bot className="w-[18px] h-[18px]" />
             </button>
           )}
 
