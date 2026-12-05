@@ -1355,6 +1355,28 @@ export const App: React.FC = () => {
     setIsDiscordHubOpen(true);
   };
 
+  const [deviceSwitchToast, setDeviceSwitchToast] = useState<string | null>(null);
+  useEffect(() => {
+    let timer: number | null = null;
+    const unsub = livekit.subscribeDeviceSwitch(ev => {
+      const msg =
+        ev.reason === 'connected'
+          ? ev.kind === 'input'
+            ? `🎙️ Auto-switched Mic → ${ev.label}`
+            : `🎧 Auto-switched Output → ${ev.label}`
+          : `⚠️ Unplugged — fell back to ${ev.label}`;
+      setDeviceSwitchToast(msg);
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        setDeviceSwitchToast(null);
+      }, 3500);
+    });
+    return () => {
+      unsub();
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, []);
+
   const zoomHudPill = showZoomHud ? (
     <div
       data-testid="zoom-hud-pill"
@@ -1782,6 +1804,16 @@ export const App: React.FC = () => {
 
       {/* Transient 2-Second Zoom HUD Pill */}
       {zoomHudPill}
+
+      {/* Transient Audio Device Auto-Switch Toast */}
+      {deviceSwitchToast && (
+        <div
+          data-testid="device-switch-toast"
+          className="fixed bottom-4 right-4 z-[9950] bg-[var(--bg-popout)]/95 border border-[var(--border-subtle)] shadow-2xl rounded-lg px-3.5 py-2 text-xs font-semibold text-[var(--text-header)] flex items-center gap-2"
+        >
+          <span>{deviceSwitchToast}</span>
+        </div>
+      )}
 
       {/* Non-intrusive Bottom-Right Soundboard Play Toasts */}
       {soundboardToasts.length > 0 && (

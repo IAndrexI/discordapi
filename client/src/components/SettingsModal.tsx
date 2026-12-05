@@ -313,6 +313,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [selectedOutputId, setSelectedOutputId] = useState<string>(() =>
     livekit.getSelectedOutputDeviceId()
   );
+  const [autoSwitchInput, setAutoSwitchInput] = useState<boolean>(() =>
+    livekit.getAutoSwitchInput()
+  );
+  const [autoSwitchOutput, setAutoSwitchOutput] = useState<boolean>(() =>
+    livekit.getAutoSwitchOutput()
+  );
   const [soundboardVolume, setSoundboardVolume] = useState<number>(() =>
     soundboardService.getMasterVolume()
   );
@@ -605,6 +611,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     const unsubLivekit = livekit.subscribe(() => {
       setMicLoopbackEnabled(livekit.isMicLoopbackEnabled());
       setLoopbackVolume(livekit.getLoopbackVolume());
+      setSelectedInputId(livekit.getSelectedInputDeviceId());
+      setSelectedOutputId(livekit.getSelectedOutputDeviceId());
+      setAutoSwitchInput(livekit.getAutoSwitchInput());
+      setAutoSwitchOutput(livekit.getAutoSwitchOutput());
+    });
+    const unsubDeviceSwitch = livekit.subscribeDeviceSwitch(() => {
+      void refreshAudioDevices();
     });
     return () => {
       unsubIcon();
@@ -618,6 +631,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       unsubAudioLevel();
       unsubNoise();
       unsubLivekit();
+      unsubDeviceSwitch();
     };
   }, []);
 
@@ -3646,6 +3660,53 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         ))}
                       </select>
                     </div>
+                  </div>
+
+                  {/* Auto-Switch New Devices */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[var(--border-subtle)]">
+                    <label className="flex items-start gap-2.5 p-2 rounded-md bg-[var(--bg-channels)]/70 border border-[var(--border-subtle)] cursor-pointer hover:border-[var(--discord-blurple)]/50 transition-colors">
+                      <input
+                        type="checkbox"
+                        checked={autoSwitchInput}
+                        data-testid="settings-auto-switch-input"
+                        onChange={e => {
+                          const next = e.target.checked;
+                          setAutoSwitchInput(next);
+                          livekit.setAutoSwitchInput(next);
+                        }}
+                        className="mt-0.5 accent-[var(--discord-blurple)] cursor-pointer"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-[var(--text-header)]">
+                          Auto-Switch Input
+                        </div>
+                        <div className="text-[11px] text-[var(--text-muted)]">
+                          Switch microphone automatically when a new device connects
+                        </div>
+                      </div>
+                    </label>
+
+                    <label className="flex items-start gap-2.5 p-2 rounded-md bg-[var(--bg-channels)]/70 border border-[var(--border-subtle)] cursor-pointer hover:border-[var(--discord-blurple)]/50 transition-colors">
+                      <input
+                        type="checkbox"
+                        checked={autoSwitchOutput}
+                        data-testid="settings-auto-switch-output"
+                        onChange={e => {
+                          const next = e.target.checked;
+                          setAutoSwitchOutput(next);
+                          livekit.setAutoSwitchOutput(next);
+                        }}
+                        className="mt-0.5 accent-[var(--discord-blurple)] cursor-pointer"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-[var(--text-header)]">
+                          Auto-Switch Output
+                        </div>
+                        <div className="text-[11px] text-[var(--text-muted)]">
+                          Switch speakers/headphones automatically when a new device connects
+                        </div>
+                      </div>
+                    </label>
                   </div>
                 </div>
 

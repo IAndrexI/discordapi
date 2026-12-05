@@ -39,7 +39,16 @@ const VOICE_BROADCAST_CHANNEL = 'protutech_voice_room_v2';
 const STORAGE_KEY_LOOPBACK_VOLUME = 'protutech_loopback_volume';
 const STORAGE_KEY_INPUT_DEVICE = 'protutech_audio_input_device';
 const STORAGE_KEY_OUTPUT_DEVICE = 'protutech_audio_output_device';
+const STORAGE_KEY_AUTO_SWITCH_INPUT = 'protutech_auto_switch_input';
+const STORAGE_KEY_AUTO_SWITCH_OUTPUT = 'protutech_auto_switch_output';
 const STORAGE_KEY_NOISE_THRESHOLD = 'protutech_noise_threshold_db';
+
+export interface AudioDeviceSwitchEvent {
+  kind: 'input' | 'output';
+  deviceId: string;
+  label: string;
+  reason: 'connected' | 'fallback';
+}
 
 const SCREEN_QUALITY_MAP: Record<
   ScreenShareQuality,
@@ -220,6 +229,13 @@ class LiveKitVoiceService {
   private loopbackVolume: number = 100;
   private selectedInputDeviceId: string = 'default';
   private selectedOutputDeviceId: string = 'default';
+  private autoSwitchInput: boolean = true;
+  private autoSwitchOutput: boolean = true;
+  private knownInputDeviceIds: Set<string> = new Set();
+  private knownOutputDeviceIds: Set<string> = new Set();
+  private deviceSnapshotReady: boolean = false;
+  private deviceChangeDebounce: number | null = null;
+  private deviceSwitchListeners: Set<(ev: AudioDeviceSwitchEvent) => void> = new Set();
 
   // Camera & Screen share streams + synthetic canvas timers
   private localCameraStream: MediaStream | null = null;
@@ -256,6 +272,10 @@ class LiveKitVoiceService {
         if (savedIn) this.selectedInputDeviceId = savedIn;
         const savedOut = localStorage.getItem(STORAGE_KEY_OUTPUT_DEVICE);
         if (savedOut) this.selectedOutputDeviceId = savedOut;
+        const savedAutoIn = localStorage.getItem(STORAGE_KEY_AUTO_SWITCH_INPUT);
+        if (savedAutoIn !== null) this.autoSwitchInput = savedAutoIn !== 'false';
+        const savedAutoOut = localStorage.getItem(STORAGE_KEY_AUTO_SWITCH_OUTPUT);
+        if (savedAutoOut !== null) this.autoSwitchOutput = savedAutoOut !== 'false';
         const savedThresh = localStorage.getItem(STORAGE_KEY_NOISE_THRESHOLD);
         if (savedThresh !== null) {
           const parsedT = Number(savedThresh);
@@ -285,6 +305,7 @@ class LiveKitVoiceService {
     });
 
     if (typeof window !== 'undefined') {
+      this.initDeviceAutoSwitchWatcher();
       window.addEventListener('beforeunload', () => {
         this.postBroadcast({
           type: 'leave',
@@ -595,6 +616,163 @@ class LiveKitVoiceService {
     } catch {
       return { inputs: [], outputs: [] };
     }
+  }
+
+  public getAutoSwitchInput(): boolean {
+    return this.autoSwitchInput;
+  }
+
+  public setAutoSwitchInput(enabled: boolean): void {
+    this.autoSwitchInput = Boolean(enabled);
+    if (typeof localStorage !== 'undefined') {
+      try {
+        localStorage.setItem(STORAGE_KEY_AUTO_SWITCH_INPUT, String(this.autoSwitchInput));
+      } catch {
+        // Ignore
+      }
+    }
+    this.notify();
+  }
+
+  public getAutoSwitchOutput(): boolean {
+    return this.autoSwitchOutput;
+  }
+
+  public setAutoSwitchOutput(enabled: boolean): void {
+    this.autoSwitchOutput = Boolean(enabled);
+    if (typeof localStorage !== 'undefined') {
+      try {
+        localStorage.setItem(STORAGE_KEY_AUTO_SWITCH_OUTPUT, String(this.autoSwitchOutput));
+      } catch {
+        // Ignore
+      }
+    }
+    this.notify();
+  }
+
+  public subscribeDeviceSwitch(cb: (ev: AudioDeviceSwitchEvent) => void): () => void {
+    this.deviceSwitchListeners.add(cb);
+    return () => {
+      this.deviceSwitchListeners.delete(cb);
+    };
+  }
+
+  private emitDeviceSwitch(ev: AudioDeviceSwitchEvent): void {
+    this.deviceSwitchListeners.forEach((cb) => cb(ev));
+  }
+
+  private initDeviceAutoSwitchWatcher(): void {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.enumerateDevices) return;
+
+    const isPhysicalId = (id: string) =>
+      Boolean(id) && id !== 'default' && id !== 'communications';
+
+    const seedSnapshot = async () => {
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        this.knownInputDeviceIds = new Set(
+          devices
+            .filter((d) => d.kind === 'audioinput' && isPhysicalId(d.deviceId))
+            .map((d) => d.deviceId)
+        );
+        this.knownOutputDeviceIds = new Set(
+          devices
+            .filter((d) => d.kind === 'audiooutput' && isPhysicalId(d.deviceId))
+            .map((d) => d.deviceId)
+        );
+        this.deviceSnapshotReady = true;
+      } catch {
+        // Ignore enumerate errors
+      }
+    };
+
+    void seedSnapshot();
+
+    const handleDeviceChange = async () => {
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const currentInputs = devices.filter(
+          (d) => d.kind === 'audioinput' && isPhysicalId(d.deviceId)
+        );
+        const currentOutputs = devices.filter(
+          (d) => d.kind === 'audiooutput' && isPhysicalId(d.deviceId)
+        );
+        const currentInputIds = new Set(currentInputs.map((d) => d.deviceId));
+        const currentOutputIds = new Set(currentOutputs.map((d) => d.deviceId));
+
+        if (!this.deviceSnapshotReady) {
+          this.knownInputDeviceIds = currentInputIds;
+          this.knownOutputDeviceIds = currentOutputIds;
+          this.deviceSnapshotReady = true;
+          this.notify();
+          return;
+        }
+
+        // 1. Newly connected input device (microphone / headset)
+        const newlyAddedInput = currentInputs.find((d) => !this.knownInputDeviceIds.has(d.deviceId));
+        if (newlyAddedInput && this.autoSwitchInput) {
+          await this.setInputDevice(newlyAddedInput.deviceId);
+          this.emitDeviceSwitch({
+            kind: 'input',
+            deviceId: newlyAddedInput.deviceId,
+            label: newlyAddedInput.label || 'New Microphone',
+            reason: 'connected',
+          });
+        } else if (
+          this.selectedInputDeviceId !== 'default' &&
+          !currentInputIds.has(this.selectedInputDeviceId)
+        ) {
+          await this.setInputDevice('default');
+          this.emitDeviceSwitch({
+            kind: 'input',
+            deviceId: 'default',
+            label: 'Default Microphone',
+            reason: 'fallback',
+          });
+        }
+
+        // 2. Newly connected output device (speakers / headphones)
+        const newlyAddedOutput = currentOutputs.find(
+          (d) => !this.knownOutputDeviceIds.has(d.deviceId)
+        );
+        if (newlyAddedOutput && this.autoSwitchOutput) {
+          await this.setOutputDevice(newlyAddedOutput.deviceId);
+          this.emitDeviceSwitch({
+            kind: 'output',
+            deviceId: newlyAddedOutput.deviceId,
+            label: newlyAddedOutput.label || 'New Audio Output',
+            reason: 'connected',
+          });
+        } else if (
+          this.selectedOutputDeviceId !== 'default' &&
+          !currentOutputIds.has(this.selectedOutputDeviceId)
+        ) {
+          await this.setOutputDevice('default');
+          this.emitDeviceSwitch({
+            kind: 'output',
+            deviceId: 'default',
+            label: 'Default Speaker / Headphones',
+            reason: 'fallback',
+          });
+        }
+
+        this.knownInputDeviceIds = currentInputIds;
+        this.knownOutputDeviceIds = currentOutputIds;
+        this.notify();
+      } catch {
+        // Ignore transient devicechange errors
+      }
+    };
+
+    navigator.mediaDevices.addEventListener('devicechange', () => {
+      if (this.deviceChangeDebounce !== null) {
+        window.clearTimeout(this.deviceChangeDebounce);
+      }
+      this.deviceChangeDebounce = window.setTimeout(() => {
+        this.deviceChangeDebounce = null;
+        void handleDeviceChange();
+      }, 350);
+    });
   }
 
   public getSelectedInputDeviceId(): string {
