@@ -127,100 +127,7 @@ export function useAutoUpdater() {
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [lastCheckedAt, setLastCheckedAt] = useState<number | null>(null);
   const initialBuildTimeRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    const onPrefChange = (e: Event) => {
-      const detail = (e as CustomEvent<boolean>).detail;
-      const next = typeof detail === 'boolean' ? detail : isAutoUpdaterEnabled();
-      setEnabledState(next);
-      if (!next) {
-        setUpdateAvailable(false);
-      }
-    };
-    window.addEventListener(UPDATER_PREF_EVENT, onPrefChange);
-    return () => window.removeEventListener(UPDATER_PREF_EVENT, onPrefChange);
-  }, []);
-
-  useEffect(() => {
-    if (!autoUpdaterEnabled) return;
-
-    let timer: number | null = null;
-    let isDisposed = false;
-
-    const checkVersion = async () => {
-      const data = await fetchLatestVersionPayload();
-      if (!data || !data.version || isDisposed) return;
-
-      const effective = getEffectiveAppVersion();
-      if (initialBuildTimeRef.current === null && data.buildTime) {
-        initialBuildTimeRef.current = data.buildTime;
-      }
-
-      if (compareSemver(data.version, effective) > 0 && !isDisposed) {
-        setUpdateAvailable(true);
-        setNewVersion(data.version);
-      }
-    };
-
-    void checkVersion();
-    timer = window.setInterval(() => void checkVersion(), 15000);
-
-    const onFocus = () => void checkVersion();
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') void checkVersion();
-    };
-
-    window.addEventListener('focus', onFocus);
-    document.addEventListener('visibilitychange', onVisibility);
-
-    return () => {
-      isDisposed = true;
-      if (timer) clearInterval(timer);
-      window.removeEventListener('focus', onFocus);
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-  }, [autoUpdaterEnabled]);
-
-  const checkForUpdatesNow = useCallback(async (): Promise<ManualUpdateCheckResult> => {
-    setChecking(true);
-    try {
-      const data = await fetchLatestVersionPayload();
-      setLastCheckedAt(Date.now());
-      if (!data) {
-        return { status: 'error', currentVersion: CURRENT_APP_VERSION };
-      }
-      const effective = getEffectiveAppVersion();
-      const isNewer =
-        compareSemver(data.version, effective) > 0 ||
-        (initialBuildTimeRef.current !== null && data.buildTime > initialBuildTimeRef.current && compareSemver(data.version, effective) >= 0);
-      if (isNewer) {
-        setUpdateAvailable(true);
-        setNewVersion(data.version);
-        return {
-          status: 'update-available',
-          currentVersion: effective,
-          latestVersion: data.version,
-          downloadUrl:
-            data.downloadUrl ||
-            'https://github.com/IAndrexI/discordapi/releases/latest/download/ProtutechChat-Setup.exe',
-          source: data.source,
-        };
-      }
-      setUpdateAvailable(false);
-      return {
-        status: 'up-to-date',
-        currentVersion: effective,
-        latestVersion: data.version,
-        source: data.source,
-      };
-    } finally {
-      setChecking(false);
-    }
-  }, []);
-
-  const dismissUpdate = useCallback(() => {
-    setUpdateAvailable(false);
-  }, []);
+  const forceUpdatingVersionRef = useRef<string | null>(null);
 
   const restartAndApplyUpdate = useCallback(async () => {
     setUpdateError(null);
@@ -258,6 +165,108 @@ export function useAutoUpdater() {
       });
     }
     window.location.reload();
+  }, []);
+
+  useEffect(() => {
+    const onPrefChange = (e: Event) => {
+      const detail = (e as CustomEvent<boolean>).detail;
+      const next = typeof detail === 'boolean' ? detail : isAutoUpdaterEnabled();
+      setEnabledState(next);
+      if (!next) {
+        setUpdateAvailable(false);
+      }
+    };
+    window.addEventListener(UPDATER_PREF_EVENT, onPrefChange);
+    return () => window.removeEventListener(UPDATER_PREF_EVENT, onPrefChange);
+  }, []);
+
+  useEffect(() => {
+    if (!autoUpdaterEnabled) return;
+
+    let timer: number | null = null;
+    let isDisposed = false;
+
+    const checkVersion = async () => {
+      const data = await fetchLatestVersionPayload();
+      if (!data || !data.version || isDisposed) return;
+
+      const effective = getEffectiveAppVersion();
+      if (initialBuildTimeRef.current === null && data.buildTime) {
+        initialBuildTimeRef.current = data.buildTime;
+      }
+
+      if (compareSemver(data.version, effective) > 0 && !isDisposed) {
+        setUpdateAvailable(true);
+        setNewVersion(data.version);
+        if (forceUpdatingVersionRef.current !== data.version) {
+          forceUpdatingVersionRef.current = data.version;
+          void restartAndApplyUpdate();
+        }
+      }
+    };
+
+    void checkVersion();
+    timer = window.setInterval(() => void checkVersion(), 15000);
+
+    const onFocus = () => void checkVersion();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') void checkVersion();
+    };
+
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      isDisposed = true;
+      if (timer) clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [autoUpdaterEnabled]);
+
+  const checkForUpdatesNow = useCallback(async (): Promise<ManualUpdateCheckResult> => {
+    setChecking(true);
+    try {
+      const data = await fetchLatestVersionPayload();
+      setLastCheckedAt(Date.now());
+      if (!data) {
+        return { status: 'error', currentVersion: CURRENT_APP_VERSION };
+      }
+      const effective = getEffectiveAppVersion();
+      const isNewer =
+        compareSemver(data.version, effective) > 0 ||
+        (initialBuildTimeRef.current !== null && data.buildTime > initialBuildTimeRef.current && compareSemver(data.version, effective) >= 0);
+      if (isNewer) {
+        setUpdateAvailable(true);
+        setNewVersion(data.version);
+        if (forceUpdatingVersionRef.current !== data.version) {
+          forceUpdatingVersionRef.current = data.version;
+          void restartAndApplyUpdate();
+        }
+        return {
+          status: 'update-available',
+          currentVersion: effective,
+          latestVersion: data.version,
+          downloadUrl:
+            data.downloadUrl ||
+            'https://github.com/IAndrexI/discordapi/releases/latest/download/ProtutechChat-Setup.exe',
+          source: data.source,
+        };
+      }
+      setUpdateAvailable(false);
+      return {
+        status: 'up-to-date',
+        currentVersion: effective,
+        latestVersion: data.version,
+        source: data.source,
+      };
+    } finally {
+      setChecking(false);
+    }
+  }, []);
+
+  const dismissUpdate = useCallback(() => {
+    setUpdateAvailable(false);
   }, []);
 
   return {
