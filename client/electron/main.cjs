@@ -252,9 +252,31 @@ function compareSemverMain(a, b) {
   return 0;
 }
 
+function getActiveOtaDir() {
+  try {
+    const activePointerPath = path.join(app.getPath('userData'), 'ota-active.json');
+    if (fs.existsSync(activePointerPath)) {
+      const pointer = JSON.parse(fs.readFileSync(activePointerPath, 'utf8'));
+      if (
+        pointer?.dir &&
+        fs.existsSync(path.join(pointer.dir, 'index.html')) &&
+        fs.existsSync(path.join(pointer.dir, 'version.json')) &&
+        fs.existsSync(path.join(pointer.dir, 'assets'))
+      ) {
+        return pointer.dir;
+      }
+    }
+  } catch {
+    // Ignore pointer read errors
+  }
+  const legacyDir = path.join(app.getPath('userData'), 'ota-dist');
+  return fs.existsSync(legacyDir) ? legacyDir : null;
+}
+
 function getValidOtaIndexPath() {
   try {
-    const otaDir = path.join(app.getPath('userData'), 'ota-dist');
+    const otaDir = getActiveOtaDir();
+    if (!otaDir) return null;
     const otaIndex = path.join(otaDir, 'index.html');
     const otaVersionPath = path.join(otaDir, 'version.json');
     const otaAssetsDir = path.join(otaDir, 'assets');
@@ -1006,11 +1028,14 @@ ipcMain.handle('check-for-updates', async () => {
 function getCurrentEffectiveVersion() {
   let effective = app.getVersion() || '1.0.0';
   try {
-    const otaVerPath = path.join(app.getPath('userData'), 'ota-dist', 'version.json');
-    if (fs.existsSync(otaVerPath)) {
-      const otaData = JSON.parse(fs.readFileSync(otaVerPath, 'utf8'));
-      if (otaData?.version && compareSemverMain(otaData.version, effective) > 0) {
-        effective = String(otaData.version).replace(/^v/i, '');
+    const activeDir = getActiveOtaDir();
+    if (activeDir) {
+      const otaVerPath = path.join(activeDir, 'version.json');
+      if (fs.existsSync(otaVerPath)) {
+        const otaData = JSON.parse(fs.readFileSync(otaVerPath, 'utf8'));
+        if (otaData?.version && compareSemverMain(otaData.version, effective) > 0) {
+          effective = String(otaData.version).replace(/^v/i, '');
+        }
       }
     }
   } catch {
@@ -1076,26 +1101,52 @@ async function applyOtaBundleUpdate() {
     let html = await htmlRes.text();
     if (!html.includes('<div id="root">')) return { ok: false, error: `Invalid index.html from ${bestSource.name}` };
 
-    // Match ./assets/..., /chat/assets/..., or /assets/...
+    // Match ./assets/..., /chat/assets/..., or /assets/... plus any manifest-listed JS/CSS chunks
     const assetMatches = [...html.matchAll(/(?:src|href)=["'](?:\.\/|\/chat\/|\/)?assets\/([^"']+)["']/g)];
-    const uniqueAssets = [...new Set(assetMatches.map(m => m[1]))];
+    const manifestAssets = Array.isArray(bestVersionData.assets) ? bestVersionData.assets : [];
+    const uniqueAssets = [...new Set([...assetMatches.map(m => m[1]), ...manifestAssets])];
     if (uniqueAssets.length === 0 || !uniqueAssets.some(f => f.endsWith('.js'))) {
       return { ok: false, error: 'No JS bundle assets found in remote index.html' };
     }
 
-    const otaDir = path.join(app.getPath('userData'), 'ota-dist');
-    const stagingDir = path.join(app.getPath('userData'), `ota-staging-${Date.now()}`);
+    const userDataDir = app.getPath('userData');
+    const stagingDir = path.join(userDataDir, `ota-dist-${bestVersionData.version}-${Date.now()}`);
     const stagingAssets = path.join(stagingDir, 'assets');
     fs.mkdirSync(stagingAssets, { recursive: true });
 
     for (const fileName of uniqueAssets) {
       const aRes = await fetch(`${bestSource.assetsBaseUrl}/${fileName}`, { cache: 'no-store' });
       if (!aRes.ok) {
-        fs.rmSync(stagingDir, { recursive: true, force: true });
+        try { fs.rmSync(stagingDir, { recursive: true, force: true }); } catch {}
         return { ok: false, error: `Failed to download asset ${fileName} from ${bestSource.name} (HTTP ${aRes.status})` };
       }
       const buf = Buffer.from(await aRes.arrayBuffer());
       fs.writeFileSync(path.join(stagingAssets, fileName), buf);
+    }
+
+    // Copy local WASM, mediapipe, vad, updater.js, and icon.png from bundled dist so offline AI/voice models work
+    const bundledDistDir = path.join(__dirname, '../dist');
+    const bundledAssetsDir = path.join(bundledDistDir, 'assets');
+    if (fs.existsSync(bundledAssetsDir)) {
+      for (const f of fs.readdirSync(bundledAssetsDir)) {
+        if (f.endsWith('.wasm') && !fs.existsSync(path.join(stagingAssets, f))) {
+          try { fs.copyFileSync(path.join(bundledAssetsDir, f), path.join(stagingAssets, f)); } catch {}
+        }
+      }
+    }
+    for (const sub of ['mediapipe', 'vad']) {
+      const srcSub = path.join(bundledDistDir, sub);
+      if (fs.existsSync(srcSub)) {
+        const destSub = path.join(stagingDir, sub);
+        fs.mkdirSync(destSub, { recursive: true });
+        for (const f of fs.readdirSync(srcSub)) {
+          try { fs.copyFileSync(path.join(srcSub, f), path.join(destSub, f)); } catch {}
+        }
+      }
+    }
+    const localUpdater = path.join(bundledDistDir, 'updater.js');
+    if (fs.existsSync(localUpdater)) {
+      try { fs.copyFileSync(localUpdater, path.join(stagingDir, 'updater.js')); } catch {}
     }
 
     // Also copy local icon.png if available
@@ -1108,13 +1159,33 @@ async function applyOtaBundleUpdate() {
     fs.writeFileSync(path.join(stagingDir, 'index.html'), html, 'utf8');
     fs.writeFileSync(path.join(stagingDir, 'version.json'), JSON.stringify(bestVersionData, null, 2), 'utf8');
 
-    // Atomic swap staging -> ota-dist
-    fs.rmSync(otaDir, { recursive: true, force: true });
-    fs.renameSync(stagingDir, otaDir);
+    // Atomically point ota-active.json to the new versioned directory (avoids Windows EBUSY on locked files)
+    fs.writeFileSync(
+      path.join(userDataDir, 'ota-active.json'),
+      JSON.stringify({ version: bestVersionData.version, dir: stagingDir, updatedAt: Date.now() }, null, 2),
+      'utf8'
+    );
+
+    // Best-effort cleanup of older ota-dist* folders
+    try {
+      for (const entry of fs.readdirSync(userDataDir)) {
+        if (entry.startsWith('ota-dist') && path.join(userDataDir, entry) !== stagingDir) {
+          try { fs.rmSync(path.join(userDataDir, entry), { recursive: true, force: true }); } catch {}
+        }
+      }
+    } catch {}
 
     if (mainWindow && !mainWindow.isDestroyed()) {
-      await mainWindow.webContents.session.clearCache();
-      await mainWindow.loadFile(path.join(otaDir, 'index.html'));
+      const nextIndex = path.join(stagingDir, 'index.html');
+      setTimeout(() => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          void mainWindow.webContents.session.clearCache().then(() => {
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              void mainWindow.loadFile(nextIndex);
+            }
+          });
+        }
+      }, 120);
     }
     return {
       ok: true,

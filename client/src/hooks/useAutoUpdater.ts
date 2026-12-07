@@ -141,7 +141,7 @@ export function useAutoUpdater() {
           error?: string;
         };
         if (res.ok) {
-          if (res.mode === 'ota' && res.version) {
+          if ((res.mode === 'ota' || res.mode === 'up-to-date') && res.version) {
             try {
               localStorage.setItem('protutech_ota_version', res.version);
             } catch {

@@ -83,10 +83,14 @@ if (fs.existsSync(path.join(clientDistDir, 'index.html')) && fs.existsSync(path.
       }
     }
   }
+  if (fs.existsSync(path.join(clientDistDir, 'updater.js'))) {
+    fs.copyFileSync(path.join(clientDistDir, 'updater.js'), path.join(otaBundleDir, 'updater.js'));
+  }
   const otaVersionPayload = {
     version: packageJson.version,
     updatedAt: new Date().toISOString(),
     buildTime: Date.now(),
+    assets: assetFiles.filter((f) => /\.(js|css)$/i.test(f)),
   };
   fs.writeFileSync(path.join(otaBundleDir, 'version.json'), JSON.stringify(otaVersionPayload, null, 2));
   console.log(`✅ Synced GitHub OTA bundle v${packageJson.version} (${assetFiles.length} assets) -> ${otaBundleDir}`);
