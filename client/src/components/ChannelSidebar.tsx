@@ -800,15 +800,50 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                   )}
                   <span>Text Channels</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenAddModal?.('server')}
-                  className="p-0.5 text-[var(--text-muted)] hover:text-[var(--text-header)] transition-colors cursor-pointer"
-                  aria-label="Add Channel"
-                  title="Add Channel"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const input = window.prompt(
+                        'Enter Discord invite (discord.gg/...) or channel link (discord.com/channels/...):'
+                      );
+                      if (!input || !input.trim()) return;
+                      const customBase = (localStorage.getItem('protutech_custom_server_url') || '').replace(/\/+$/, '');
+                      const base = customBase || (window.location.protocol === 'file:' ? 'http://127.0.0.1:4175' : '');
+                      const token = localStorage.getItem('protutech_access_token') || '';
+                      void fetch(`${base}/api/discord/join`, {
+                        method: 'POST',
+                        headers: {
+                          'Content-Type': 'application/json',
+                          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                        },
+                        body: JSON.stringify({ input: input.trim() }),
+                      })
+                        .then(r => r.json())
+                        .then((d: { ok?: boolean; roomId?: string; error?: string }) => {
+                          if (d?.ok && d.roomId) {
+                            onSelectRoom(d.roomId);
+                          } else if (d?.error) {
+                            window.alert(d.error);
+                          }
+                        })
+                        .catch(() => {});
+                    }}
+                    className="px-1.5 py-0.5 rounded bg-[var(--discord-blurple)]/20 hover:bg-[var(--discord-blurple)] text-[10px] font-bold text-[var(--accent-cyan)] hover:text-white transition-colors cursor-pointer"
+                    title="Join Discord Invite or Channel URL"
+                  >
+                    Join
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenAddModal?.('server')}
+                    className="p-0.5 text-[var(--text-muted)] hover:text-[var(--text-header)] transition-colors cursor-pointer"
+                    aria-label="Add Channel"
+                    title="Add Channel"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
 
               {!textCollapsed && (

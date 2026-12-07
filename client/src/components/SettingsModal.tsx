@@ -166,6 +166,8 @@ interface SettingsModalProps {
   onOpenEquicord?: () => void;
   onOpenSoundboard?: () => void;
   onOpenDiscordConnect?: () => void;
+  discordClientMode?: 'bridged' | 'direct_equicord';
+  onChangeDiscordClientMode?: (mode: 'bridged' | 'direct_equicord') => void;
 }
 
 const BANNER_PRESET_COLORS = [
@@ -192,6 +194,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onOpenEquicord,
   onOpenSoundboard,
   onOpenDiscordConnect,
+  discordClientMode = 'bridged',
+  onChangeDiscordClientMode,
 }) => {
   const [discordLatencyWarningEnabled, setDiscordLatencyWarningEnabled] = useState(
     () => !isDiscordLatencyWarningSuppressed()
@@ -4098,6 +4102,64 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <span>Encrypted Session &amp; Bridge Sync Ready</span>
                 </div>
               </div>
+
+              {/* DISCORD CLIENT MODE (Settings-only toggle) */}
+              {onChangeDiscordClientMode && (
+                <div className="bg-[var(--bg-userpanel)] rounded-lg p-5 border border-[var(--border-subtle)] space-y-3">
+                  <div>
+                    <div className="text-xs font-bold text-[var(--text-header)] uppercase tracking-wider">
+                      Discord Client Mode
+                    </div>
+                    <p className="text-xs text-[var(--text-muted)] mt-1">
+                      Choose between Bridged Mode (Protutech UI with synced Discord servers, channels, emojis, and members) or Direct Discord Mode (native Discord access point with Equicord installed, no bridge replication).
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => onChangeDiscordClientMode('bridged')}
+                      className={`p-3 rounded-lg border text-left transition-all cursor-pointer ${
+                        discordClientMode === 'bridged'
+                          ? 'bg-[var(--discord-blurple)]/15 border-[var(--discord-blurple)] text-[var(--text-header)]'
+                          : 'bg-[var(--bg-channels)] border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-header)]'
+                      }`}
+                    >
+                      <div className="text-xs font-bold flex items-center justify-between">
+                        <span>Bridged Mode</span>
+                        {discordClientMode === 'bridged' && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--discord-blurple)] text-white">
+                            Active
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] opacity-80 mt-1">
+                        Protutech UI with synced Discord channels, Nitro emojis &amp; members.
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChangeDiscordClientMode('direct_equicord')}
+                      className={`p-3 rounded-lg border text-left transition-all cursor-pointer ${
+                        discordClientMode === 'direct_equicord'
+                          ? 'bg-emerald-500/15 border-emerald-500 text-[var(--text-header)]'
+                          : 'bg-[var(--bg-channels)] border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-header)]'
+                      }`}
+                    >
+                      <div className="text-xs font-bold flex items-center justify-between">
+                        <span>Direct Discord + Equicord</span>
+                        {discordClientMode === 'direct_equicord' && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-600 text-white">
+                            Active
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] opacity-80 mt-1">
+                        Native Discord access point with Equicord installed (no bridge).
+                      </div>
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* EMAIL ACCOUNT LINKING */}
               <div className="bg-[var(--bg-userpanel)] rounded-lg p-5 border border-[var(--border-subtle)] space-y-4">

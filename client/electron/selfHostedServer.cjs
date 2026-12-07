@@ -3018,8 +3018,11 @@ startQr();
         }
         const gId = localGuild?.id || `dc_guild_${discordGuildId}`;
         const gName = localGuild?.name || 'Discord Server';
+        const allowedTypes = new Set([0, 2, 5, 10, 11, 12, 13, 15, 16]);
+        let firstChannelId = null;
         for (const ch of chRes.data) {
-          if (ch.type !== 0 && ch.type !== 2 && ch.type !== 5 && ch.type !== 13 && ch.type !== 15) continue;
+          if (!allowedTypes.has(Number(ch.type))) continue;
+          if (!firstChannelId && (ch.type === 0 || ch.type === 5)) firstChannelId = String(ch.id);
           const roomId = `!dc_${ch.id}:discord.bridge`;
           const isVoice = ch.type === 2 || ch.type === 13;
           const existingRoom = db.rooms.find((r) => r.id === roomId || r.discordChannelId === String(ch.id));
@@ -3053,8 +3056,75 @@ startQr();
           }
           syncedRooms += 1;
         }
+        // Also fetch active threads in this guild
+        try {
+          const thRes = await discordBridge.api(`/guilds/${encodeURIComponent(discordGuildId)}/threads/active`, {
+            token: activeDcToken,
+          });
+          if (thRes.ok && Array.isArray(thRes.data?.threads)) {
+            for (const th of thRes.data.threads) {
+              const roomId = `!dc_${th.id}:discord.bridge`;
+              const existingRoom = db.rooms.find((r) => r.id === roomId || r.discordChannelId === String(th.id));
+              if (!existingRoom) {
+                db.rooms.push({
+                  id: roomId,
+                  name: String(th.name || 'thread'),
+                  isVoice: false,
+                  guildId: gId,
+                  guildName: gName,
+                  categoryId: th.parent_id || undefined,
+                  categoryName: th.parent_id ? cats.get(th.parent_id) : undefined,
+                  isDirect: false,
+                  isGroupChat: false,
+                  isSynced: true,
+                  syncSource: 'discord',
+                  serverKind: 'discord',
+                  discordGuildId: String(discordGuildId),
+                  discordChannelId: String(th.id),
+                  members: [db.users['@andrex:local.protutech']].filter(Boolean),
+                  unreadCount: 0,
+                  lastMessageTimestamp: Date.now(),
+                });
+                if (!db.messages[roomId]) db.messages[roomId] = [];
+                syncedRooms += 1;
+              }
+            }
+          }
+        } catch {
+          // Ignore thread fetch errors
+        }
+        // Also clone all emojis for this guild (including animated & Nitro)
+        try {
+          const emRes = await discordBridge.api(`/guilds/${encodeURIComponent(discordGuildId)}/emojis`, {
+            token: activeDcToken,
+          });
+          if (emRes.ok && Array.isArray(emRes.data)) {
+            if (!db.discordEmojis || typeof db.discordEmojis !== 'object') db.discordEmojis = {};
+            db.discordEmojis[String(discordGuildId)] = {
+              guildId: gId,
+              discordGuildId: String(discordGuildId),
+              guildName: gName,
+              guildIcon: localGuild?.iconUrl,
+              emojis: emRes.data
+                .filter((e) => e && e.id && e.name)
+                .map((e) => ({
+                  id: String(e.id),
+                  name: String(e.name),
+                  animated: Boolean(e.animated),
+                  managed: Boolean(e.managed),
+                  url: `https://cdn.discordapp.com/emojis/${e.id}.${e.animated ? 'gif' : 'webp'}?size=64&quality=lossless`,
+                  token: `<${e.animated ? 'a' : ''}:${e.name}:${e.id}>`,
+                })),
+            };
+          }
+        } catch {
+          // Ignore emoji fetch errors
+        }
         store.save();
         broadcastEvent('rooms_updated', { syncedRooms, guildId: gId });
+        if (typeof discordBridge.syncGuildMembers === 'function') {
+          void discordBridge.syncGuildMembers(discordGuildId, firstChannelId || chRes.data[0]?.id);
+        }
       }
       sendJson(res, 200, { ok: true, syncedRooms });
       return;
@@ -3496,37 +3566,105 @@ startQr();
       return;
     }
 
+    // Clone 100% of custom emojis across ALL Discord guilds (including animated & Nitro)
+    if (pathname === '/api/discord/emojis/sync-all' && method === 'POST') {
+      const result =
+        typeof discordBridge.syncAllGuildEmojis === 'function'
+          ? await discordBridge.syncAllGuildEmojis()
+          : { ok: false, guildCount: 0, emojiCount: 0 };
+      sendJson(res, 200, result);
+      return;
+    }
+
+    // Directly join a Discord server invite or channel URL
+    if (pathname === '/api/discord/join' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const rawInput = String(body.input || '').trim();
+      const activeDcToken = discordToken || discordBridge.getToken();
+      if (!activeDcToken) {
+        sendJson(res, 400, { ok: false, error: 'Discord is not connected.' });
+        return;
+      }
+      if (!rawInput) {
+        sendJson(res, 400, { ok: false, error: 'Invite or channel link is required.' });
+        return;
+      }
+
+      const chanMatch = rawInput.match(/discord\.com\/channels\/(\d+)\/(\d+)/i);
+      if (chanMatch) {
+        const guildId = chanMatch[1];
+        const channelId = chanMatch[2];
+        const chRes = await discordBridge.api(`/guilds/${encodeURIComponent(guildId)}/channels`, {
+          token: activeDcToken,
+        });
+        if (chRes.ok && Array.isArray(chRes.data)) {
+          discordBridge.upsertDiscordGuildFromGateway({ id: guildId, channels: chRes.data });
+        } else {
+          const singleRes = await discordBridge.api(`/channels/${encodeURIComponent(channelId)}`, {
+            token: activeDcToken,
+          });
+          if (singleRes.ok && singleRes.data?.id) {
+            discordBridge.upsertDiscordGuildFromGateway({ id: guildId, channels: [singleRes.data] });
+          }
+        }
+        if (typeof discordBridge.syncGuildMembers === 'function') {
+          void discordBridge.syncGuildMembers(guildId, channelId);
+        }
+        store.save();
+        broadcastEvent('rooms_updated', { source: 'direct_channel_join', guildId, channelId });
+        sendJson(res, 200, {
+          ok: true,
+          guildId: `dc_guild_${guildId}`,
+          roomId: `!dc_${channelId}:discord.bridge`,
+        });
+        return;
+      }
+
+      const inviteMatch = rawInput.match(/(?:discord\.gg\/|discord\.com\/invite\/)([a-zA-Z0-9-]+)/i);
+      const inviteCode = (inviteMatch ? inviteMatch[1] : rawInput).replace(/[^a-zA-Z0-9-]/g, '');
+      if (!inviteCode) {
+        sendJson(res, 400, { ok: false, error: 'Invalid Discord invite code or URL.' });
+        return;
+      }
+      const invRes = await discordBridge.api(`/invites/${encodeURIComponent(inviteCode)}`, {
+        method: 'POST',
+        token: activeDcToken,
+        body: {},
+      });
+      if (!invRes.ok || !invRes.data?.guild?.id) {
+        sendJson(res, 400, {
+          ok: false,
+          error: invRes.data?.message || `Failed to join invite (${invRes.status})`,
+        });
+        return;
+      }
+      const joinedGuild = invRes.data.guild;
+      const gId = String(joinedGuild.id);
+      const chRes = await discordBridge.api(`/guilds/${encodeURIComponent(gId)}/channels`, {
+        token: activeDcToken,
+      });
+      discordBridge.upsertDiscordGuildFromGateway({
+        ...joinedGuild,
+        channels: chRes.ok && Array.isArray(chRes.data) ? chRes.data : [],
+      });
+      if (typeof discordBridge.syncGuildMembers === 'function') {
+        void discordBridge.syncGuildMembers(gId, invRes.data.channel?.id || chRes.data?.[0]?.id);
+      }
+      store.save();
+      broadcastEvent('rooms_updated', { source: 'direct_invite_join', guildId: gId });
+      const targetChannelId = invRes.data.channel?.id || chRes.data?.[0]?.id;
+      sendJson(res, 200, {
+        ok: true,
+        guildId: `dc_guild_${gId}`,
+        roomId: targetChannelId ? `!dc_${targetChannelId}:discord.bridge` : null,
+      });
+      return;
+    }
+
     if (pathname === '/api/discord/voice/leave' && method === 'POST') {
       const body = await readJsonBody(req);
       const sent = discordBridge.sendVoiceStateUpdate(body.guildId || null, null, false, false);
       sendJson(res, 200, { ok: true, gatewaySent: sent });
-      return;
-    }
-
-    if (pathname === '/api/discord/emojis' && method === 'GET') {
-      const customEmojis = [];
-      if (discordToken) {
-        const guildsRes = await fetchDiscordApi('/users/@me/guilds', discordToken);
-        if (guildsRes.ok && Array.isArray(guildsRes.data)) {
-          const slice = guildsRes.data.slice(0, 8);
-          for (const g of slice) {
-            const emRes = await fetchDiscordApi(`/guilds/${encodeURIComponent(g.id)}/emojis`, discordToken);
-            if (emRes.ok && Array.isArray(emRes.data)) {
-              for (const em of emRes.data.slice(0, 30)) {
-                customEmojis.push({
-                  id: String(em.id),
-                  name: String(em.name || 'emoji'),
-                  animated: Boolean(em.animated),
-                  guildId: String(g.id),
-                  guildName: String(g.name || 'Discord Server'),
-                  url: `https://cdn.discordapp.com/emojis/${em.id}.${em.animated ? 'gif' : 'webp'}?size=64&quality=lossless`,
-                });
-              }
-            }
-          }
-        }
-      }
-      sendJson(res, 200, { emojis: customEmojis });
       return;
     }
 

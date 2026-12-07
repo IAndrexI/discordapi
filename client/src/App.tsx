@@ -1141,7 +1141,26 @@ export const App: React.FC = () => {
   const [editingGuild, setEditingGuild] = useState<DiscordGuild | null>(null);
   const [pendingDiscordCallRoom, setPendingDiscordCallRoom] = useState<MatrixRoom | null>(null);
   const [isDiscordConnectOpen, setIsDiscordConnectOpen] = useState(false);
-  const [isNativeDiscordView, setIsNativeDiscordView] = useState(false);
+  const [discordClientMode, setDiscordClientMode] = useState<'bridged' | 'direct_equicord'>(() => {
+    try {
+      return localStorage.getItem('protutech_discord_client_mode') === 'direct_equicord'
+        ? 'direct_equicord'
+        : 'bridged';
+    } catch {
+      return 'bridged';
+    }
+  });
+  const isNativeDiscordView = discordClientMode === 'direct_equicord';
+  const handleChangeDiscordClientMode = useCallback((mode: 'bridged' | 'direct_equicord') => {
+    setDiscordClientMode(mode);
+    try {
+      localStorage.setItem('protutech_discord_client_mode', mode);
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+  const activeDiscordVoiceGuildRef = useRef<string | null | undefined>(undefined);
+  const guildSyncTimestampsRef = useRef<Record<string, number>>({});
   const [isClipsOpen, setIsClipsOpen] = useState(false);
   const [isMusicAppsOpen, setIsMusicAppsOpen] = useState(false);
 
@@ -1199,7 +1218,7 @@ export const App: React.FC = () => {
     };
   }, [activeVoiceRoom, activeGuildId, guilds, rooms]);
 
-  const handleJoinVoice = async (room: MatrixRoom, options?: { silent?: boolean }) => {
+  const handleJoinVoice = async (room: MatrixRoom, _options?: { silent?: boolean }) => {
     if (
       room.userLimit &&
       room.userLimit > 0 &&
@@ -1212,8 +1231,9 @@ export const App: React.FC = () => {
     if (room.bitrate) {
       livekit.setChannelBitrate(room.bitrate);
     }
-    if (options?.silent && room.discordChannelId) {
-      // Join Discord voice silently via Gateway op 4 without calling POST /call/ring
+    if (room.discordChannelId) {
+      // Join Discord voice directly via Gateway op 4
+      activeDiscordVoiceGuildRef.current = room.discordGuildId || null;
       void matrix.joinDiscordVoice(room.discordGuildId || null, room.discordChannelId, false, false);
     }
     await livekit.joinVoice(room.name, effectiveUserId, effectiveDisplayName);
@@ -1256,6 +1276,20 @@ export const App: React.FC = () => {
   };
 
   const handleDisconnectVoice = async () => {
+    if (activeDiscordVoiceGuildRef.current !== undefined) {
+      const gid = activeDiscordVoiceGuildRef.current;
+      activeDiscordVoiceGuildRef.current = undefined;
+      const base = (matrix.getCustomServerUrl() || 'http://127.0.0.1:4175').replace(/\/+$/, '');
+      const token = matrix.getAccessToken();
+      void fetch(`${base}/api/discord/voice/leave`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ guildId: gid }),
+      }).catch(() => {});
+    }
     if (voiceProxy.getSession().status === 'connected') {
       await voiceProxy.disconnect();
     }
@@ -1313,22 +1347,26 @@ export const App: React.FC = () => {
             guild.channels.find(c => !c.isVoice && c.id !== 'livekit_lounge') ||
             guild.channels[0];
           selectRoom(firstText.id);
-        } else if (id.startsWith('dc_guild_') && !isGuestMode) {
-          // On-demand hydrate channels for Discord servers that haven't fetched channels yet
-          const base = (matrix.getCustomServerUrl() || 'http://127.0.0.1:4175').replace(/\/+$/, '');
-          const token = matrix.getAccessToken();
-          void fetch(`${base}/api/discord/guild/${encodeURIComponent(id)}/sync-channels`, {
-            method: 'POST',
-            headers: token ? { Authorization: `Bearer ${token}` } : {},
-          })
-            .then(async res => {
-              if (res.ok) {
-                const refreshed = await matrix.loadInitialRooms();
-                setRooms(refreshed.rooms);
-                setGuilds(refreshed.guilds);
-              }
+        }
+        if (id.startsWith('dc_guild_') && !isGuestMode) {
+          const lastSync = guildSyncTimestampsRef.current[id] || 0;
+          if (!guild || guild.channels.length === 0 || Date.now() - lastSync > 60_000) {
+            guildSyncTimestampsRef.current[id] = Date.now();
+            const base = (matrix.getCustomServerUrl() || 'http://127.0.0.1:4175').replace(/\/+$/, '');
+            const token = matrix.getAccessToken();
+            void fetch(`${base}/api/discord/guild/${encodeURIComponent(id)}/sync-channels`, {
+              method: 'POST',
+              headers: token ? { Authorization: `Bearer ${token}` } : {},
             })
-            .catch(() => {});
+              .then(async res => {
+                if (res.ok) {
+                  const refreshed = await matrix.loadInitialRooms();
+                  setRooms(refreshed.rooms);
+                  setGuilds(refreshed.guilds);
+                }
+              })
+              .catch(() => {});
+          }
         }
       }
     },
@@ -1592,16 +1630,13 @@ export const App: React.FC = () => {
             onOpenAddModal={() => handleOpenAddModal('server')}
             onOpenDiscordHub={tab => openDiscordHub(tab || 'quests')}
             onOpenEquicord={() => setIsEquicordOpen(true)}
-            isNativeDiscordView={isNativeDiscordView}
-            onToggleNativeDiscordView={() => setIsNativeDiscordView(v => !v)}
           />
 
           {isNativeDiscordView ? (
             <DiscordNativeEmbed
-              onClose={() => setIsNativeDiscordView(false)}
+              onOpenSettings={() => openSettingsTab('account')}
               onOpenEquicord={() => setIsEquicordOpen(true)}
               onOpenConnectModal={() => {
-                setIsNativeDiscordView(false);
                 setIsDiscordConnectOpen(true);
               }}
             />
@@ -1912,6 +1947,8 @@ export const App: React.FC = () => {
           setIsSettingsOpen(false);
           setIsDiscordConnectOpen(true);
         }}
+        discordClientMode={discordClientMode}
+        onChangeDiscordClientMode={handleChangeDiscordClientMode}
       />
 
       {/* Discord Hub Modal (Quests, Friends, Nitro, Inbox, Discover) */}
@@ -2059,7 +2096,7 @@ export const App: React.FC = () => {
         }}
         onOpenNativeDiscord={() => {
           setIsDiscordConnectOpen(false);
-          setIsNativeDiscordView(true);
+          handleChangeDiscordClientMode('direct_equicord');
         }}
       />
 

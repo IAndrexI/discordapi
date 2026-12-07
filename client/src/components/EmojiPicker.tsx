@@ -26,6 +26,7 @@ interface CustomDiscordEmoji {
   animated: boolean;
   guildName: string;
   url: string;
+  token?: string;
 }
 
 interface GifItem {
@@ -55,7 +56,40 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({
   const [hovered, setHovered] = useState<EmojiItem | null>(null);
   const [frequent, setFrequent] = useState<string[]>(() => getFrequentEmojis());
   const [customEmojis, setCustomEmojis] = useState<CustomDiscordEmoji[]>([]);
+  const [syncingEmojis, setSyncingEmojis] = useState(false);
+  const [copiedEmojiId, setCopiedEmojiId] = useState<string | null>(null);
   const [gifs, setGifs] = useState<GifItem[]>([]);
+
+  const loadCustomEmojis = () => {
+    const customBase = (localStorage.getItem('protutech_custom_server_url') || '').replace(/\/+$/, '');
+    const base = customBase || (window.location.protocol === 'file:' ? 'http://127.0.0.1:4175' : '');
+    const token = localStorage.getItem('protutech_discord_token') || '';
+    fetch(`${base}/api/discord/emojis`, {
+      headers: token ? { 'X-Discord-Token': token } : undefined,
+    })
+      .then(r => (r.ok ? r.json() : null))
+      .then((d: { emojis?: CustomDiscordEmoji[] } | null) => {
+        setCustomEmojis(d?.emojis && d.emojis.length > 0 ? d.emojis : BUILTIN_CUSTOM_EMOJIS);
+      })
+      .catch(() => setCustomEmojis(BUILTIN_CUSTOM_EMOJIS));
+  };
+
+  const handleCloneAllNitroEmojis = async () => {
+    if (syncingEmojis) return;
+    setSyncingEmojis(true);
+    try {
+      const customBase = (localStorage.getItem('protutech_custom_server_url') || '').replace(/\/+$/, '');
+      const base = customBase || (window.location.protocol === 'file:' ? 'http://127.0.0.1:4175' : '');
+      const token = localStorage.getItem('protutech_discord_token') || '';
+      await fetch(`${base}/api/discord/emojis/sync-all`, {
+        method: 'POST',
+        headers: token ? { 'X-Discord-Token': token } : undefined,
+      });
+      loadCustomEmojis();
+    } finally {
+      setSyncingEmojis(false);
+    }
+  };
 
   useEffect(() => {
     const customBase = (localStorage.getItem('protutech_custom_server_url') || '').replace(/\/+$/, '');
@@ -190,23 +224,47 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({
 
       {pickerTab === 'custom' ? (
         <div className="flex-1 overflow-y-auto p-2.5 space-y-2">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
-            Custom Discord Server Emojis
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+              All Cloned Discord Emojis ({customEmojis.length})
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleCloneAllNitroEmojis()}
+              disabled={syncingEmojis}
+              className="px-2 py-0.5 rounded bg-[var(--discord-blurple)]/20 hover:bg-[var(--discord-blurple)] text-[var(--accent-cyan)] hover:text-white text-[10px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
+            >
+              {syncingEmojis ? 'Cloning...' : 'Clone All Nitro Emojis'}
+            </button>
           </div>
           <div className="grid grid-cols-6 gap-1.5">
             {customEmojis
               .filter(e => !query.trim() || e.name.toLowerCase().includes(query.trim().toLowerCase()))
-              .map(em => (
-                <button
-                  key={em.id}
-                  type="button"
-                  title={`:${em.name}: (${em.guildName})`}
-                  onClick={() => onSelect(`:${em.name}:`)}
-                  className="p-1 rounded hover:bg-[var(--bg-item-hover)] flex items-center justify-center cursor-pointer"
-                >
-                  <img src={em.url} alt={em.name} className="w-7 h-7 object-contain" />
-                </button>
-              ))}
+              .map(em => {
+                const nitroToken = em.token || `<${em.animated ? 'a' : ''}:${em.name}:${em.id}>`;
+                return (
+                  <button
+                    key={em.id}
+                    type="button"
+                    title={`:${em.name}: (${em.guildName}) — Right-click to copy`}
+                    onClick={() => onSelect(nitroToken)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      void navigator.clipboard?.writeText(nitroToken);
+                      setCopiedEmojiId(em.id);
+                      setTimeout(() => setCopiedEmojiId(prev => (prev === em.id ? null : prev)), 1200);
+                    }}
+                    className="relative p-1 rounded hover:bg-[var(--bg-item-hover)] flex items-center justify-center cursor-pointer"
+                  >
+                    <img src={em.url} alt={em.name} className="w-7 h-7 object-contain" />
+                    {copiedEmojiId === em.id && (
+                      <span className="absolute -top-1 inset-x-0 text-[9px] font-bold bg-emerald-600 text-white rounded px-0.5 text-center">
+                        Copied!
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
           </div>
         </div>
       ) : pickerTab === 'gifs' ? (

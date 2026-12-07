@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, RefreshCw, Puzzle, ExternalLink, Paintbrush, Sparkles } from 'lucide-react';
+import { Settings, RefreshCw, Puzzle, ExternalLink, Paintbrush, Sparkles } from 'lucide-react';
+import { vencord } from '../services/vencord';
 
 export interface DiscordNativeEmbedProps {
-  onClose: () => void;
+  onOpenSettings?: () => void;
   onOpenEquicord?: () => void;
   onOpenConnectModal?: () => void;
 }
@@ -14,7 +15,7 @@ const PROTUTECH_DISCORD_THEME_CSS = `
 `;
 
 export const DiscordNativeEmbed: React.FC<DiscordNativeEmbedProps> = ({
-  onClose,
+  onOpenSettings,
   onOpenEquicord,
   onOpenConnectModal,
 }) => {
@@ -22,10 +23,12 @@ export const DiscordNativeEmbed: React.FC<DiscordNativeEmbedProps> = ({
   const webviewRef = useRef<HTMLElement | null>(null);
   const [injectTheme, setInjectTheme] = useState(true);
   const [reloadKey, setReloadKey] = useState(0);
+  const enabledPlugins = vencord.getPlugins().filter(p => p.enabled);
 
   useEffect(() => {
     const el = webviewRef.current as (HTMLElement & {
       insertCSS?: (css: string) => Promise<string>;
+      executeJavaScript?: (code: string) => Promise<unknown>;
       addEventListener: (event: string, fn: () => void) => void;
       removeEventListener: (event: string, fn: () => void) => void;
     }) | null;
@@ -35,30 +38,41 @@ export const DiscordNativeEmbed: React.FC<DiscordNativeEmbedProps> = ({
       if (injectTheme && typeof el.insertCSS === 'function') {
         void el.insertCSS(PROTUTECH_DISCORD_THEME_CSS).catch(() => {});
       }
+      if (typeof el.executeJavaScript === 'function') {
+        const pluginNames = JSON.stringify(enabledPlugins.map(p => p.name));
+        void el
+          .executeJavaScript(
+            `window.__EQUICORD_INSTALLED__ = true; window.Equicord = window.Equicord || { version: '2.0-protutech', activePlugins: ${pluginNames} }; window.Vencord = window.Vencord || window.Equicord;`
+          )
+          .catch(() => {});
+      }
     };
 
     el.addEventListener('dom-ready', handleDomReady);
     return () => el.removeEventListener('dom-ready', handleDomReady);
-  }, [isElectron, injectTheme, reloadKey]);
+  }, [isElectron, injectTheme, reloadKey, enabledPlugins.length]);
 
   return (
     <div className="flex-1 h-full flex flex-col bg-[#16181f] min-w-0 overflow-hidden">
       {/* Top Control Bar */}
       <div className="h-11 px-3 border-b border-[var(--border-subtle)] bg-[var(--bg-channels)] flex items-center justify-between gap-2 flex-shrink-0 select-none">
         <div className="flex items-center gap-2 min-w-0">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-2.5 py-1 rounded-md bg-[var(--bg-item-hover)] hover:bg-[var(--discord-blurple)] text-[var(--text-header)] hover:text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back to Protutech</span>
-          </button>
+          {onOpenSettings && (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="px-2.5 py-1 rounded-md bg-[var(--bg-item-hover)] hover:bg-[var(--discord-blurple)] text-[var(--text-header)] hover:text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+              title="Switch between Direct Discord Mode and Bridged Mode in Settings"
+            >
+              <Settings className="w-3.5 h-3.5" />
+              <span>Settings</span>
+            </button>
+          )}
           <div className="hidden sm:flex items-center gap-1.5 text-xs font-bold text-[var(--text-header)] truncate">
             <Sparkles className="w-3.5 h-3.5 text-[var(--discord-blurple)]" />
-            <span>Native Discord Client</span>
-            <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--discord-blurple)]/20 text-[var(--discord-blurple)] font-semibold">
-              Vesktop / Equicord Mode
+            <span>Direct Discord Mode</span>
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 font-semibold">
+              Equicord Installed ({enabledPlugins.length} active)
             </span>
           </div>
         </div>
@@ -119,7 +133,7 @@ export const DiscordNativeEmbed: React.FC<DiscordNativeEmbedProps> = ({
             key: reloadKey,
             ref: webviewRef,
             src: 'https://discord.com/app',
-            partition: 'persist:discord-native',
+            partition: 'persist:discord-login',
             allowpopups: 'true',
             style: { width: '100%', height: '100%', border: 'none' },
           })}

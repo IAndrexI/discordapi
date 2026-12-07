@@ -265,6 +265,152 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
   const friendPresenceMap = new Map(); // discordUserId -> { presence, statusMsg }
   const knownUsersMap = new Map(); // discordUserId -> { username, globalName, avatarUrl }
   const voiceStatesByChannel = new Map();
+  const guildMembersMap = new Map(); // discordGuildId -> Map<discordUserId, MatrixUser>
+
+  function upsertGuildMember(discordGuildId, rawMemberOrUser, presenceOverride) {
+    const gid = String(discordGuildId || '');
+    if (!gid || !rawMemberOrUser) return null;
+    const u = rawMemberOrUser.user || rawMemberOrUser;
+    const uid = u?.id ? String(u.id) : '';
+    if (!uid) return null;
+    rememberDiscordUser(u);
+    const cached = knownUsersMap.get(uid);
+    const displayName = String(
+      rawMemberOrUser.nick ||
+        u.global_name ||
+        u.username ||
+        cached?.globalName ||
+        cached?.username ||
+        `User ${uid.slice(-4)}`
+    );
+    const avatarUrl = u.avatar
+      ? `https://cdn.discordapp.com/avatars/${uid}/${u.avatar}.png?size=64`
+      : cached?.avatarUrl;
+    const fp = friendPresenceMap.get(uid);
+    const rawPresence = presenceOverride || fp?.presence || 'offline';
+    const presence =
+      rawPresence === 'online' || rawPresence === 'idle' || rawPresence === 'dnd'
+        ? rawPresence
+        : 'offline';
+    if (!guildMembersMap.has(gid)) guildMembersMap.set(gid, new Map());
+    const memberObj = {
+      userId: `@dc_${uid}:discord.bridge`,
+      displayName,
+      avatarUrl,
+      presence,
+      discordId: uid,
+      isDiscordBridged: true,
+      hasProtutechApp: false,
+    };
+    guildMembersMap.get(gid).set(uid, memberObj);
+    return memberObj;
+  }
+
+  function applyGuildMembersToRooms(discordGuildId) {
+    const gid = String(discordGuildId || '');
+    if (!gid) return;
+    const map = guildMembersMap.get(gid);
+    if (!map || map.size === 0) return;
+    const selfUser = store.db.users['@andrex:local.protutech'];
+    const memberList = [selfUser, ...Array.from(map.values())].filter(Boolean).slice(0, 500);
+    for (const r of store.db.rooms || []) {
+      if (String(r.discordGuildId || '') === gid) {
+        r.members = memberList;
+      }
+    }
+  }
+
+  function subscribeGuildMemberList(discordGuildId, discordChannelId) {
+    if (!ws || ws.readyState !== 1 || !discordGuildId || !discordChannelId) return false;
+    try {
+      ws.send(
+        JSON.stringify({
+          op: 14,
+          d: {
+            guild_id: String(discordGuildId),
+            typing: true,
+            threads: true,
+            activities: true,
+            channels: {
+              [String(discordChannelId)]: [
+                [0, 99],
+                [100, 199],
+              ],
+            },
+          },
+        })
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function syncGuildMembers(discordGuildId, discordChannelId) {
+    const gid = String(discordGuildId || '');
+    if (!gid) return 0;
+    if (discordChannelId) subscribeGuildMemberList(gid, discordChannelId);
+    if (!token) return guildMembersMap.get(gid)?.size || 0;
+    try {
+      const res = await api(`/guilds/${encodeURIComponent(gid)}/members?limit=1000`, { token });
+      if (res.ok && Array.isArray(res.data)) {
+        for (const m of res.data) {
+          upsertGuildMember(gid, m);
+        }
+        applyGuildMembersToRooms(gid);
+        store.save();
+        broadcastEvent('rooms_updated', { source: 'sync_guild_members', guildId: gid });
+      }
+    } catch {
+      // Some servers restrict REST /members; OP 14 GW subscription still populates guildMembersMap
+    }
+    return guildMembersMap.get(gid)?.size || 0;
+  }
+
+  async function syncAllGuildEmojis() {
+    if (!token) return { ok: false, guildCount: 0, emojiCount: 0 };
+    if (!store.db.discordEmojis || typeof store.db.discordEmojis !== 'object') {
+      store.db.discordEmojis = {};
+    }
+    const discordGuilds = (store.db.guilds || []).filter((g) => g.discordGuildId);
+    let guildCount = 0;
+    let emojiCount = 0;
+    for (const lg of discordGuilds) {
+      const gid = String(lg.discordGuildId);
+      try {
+        const res = await api(`/guilds/${encodeURIComponent(gid)}/emojis`, { token });
+        if (res.ok && Array.isArray(res.data) && res.data.length > 0) {
+          const mapped = res.data
+            .filter((e) => e && e.id && e.name)
+            .map((e) => ({
+              id: String(e.id),
+              name: String(e.name),
+              animated: Boolean(e.animated),
+              managed: Boolean(e.managed),
+              url: `https://cdn.discordapp.com/emojis/${e.id}.${e.animated ? 'gif' : 'webp'}?size=64&quality=lossless`,
+              token: `<${e.animated ? 'a' : ''}:${e.name}:${e.id}>`,
+            }));
+          store.db.discordEmojis[gid] = {
+            guildId: lg.id,
+            discordGuildId: gid,
+            guildName: lg.name || 'Discord Server',
+            guildIcon: lg.iconUrl,
+            emojis: mapped,
+          };
+          guildCount += 1;
+          emojiCount += mapped.length;
+        }
+      } catch {
+        // Ignore per-guild emoji fetch errors
+      }
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    if (guildCount > 0) {
+      store.save();
+      broadcastEvent('rooms_updated', { source: 'sync_all_emojis', guildCount, emojiCount });
+    }
+    return { ok: true, guildCount, emojiCount };
+  }
 
   function rememberDiscordUser(u) {
     if (!u || !u.id) return;
@@ -605,7 +751,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       localGuild.isAlwaysSynced = true;
     }
 
-    // Clone all custom emojis from this Discord server 1:1 into store.db.discordEmojis
+    // Clone ALL custom emojis from this Discord server 1:1 into store.db.discordEmojis (including animated & Nitro)
     if (Array.isArray(g.emojis) && g.emojis.length > 0) {
       if (!store.db.discordEmojis || typeof store.db.discordEmojis !== 'object') {
         store.db.discordEmojis = {};
@@ -616,25 +762,30 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
         guildName,
         guildIcon: iconUrl,
         emojis: g.emojis
-          .filter((e) => e && e.id && e.name && e.available !== false)
+          .filter((e) => e && e.id && e.name)
           .map((e) => ({
             id: String(e.id),
             name: String(e.name),
             animated: Boolean(e.animated),
-            url: `https://cdn.discordapp.com/emojis/${e.id}.${e.animated ? 'gif' : 'webp'}?size=48`,
+            managed: Boolean(e.managed),
+            url: `https://cdn.discordapp.com/emojis/${e.id}.${e.animated ? 'gif' : 'webp'}?size=64&quality=lossless`,
             token: `<${e.animated ? 'a' : ''}:${e.name}:${e.id}>`,
           })),
       };
     }
 
-    const channels = Array.isArray(g.channels) ? g.channels : [];
+    const channels = [
+      ...(Array.isArray(g.channels) ? g.channels : []),
+      ...(Array.isArray(g.threads) ? g.threads : []),
+    ];
     if (channels.length > 0) {
       const cats = new Map();
       for (const c of channels) {
         if (c.type === 4) cats.set(c.id, c.name);
       }
+      const allowedTypes = new Set([0, 2, 5, 10, 11, 12, 13, 15, 16]);
       for (const ch of channels) {
-        if (ch.type !== 0 && ch.type !== 2 && ch.type !== 5 && ch.type !== 13 && ch.type !== 15) continue;
+        if (!allowedTypes.has(Number(ch.type))) continue;
         const roomId = `!dc_${ch.id}:discord.bridge`;
         const isVoice = ch.type === 2 || ch.type === 13;
         const existingRoom = store.db.rooms.find(
@@ -674,6 +825,19 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
         }
       }
     }
+    if (Array.isArray(g.members)) {
+      for (const m of g.members) {
+        upsertGuildMember(g.id, m);
+      }
+    }
+    if (Array.isArray(g.presences)) {
+      for (const p of g.presences) {
+        if (p?.user?.id || p?.user_id) {
+          upsertGuildMember(g.id, p.user || { id: p.user_id }, p.status);
+        }
+      }
+    }
+    applyGuildMembersToRooms(String(g.id));
     return true;
   }
 
@@ -867,6 +1031,38 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
             store.save();
             broadcastEvent('rooms_updated', { source: 'auto_rest_guilds' });
           }
+
+          // Hydrate channels for any Discord guild that still has 0 channels in store.db.rooms
+          const guildsMissingChannels = (store.db.guilds || []).filter(
+            (lg) =>
+              lg.discordGuildId &&
+              !(store.db.rooms || []).some((r) => String(r.discordGuildId || '') === String(lg.discordGuildId))
+          );
+          let syncedChannelsCount = 0;
+          for (const lg of guildsMissingChannels) {
+            if (!token) break;
+            try {
+              const chRes = await api(`/guilds/${encodeURIComponent(lg.discordGuildId)}/channels`, { token });
+              if (chRes.ok && Array.isArray(chRes.data)) {
+                upsertDiscordGuildFromGateway({ id: lg.discordGuildId, name: lg.name, channels: chRes.data });
+                syncedChannelsCount += 1;
+                if (syncedChannelsCount % 5 === 0) {
+                  store.save();
+                  broadcastEvent('rooms_updated', { source: 'auto_rest_channels' });
+                }
+              }
+            } catch {
+              // Ignore per-guild channel fetch errors
+            }
+            await new Promise((r) => setTimeout(r, 180));
+          }
+          if (syncedChannelsCount > 0) {
+            store.save();
+            broadcastEvent('rooms_updated', { source: 'auto_rest_channels_done' });
+          }
+
+          // Clone 100% of custom emojis (including Nitro animated) across all guilds
+          await syncAllGuildEmojis();
         } catch (err) {
           console.error('[DiscordBridge] Auto REST guild sync error:', err);
         }
@@ -875,7 +1071,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
     }
 
     if (eventName === 'READY_SUPPLEMENTAL') {
-      // Discord Gateway v10 with capabilities sends all live friend & guild presences here!
+      // Discord Gateway v10 with capabilities sends all live friend & guild presences, voice_states, and calls here!
       const ingestSupplemental = (list) => {
         if (!Array.isArray(list)) return 0;
         let count = 0;
@@ -899,6 +1095,29 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       if (Array.isArray(d.lazy_private_channels)) {
         for (const dm of d.lazy_private_channels) {
           if (upsertDiscordPrivateChannel(dm, null)) updated += 1;
+        }
+      }
+      if (Array.isArray(d.guilds)) {
+        for (const g of d.guilds) {
+          if (Array.isArray(g?.voice_states)) {
+            for (const vs of g.voice_states) {
+              applyVoiceStateEntry({ ...vs, guild_id: vs.guild_id || g.id }, null);
+              updated += 1;
+            }
+          }
+        }
+      }
+      if (Array.isArray(d.calls)) {
+        for (const c of d.calls) {
+          if (c?.channel_id && !c.unavailable) {
+            if (Array.isArray(c.voice_states)) {
+              for (const vs of c.voice_states) {
+                applyVoiceStateEntry({ ...vs, channel_id: c.channel_id }, null);
+                updated += 1;
+              }
+            }
+            syncRoomActiveCall(c.channel_id, Array.isArray(c.ringing) && c.ringing.length > 0);
+          }
         }
       }
       if (updated > 0) {
@@ -1146,7 +1365,44 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       return;
     }
 
+    if (eventName === 'GUILD_MEMBER_LIST_UPDATE') {
+      const gid = d.guild_id ? String(d.guild_id) : '';
+      if (!gid || !Array.isArray(d.ops)) return;
+      let changed = 0;
+      for (const op of d.ops) {
+        const items = Array.isArray(op?.items) ? op.items : op?.item ? [op.item] : [];
+        for (const item of items) {
+          if (item?.member) {
+            upsertGuildMember(gid, item.member, item.member?.presence?.status);
+            changed += 1;
+          }
+        }
+      }
+      if (changed > 0) {
+        applyGuildMembersToRooms(gid);
+        store.save();
+        broadcastEvent('rooms_updated', { source: 'guild_member_list', guildId: gid });
+      }
+      return;
+    }
+
+    if (eventName === 'GUILD_MEMBERS_CHUNK') {
+      const gid = d.guild_id ? String(d.guild_id) : '';
+      if (!gid || !Array.isArray(d.members)) return;
+      for (const m of d.members) {
+        upsertGuildMember(gid, m);
+      }
+      applyGuildMembersToRooms(gid);
+      store.save();
+      broadcastEvent('rooms_updated', { source: 'guild_members_chunk', guildId: gid });
+      return;
+    }
+
     if (eventName === 'MESSAGE_CREATE') {
+      if (d.guild_id && d.author?.id) {
+        upsertGuildMember(d.guild_id, { user: d.author, nick: d.member?.nick }, 'online');
+        applyGuildMembersToRooms(d.guild_id);
+      }
       let room = findRoomByDiscordChannelId(d.channel_id);
       if (!room && !d.guild_id && d.channel_id) {
         // Auto-create DM room on the fly when a brand-new Discord DM message arrives
@@ -1485,6 +1741,10 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
     normalizeDiscordMessage: normalizeMessageWithContext,
     sendVoiceStateUpdate,
     updateDiscordPresence,
+    subscribeGuildMemberList,
+    syncGuildMembers,
+    syncAllGuildEmojis,
+    upsertDiscordGuildFromGateway,
     getFriendPresence: (discordUserId) => friendPresenceMap.get(String(discordUserId)) || null,
     getVoiceStatesForChannel: (channelId) =>
       Array.from((voiceStatesByChannel.get(String(channelId)) || new Map()).values()),
