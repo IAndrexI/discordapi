@@ -24,7 +24,7 @@ jobs:
           git reset --hard origin/main
           if [ -f "update_proxmox.sh" ]; then
             chmod +x update_proxmox.sh
-            ./update_proxmox.sh
+            FORCE_DOWNLOAD_BINS=1 ./update_proxmox.sh
           else
             if [ -f "auto_setup_service.py" ] && [ -d "/opt/discord-auto-setup" ]; then
               cp auto_setup_service.py /opt/discord-auto-setup/auto_setup_service.py

@@ -56,8 +56,14 @@ if [ -d "downloads" ]; then
   cp -rf downloads/* /var/www/discord-guide/downloads/ 2>/dev/null || true
 fi
 
-# Fetch latest .exe binaries from GitHub Releases if not present in git
-for BIN in ProtutechChat-Setup.exe ProtutechChat-Portable.exe; do
+if [ -d "ota-bundle" ]; then
+  echo "📦 Syncing OTA bundle to /var/www/discord-guide/ota-bundle..."
+  mkdir -p /var/www/discord-guide/ota-bundle
+  cp -rf ota-bundle/* /var/www/discord-guide/ota-bundle/ 2>/dev/null || true
+fi
+
+# Fetch latest .exe & Microsoft Store .appx binaries from GitHub Releases if not present in git
+for BIN in ProtutechChat-Setup.exe ProtutechChat-Portable.exe ProtutechChat-Store.appx; do
   if [ ! -f "/var/www/discord-guide/downloads/${BIN}" ] || [ "${FORCE_DOWNLOAD_BINS:-0}" = "1" ]; then
     echo "⬇️ Syncing ${BIN} from GitHub Releases..."
     curl -fsSL -L "https://github.com/IAndrexI/discordapi/releases/latest/download/${BIN}" -o "/var/www/discord-guide/downloads/${BIN}.tmp" 2>/dev/null && mv "/var/www/discord-guide/downloads/${BIN}.tmp" "/var/www/discord-guide/downloads/${BIN}" || rm -f "/var/www/discord-guide/downloads/${BIN}.tmp"
