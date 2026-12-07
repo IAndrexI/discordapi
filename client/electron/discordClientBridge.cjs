@@ -451,7 +451,10 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
     lastError = null;
     currentUser = null;
     seq = null;
-    voiceStatesByChannel.clear();
+    if (clearAllDiscordActiveCalls()) {
+      store.save();
+      broadcastEvent('rooms_updated', { source: 'discord_disconnect' });
+    }
     clearTimers();
     if (ws) {
       try {
@@ -461,6 +464,23 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       }
       ws = null;
     }
+  }
+
+  function clearAllDiscordActiveCalls() {
+    voiceStatesByChannel.clear();
+    let cleared = false;
+    for (const room of store.db.rooms || []) {
+      if ((room.discordChannelId || room.syncSource === 'discord') && room.activeCall) {
+        delete room.activeCall;
+        cleared = true;
+      }
+    }
+    return cleared;
+  }
+
+  // Wipe any stale activeCall persisted from a previous session on boot
+  if (clearAllDiscordActiveCalls()) {
+    store.save();
   }
 
   function syncRoomActiveCall(channelId, ringing = false) {
@@ -525,6 +545,20 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
         channelId: chId,
       });
       affectedChannels.add(chId);
+    } else {
+      for (const room of store.db.rooms || []) {
+        if (room.activeCall && Array.isArray(room.activeCall.participants)) {
+          const before = room.activeCall.participants.length;
+          room.activeCall.participants = room.activeCall.participants.filter(
+            (p) => String(p.userId) !== uid
+          );
+          if (room.activeCall.participants.length !== before) {
+            if (room.activeCall.participants.length === 0) {
+              delete room.activeCall;
+            }
+          }
+        }
+      }
     }
     for (const cid of affectedChannels) {
       syncRoomActiveCall(cid);
@@ -783,22 +817,26 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
           ingestPresenceList(guildPresences);
         }
       }
+      clearAllDiscordActiveCalls();
       if (Array.isArray(d.guilds)) {
         for (const g of d.guilds) {
           ingestPresenceList(g?.presences);
           if (Array.isArray(g?.voice_states)) {
             for (const vs of g.voice_states) {
-              applyVoiceStateEntry(vs, usersMap);
+              applyVoiceStateEntry({ ...vs, guild_id: vs.guild_id || g.id }, usersMap);
             }
           }
         }
       }
       if (Array.isArray(d.calls)) {
         for (const c of d.calls) {
-          if (c?.channel_id && Array.isArray(c.voice_states)) {
-            for (const vs of c.voice_states) {
-              applyVoiceStateEntry({ ...vs, channel_id: c.channel_id }, usersMap);
+          if (c?.channel_id && !c.unavailable) {
+            if (Array.isArray(c.voice_states)) {
+              for (const vs of c.voice_states) {
+                applyVoiceStateEntry({ ...vs, channel_id: c.channel_id }, usersMap);
+              }
             }
+            syncRoomActiveCall(c.channel_id, Array.isArray(c.ringing) && c.ringing.length > 0);
           }
         }
       }
@@ -921,6 +959,47 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       return;
     }
 
+    if (eventName === 'READY_SUPPLEMENTAL') {
+      const ingestSuppPresenceList = (list) => {
+        if (!Array.isArray(list)) return;
+        for (const p of list) {
+          if (!p || typeof p !== 'object') continue;
+          const uid = p.user?.id || p.user_id;
+          if (uid) applyFriendDiscordPresence(uid, p.status, p.activities, false);
+        }
+      };
+      ingestSuppPresenceList(d.merged_presences?.friends);
+      if (Array.isArray(d.merged_presences?.guilds)) {
+        for (const guildPresences of d.merged_presences.guilds) {
+          ingestSuppPresenceList(guildPresences);
+        }
+      }
+      if (Array.isArray(d.guilds)) {
+        for (const g of d.guilds) {
+          if (Array.isArray(g?.voice_states)) {
+            for (const vs of g.voice_states) {
+              applyVoiceStateEntry({ ...vs, guild_id: vs.guild_id || g.id }, null);
+            }
+          }
+        }
+      }
+      if (Array.isArray(d.calls)) {
+        for (const c of d.calls) {
+          if (c?.channel_id && !c.unavailable) {
+            if (Array.isArray(c.voice_states)) {
+              for (const vs of c.voice_states) {
+                applyVoiceStateEntry({ ...vs, channel_id: c.channel_id }, null);
+              }
+            }
+            syncRoomActiveCall(c.channel_id, Array.isArray(c.ringing) && c.ringing.length > 0);
+          }
+        }
+      }
+      store.save();
+      broadcastEvent('rooms_updated', { source: 'ready_supplemental' });
+      return;
+    }
+
     if (eventName === 'GUILD_CREATE') {
       const ok = upsertDiscordGuildFromGateway(d);
       if (Array.isArray(d.presences)) {
@@ -929,9 +1008,18 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
           if (uid) applyFriendDiscordPresence(uid, p.status, p.activities, false);
         }
       }
+      const guildIdStr = String(d.id || '');
+      if (guildIdStr) {
+        for (const r of store.db.rooms || []) {
+          if (String(r.discordGuildId || '') === guildIdStr && r.discordChannelId) {
+            voiceStatesByChannel.delete(String(r.discordChannelId));
+            syncRoomActiveCall(String(r.discordChannelId), false);
+          }
+        }
+      }
       if (Array.isArray(d.voice_states)) {
         for (const vs of d.voice_states) {
-          applyVoiceStateEntry(vs, null);
+          applyVoiceStateEntry({ ...vs, guild_id: vs.guild_id || d.id }, null);
         }
       }
       if (ok || (Array.isArray(d.presences) && d.presences.length > 0) || (Array.isArray(d.voice_states) && d.voice_states.length > 0)) {
@@ -944,12 +1032,20 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
     if (eventName === 'CALL_CREATE' || eventName === 'CALL_UPDATE') {
       const chId = d.channel_id ? String(d.channel_id) : null;
       if (chId) {
-        if (Array.isArray(d.voice_states)) {
-          for (const vs of d.voice_states) {
-            applyVoiceStateEntry({ ...vs, channel_id: chId }, null);
+        if (d.unavailable === true) {
+          voiceStatesByChannel.delete(chId);
+          syncRoomActiveCall(chId, false);
+        } else {
+          if (eventName === 'CALL_CREATE' || Array.isArray(d.voice_states)) {
+            voiceStatesByChannel.delete(chId);
+            if (Array.isArray(d.voice_states)) {
+              for (const vs of d.voice_states) {
+                applyVoiceStateEntry({ ...vs, channel_id: chId }, null);
+              }
+            }
           }
+          syncRoomActiveCall(chId, Array.isArray(d.ringing) && d.ringing.length > 0);
         }
-        syncRoomActiveCall(chId, Array.isArray(d.ringing) && d.ringing.length > 0);
         store.save();
         broadcastEvent('rooms_updated', { source: eventName.toLowerCase(), channelId: chId });
       }
@@ -1110,6 +1206,23 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       if (!room) return;
       const list = store.db.messages[room.id] || [];
       const target = list.find((m) => m.id === `dc_${d.id}` || m.discordMessageId === String(d.id));
+      if (Number(d.type || 0) === 3 || d.call) {
+        if (d.call?.ended_timestamp && d.channel_id) {
+          voiceStatesByChannel.delete(String(d.channel_id));
+          syncRoomActiveCall(String(d.channel_id), false);
+          broadcastEvent('rooms_updated', { source: 'call_message_ended', channelId: String(d.channel_id) });
+        }
+        if (target) {
+          if (d.call?.ended_timestamp) {
+            const startMs = d.timestamp ? Date.parse(d.timestamp) : target.timestamp;
+            const mins = Math.max(1, Math.round((Date.parse(d.call.ended_timestamp) - startMs) / 60000));
+            target.body = `📞 ${target.senderName || 'User'} started a call that lasted ${mins} min.`;
+          }
+          store.save();
+          broadcastEvent('edit', { roomId: room.id, eventId: target.id, body: target.body });
+        }
+        return;
+      }
       if (target && d.content !== undefined) {
         target.body = String(d.content);
         target.isEdited = true;

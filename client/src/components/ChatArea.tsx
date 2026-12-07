@@ -39,9 +39,11 @@ import {
   Copy,
   Video,
   Bot,
+  ExternalLink,
 } from 'lucide-react';
 import type { MatrixMessage, MatrixRoom } from '../types';
 import { EmojiPicker } from './EmojiPicker';
+import { LinkPreviewCard, extractUrlsFromText } from './LinkPreviewCard';
 import {
   DiscordStreamPreviewCard,
   DiscordStreamViewerModal,
@@ -388,24 +390,46 @@ const MessageRow = React.memo<MessageRowProps>(
       }
 
       const renderRichBody = (rawText: string) => {
-        if (!rawText || !/<a?:[a-zA-Z0-9_]+:\d+>/.test(rawText)) return rawText;
-        const parts = rawText.split(/(<a?:[a-zA-Z0-9_]+:\d+>)/g);
+        if (!rawText) return rawText;
+        const tokenRegex = /(<a?:[a-zA-Z0-9_]+:\d+>|https?:\/\/[^\s<>"{}|\\^`[\]]+)/g;
+        if (!tokenRegex.test(rawText)) return rawText;
+        const parts = rawText.split(/(<a?:[a-zA-Z0-9_]+:\d+>|https?:\/\/[^\s<>"{}|\\^`[\]]+)/g);
         return parts.map((part, idx) => {
           const m = part.match(/^<(a?):([a-zA-Z0-9_]+):(\d+)>$/);
-          if (!m) return <React.Fragment key={idx}>{part}</React.Fragment>;
-          const animated = m[1] === 'a';
-          const name = m[2];
-          const id = m[3];
-          const url = `https://cdn.discordapp.com/emojis/${id}.${animated ? 'gif' : 'webp'}?size=48`;
-          return (
-            <img
-              key={`${id}_${idx}`}
-              src={url}
-              alt={`:${name}:`}
-              title={`:${name}:`}
-              className="inline-block w-5 h-5 align-text-bottom mx-0.5 object-contain"
-            />
-          );
+          if (m) {
+            const animated = m[1] === 'a';
+            const name = m[2];
+            const id = m[3];
+            const url = `https://cdn.discordapp.com/emojis/${id}.${animated ? 'gif' : 'webp'}?size=48`;
+            return (
+              <img
+                key={`${id}_${idx}`}
+                src={url}
+                alt={`:${name}:`}
+                title={`:${name}:`}
+                className="inline-block w-5 h-5 align-text-bottom mx-0.5 object-contain"
+              />
+            );
+          }
+          if (/^https?:\/\//i.test(part)) {
+            const cleanUrl = part.replace(/[.,!?;:)\]]+$/, '');
+            const trailing = part.slice(cleanUrl.length);
+            return (
+              <React.Fragment key={`url_${idx}`}>
+                <a
+                  href={cleanUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  className="text-[#00a8fc] hover:underline break-all"
+                >
+                  {cleanUrl}
+                </a>
+                {trailing}
+              </React.Fragment>
+            );
+          }
+          return <React.Fragment key={`t_${idx}`}>{part}</React.Fragment>;
         });
       };
 
@@ -495,13 +519,73 @@ const MessageRow = React.memo<MessageRowProps>(
         )}
 
         {msg.mediaType === 'image' && resolvedMediaUrl && (
-          <div className="mt-1.5 max-w-md rounded-md overflow-hidden border border-[var(--border-subtle)] inline-block">
+          <div className="mt-1.5 max-w-md rounded-md overflow-hidden border border-[var(--border-subtle)] inline-block relative group">
             <img
               src={resolvedMediaUrl}
               alt={msg.body || 'Attachment'}
               onClick={() => window.open(resolvedMediaUrl, '_blank')}
               className="max-h-[320px] rounded object-cover cursor-pointer hover:opacity-95"
             />
+            <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity bg-black/75 backdrop-blur-sm rounded-md p-1 border border-white/10 shadow-md">
+              <button
+                type="button"
+                title="Download image"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void (async () => {
+                    const cleanBase = (msg.body || '')
+                      .replace(/[^\w.\-]+/g, '_')
+                      .replace(/^_+|_+$/g, '');
+                    let filename = cleanBase;
+                    if (!filename || !/\.\w{2,5}$/.test(filename)) {
+                      try {
+                        const urlPath = new URL(resolvedMediaUrl).pathname.split('/').pop() || '';
+                        filename = urlPath && /\.\w{2,5}$/.test(urlPath) ? urlPath : `image-${Date.now()}.png`;
+                      } catch {
+                        filename = `image-${Date.now()}.png`;
+                      }
+                    }
+                    try {
+                      const resp = await fetch(resolvedMediaUrl);
+                      if (!resp.ok) throw new Error('Fetch failed');
+                      const blob = await resp.blob();
+                      const objUrl = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = objUrl;
+                      a.download = filename;
+                      document.body.appendChild(a);
+                      a.click();
+                      a.remove();
+                      setTimeout(() => URL.revokeObjectURL(objUrl), 1500);
+                    } catch {
+                      const a = document.createElement('a');
+                      a.href = resolvedMediaUrl;
+                      a.download = filename;
+                      a.target = '_blank';
+                      a.rel = 'noopener noreferrer';
+                      document.body.appendChild(a);
+                      a.click();
+                      a.remove();
+                    }
+                  })();
+                }}
+                className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-white hover:bg-white/15 transition-colors"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download</span>
+              </button>
+              <button
+                type="button"
+                title="Open original"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  window.open(resolvedMediaUrl, '_blank', 'noopener,noreferrer');
+                }}
+                className="p-1 rounded text-white/80 hover:text-white hover:bg-white/15 transition-colors"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         )}
 
@@ -525,6 +609,12 @@ const MessageRow = React.memo<MessageRowProps>(
             </a>
           </div>
         )}
+
+        {extractUrlsFromText(msg.body || '')
+          .filter((u) => u !== resolvedMediaUrl)
+          .map((u) => (
+            <LinkPreviewCard key={u} url={u} />
+          ))}
 
         {reactionEntries.length > 0 && (
           <div className="flex items-center flex-wrap gap-1 mt-1.5">

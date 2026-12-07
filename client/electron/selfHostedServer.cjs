@@ -3336,6 +3336,107 @@ startQr();
       return;
     }
 
+    // Fetch OpenGraph / Twitter / screenshot preview metadata for a URL
+    if (pathname === '/api/link-preview' && method === 'GET') {
+      const targetUrl = String(parsedUrl.searchParams.get('url') || '').trim();
+      if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
+        return sendJson(res, 400, { error: 'Invalid URL' });
+      }
+      let urlObj;
+      try {
+        urlObj = new URL(targetUrl);
+      } catch {
+        return sendJson(res, 400, { error: 'Malformed URL' });
+      }
+      const host = urlObj.hostname.toLowerCase();
+      if (
+        host === 'localhost' ||
+        host === '127.0.0.1' ||
+        host === '0.0.0.0' ||
+        host === '::1' ||
+        host.startsWith('10.') ||
+        host.startsWith('192.168.') ||
+        /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+        host.endsWith('.local')
+      ) {
+        return sendJson(res, 403, { error: 'Private addresses are not allowed' });
+      }
+
+      if (!global.__linkPreviewCache) global.__linkPreviewCache = new Map();
+      const cached = global.__linkPreviewCache.get(targetUrl);
+      if (cached && Date.now() - cached.ts < 30 * 60 * 1000) {
+        return sendJson(res, 200, cached.data);
+      }
+
+      const screenshotUrl = `https://image.thum.io/get/width/640/crop/360/noanimate/${targetUrl}`;
+      const result = {
+        url: targetUrl,
+        domain: host.replace(/^www\./, ''),
+        title: host.replace(/^www\./, ''),
+        description: '',
+        image: '',
+        screenshot: screenshotUrl,
+        favicon: `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=32`,
+      };
+
+      // Special-case YouTube for crisp thumbnails
+      const ytMatch = targetUrl.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
+      if (ytMatch) {
+        result.image = `https://i.ytimg.com/vi/${ytMatch[1]}/hqdefault.jpg`;
+      }
+
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 5000);
+        const resp = await fetch(targetUrl, {
+          signal: controller.signal,
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (compatible; DiscordCloneBot/1.0)',
+            Accept: 'text/html,application/xhtml+xml',
+          },
+          redirect: 'follow',
+        });
+        clearTimeout(timer);
+
+        const contentType = resp.headers.get('content-type') || '';
+        if (contentType.startsWith('image/')) {
+          result.image = targetUrl;
+          result.title = urlObj.pathname.split('/').pop() || result.domain;
+        } else if (contentType.includes('text/html') || contentType.includes('application/xhtml')) {
+          const html = (await resp.text()).slice(0, 100000);
+          const pickMeta = (prop) => {
+            const re1 = new RegExp(`<meta[^>]+(?:property|name)=["']${prop}["'][^>]+content=["']([^"']+)["']`, 'i');
+            const re2 = new RegExp(`<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']${prop}["']`, 'i');
+            const m = html.match(re1) || html.match(re2);
+            return m ? m[1].replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim() : '';
+          };
+          const titleTag = html.match(/<title[^>]*>([^<]+)<\/title>/i);
+          const ogTitle = pickMeta('og:title') || pickMeta('twitter:title') || (titleTag ? titleTag[1].trim() : '');
+          const ogDesc = pickMeta('og:description') || pickMeta('twitter:description') || pickMeta('description');
+          let ogImg = pickMeta('og:image') || pickMeta('twitter:image') || '';
+          if (ogImg && !/^https?:\/\//i.test(ogImg)) {
+            try {
+              ogImg = new URL(ogImg, targetUrl).toString();
+            } catch {
+              ogImg = '';
+            }
+          }
+          if (ogTitle) result.title = ogTitle;
+          if (ogDesc) result.description = ogDesc;
+          if (ogImg && !result.image) result.image = ogImg;
+        }
+      } catch {
+        // Fallback to screenshotUrl + domain
+      }
+
+      global.__linkPreviewCache.set(targetUrl, { ts: Date.now(), data: result });
+      if (global.__linkPreviewCache.size > 300) {
+        const firstKey = global.__linkPreviewCache.keys().next().value;
+        global.__linkPreviewCache.delete(firstKey);
+      }
+      return sendJson(res, 200, result);
+    }
+
     // Return all cloned custom Discord server emojis (1:1 bridge)
     if (pathname === '/api/discord/emojis' && method === 'GET') {
       const emojiMap = db.discordEmojis && typeof db.discordEmojis === 'object' ? db.discordEmojis : {};
