@@ -83,6 +83,8 @@ export const ServerRail: React.FC<ServerRailProps> = ({
   const [folders, setFolders] = useState<ServerFolder[]>(() => loadFolders());
   const [draggedGuildId, setDraggedGuildId] = useState<string | null>(null);
   const [dropTargetId, setDropTargetId] = useState<string | null>(null);
+  const [showBridgeDrawer, setShowBridgeDrawer] = useState(false);
+  const [bridgeSearch, setBridgeSearch] = useState('');
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
@@ -349,12 +351,17 @@ export const ServerRail: React.FC<ServerRailProps> = ({
                   {builtInGuilds.length > 0 && (
                     <div className="w-8 h-[2px] bg-[var(--border-subtle)] rounded-full my-0.5 flex-shrink-0" />
                   )}
-                  <div
-                    title={`Discord Bridge 1:1 (${bridgedGuilds.length} synced servers)`}
-                    className="text-[8px] font-extrabold uppercase tracking-wider text-[#9aa4ff] px-1.5 py-0.5 rounded bg-[#5865F2]/15 border border-[#5865F2]/35 select-none text-center leading-tight"
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBridgeSearch('');
+                      setShowBridgeDrawer(v => !v);
+                    }}
+                    title={`Click to browse & search all ${bridgedGuilds.length} Discord servers`}
+                    className="text-[8px] font-extrabold uppercase tracking-wider text-[#9aa4ff] px-1.5 py-0.5 rounded bg-[#5865F2]/15 hover:bg-[#5865F2] hover:text-white border border-[#5865F2]/35 select-none text-center leading-tight cursor-pointer transition-colors"
                   >
                     Bridge ({bridgedGuilds.length})
-                  </div>
+                  </button>
                   {bridgedGuilds.map(guild => renderGuildButton(guild))}
                 </>
               )}
@@ -507,6 +514,77 @@ export const ServerRail: React.FC<ServerRailProps> = ({
       </div>
 
       {/* Right-Click Context Menu for Server Folders */}
+      {showBridgeDrawer &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[9999] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => setShowBridgeDrawer(false)}
+          >
+            <div
+              className="w-full max-w-lg max-h-[80vh] bg-[var(--bg-channels)] border border-[var(--border-subtle)] rounded-xl shadow-2xl flex flex-col overflow-hidden"
+              onClick={e => e.stopPropagation()}
+            >
+              <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+                <div className="text-sm font-bold text-[var(--text-header)]">
+                  All Discord Servers ({guilds.filter(isDiscordBridgedGuild).length})
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowBridgeDrawer(false)}
+                  className="px-2 py-1 rounded text-xs font-semibold text-[var(--text-muted)] hover:text-white hover:bg-[var(--bg-item-hover)] cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+              <div className="p-3 border-b border-[var(--border-subtle)]">
+                <input
+                  type="text"
+                  value={bridgeSearch}
+                  onChange={e => setBridgeSearch(e.target.value)}
+                  placeholder="Search Discord servers..."
+                  autoFocus
+                  className="w-full px-3 py-1.5 rounded-md bg-[var(--bg-message-input)] border border-[var(--border-subtle)] focus:border-[var(--accent-cyan)] outline-none text-xs text-[var(--text-header)] placeholder:text-[var(--text-muted)]"
+                />
+              </div>
+              <div className="flex-1 overflow-y-auto p-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {guilds
+                  .filter(isDiscordBridgedGuild)
+                  .filter(g => !bridgeSearch.trim() || g.name.toLowerCase().includes(bridgeSearch.trim().toLowerCase()))
+                  .map(g => (
+                    <button
+                      key={g.id}
+                      type="button"
+                      onClick={() => {
+                        onSelectGuild(g.id);
+                        setShowBridgeDrawer(false);
+                      }}
+                      className={`flex items-center gap-2.5 p-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                        activeGuildId === g.id
+                          ? 'bg-[var(--discord-blurple)]/20 border-[var(--discord-blurple)] text-white'
+                          : 'bg-[var(--bg-userpanel)] border-[var(--border-subtle)] hover:bg-[var(--bg-item-hover)] text-[var(--text-normal)]'
+                      }`}
+                    >
+                      {g.iconUrl ? (
+                        <img src={g.iconUrl} alt={g.name} className="w-8 h-8 rounded-full object-cover flex-shrink-0" />
+                      ) : (
+                        <div className="w-8 h-8 rounded-full bg-[var(--discord-blurple)] text-white text-xs font-bold flex items-center justify-center flex-shrink-0">
+                          {getServerInitials(g)}
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-semibold truncate">{g.name}</div>
+                        <div className="text-[10px] text-[var(--text-muted)]">
+                          {g.channels.length} channels
+                        </div>
+                      </div>
+                    </button>
+                  ))}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
       {contextMenu &&
         createPortal(
           <div

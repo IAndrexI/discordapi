@@ -1153,6 +1153,7 @@ export const App: React.FC = () => {
   const isNativeDiscordView = discordClientMode === 'direct_equicord';
   const handleChangeDiscordClientMode = useCallback((mode: 'bridged' | 'direct_equicord') => {
     setDiscordClientMode(mode);
+    setIsSettingsOpen(false);
     try {
       localStorage.setItem('protutech_discord_client_mode', mode);
     } catch {
@@ -1363,6 +1364,15 @@ export const App: React.FC = () => {
                   const refreshed = await matrix.loadInitialRooms();
                   setRooms(refreshed.rooms);
                   setGuilds(refreshed.guilds);
+                  if (!guild || guild.channels.length === 0) {
+                    const syncedGuild = refreshed.guilds.find(g => g.id === id);
+                    if (syncedGuild && syncedGuild.channels.length > 0) {
+                      const firstText =
+                        syncedGuild.channels.find(c => !c.isVoice && c.id !== 'livekit_lounge') ||
+                        syncedGuild.channels[0];
+                      selectRoom(firstText.id);
+                    }
+                  }
                 }
               })
               .catch(() => {});
@@ -1568,8 +1578,16 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {/* Workspace Body: TeamSpeak Classic Tree Format OR Standard 4-Column Layout */}
-      {layoutFormat === 'teamspeak' ? (
+      {/* Workspace Body: Direct Discord Mode OR TeamSpeak Classic Tree Format OR Standard 4-Column Layout */}
+      {isNativeDiscordView ? (
+        <div className="flex-1 min-h-0 w-full flex overflow-hidden bg-[var(--bg-channels)]">
+          <DiscordNativeEmbed
+            onOpenSettings={() => openSettingsTab('account')}
+            onOpenEquicord={() => setIsEquicordOpen(true)}
+            onOpenConnectModal={() => setIsDiscordConnectOpen(true)}
+          />
+        </div>
+      ) : layoutFormat === 'teamspeak' ? (
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-[var(--bg-chat)]">
           <TeamSpeakLayout
             guilds={guilds}
@@ -1632,15 +1650,6 @@ export const App: React.FC = () => {
             onOpenEquicord={() => setIsEquicordOpen(true)}
           />
 
-          {isNativeDiscordView ? (
-            <DiscordNativeEmbed
-              onOpenSettings={() => openSettingsTab('account')}
-              onOpenEquicord={() => setIsEquicordOpen(true)}
-              onOpenConnectModal={() => {
-                setIsDiscordConnectOpen(true);
-              }}
-            />
-          ) : (
           <>
 
           {/* 2. Channel & DM Sidebar */}
@@ -1787,7 +1796,6 @@ export const App: React.FC = () => {
             />
           )}
           </>
-          )}
         </div>
       )}
 
