@@ -796,7 +796,7 @@ ipcMain.handle('open-discord-login', () => {
 
 // Built-in Chromium Web Browser with uBlock Origin Ad & Tracker Blocker
 let sharedBrowserWindow = null;
-let ublockEnabled = true;
+let ublockEnabled = false;
 let ublockBlockedCount = 0;
 let ublockInitialized = false;
 
@@ -836,38 +836,25 @@ const UBLOCK_BLOCK_PATTERNS = [
 function ensureUblockBrowserSession() {
   if (ublockInitialized) return;
   ublockInitialized = true;
-  const browserSession = session.fromPartition('persist:protutech-browser');
-
-  // Auto-load unpacked uBlock Origin extension if present in userData/extensions/ublock-origin
+  // Extensions and request blockers disabled so screen shares & WebRTC never get blocked
   try {
-    const extPath = path.join(app.getPath('userData'), 'extensions', 'ublock-origin');
-    if (fs.existsSync(path.join(extPath, 'manifest.json'))) {
-      void browserSession.loadExtension(extPath, { allowFileAccess: true }).catch(() => {});
-    }
+    const discordSession = session.fromPartition('persist:discord-login');
+    discordSession.setPermissionRequestHandler((_, permission, callback) => {
+      const allowed = [
+        'media',
+        'mediaKeySystem',
+        'display-capture',
+        'screen',
+        'fullscreen',
+        'notifications',
+        'audioCapture',
+        'videoCapture',
+      ];
+      callback(allowed.includes(permission));
+    });
   } catch {
-    // Ignore extension load errors
+    // Ignore session setup errors
   }
-
-  browserSession.webRequest.onBeforeRequest({ urls: ['*://*/*'] }, (details, callback) => {
-    if (!ublockEnabled) {
-      callback({ cancel: false });
-      return;
-    }
-    const url = String(details.url || '');
-    const isBlocked = UBLOCK_BLOCK_PATTERNS.some((rx) => rx.test(url));
-    if (isBlocked) {
-      ublockBlockedCount += 1;
-      if (sharedBrowserWindow && !sharedBrowserWindow.isDestroyed()) {
-        sharedBrowserWindow.webContents.send('ublock-stats', {
-          enabled: ublockEnabled,
-          blockedCount: ublockBlockedCount,
-        });
-      }
-      callback({ cancel: true });
-      return;
-    }
-    callback({ cancel: false });
-  });
 }
 
 ipcMain.handle('ublock-get-stats', () => ({
@@ -1302,6 +1289,7 @@ ipcMain.on('clear-cache-and-reload', () => {
 });
 
 app.whenReady().then(() => {
+  ensureUblockBrowserSession();
   activeServerDataDir = app.isPackaged
     ? path.join(app.getPath('userData'), 'server-data')
     : path.join(__dirname, '../server-data');

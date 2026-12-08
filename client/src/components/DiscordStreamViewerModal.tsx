@@ -84,7 +84,7 @@ export const DiscordStreamPreviewCard: React.FC<{
       }
     };
     void fetchOnce();
-    const timer = window.setInterval(() => void fetchOnce(), 4500);
+    const timer = window.setInterval(() => void fetchOnce(), 2500);
     return () => {
       active = false;
       window.clearInterval(timer);
@@ -96,7 +96,7 @@ export const DiscordStreamPreviewCard: React.FC<{
       type="button"
       onClick={() => onOpenViewer(target)}
       title={`Preview & Watch ${target.username}'s Shared Screen`}
-      className="group relative w-44 h-24 rounded-lg overflow-hidden bg-[#141720] border border-rose-500/50 hover:border-rose-400 shadow-lg flex-shrink-0 cursor-pointer transition-all hover:scale-[1.03] text-left"
+      className="group relative w-56 h-32 rounded-lg overflow-hidden bg-[#141720] border border-rose-500/60 hover:border-rose-400 shadow-lg flex-shrink-0 cursor-pointer transition-all hover:scale-[1.03] text-left"
     >
       {previewSrc ? (
         <img
@@ -134,7 +134,7 @@ export const DiscordStreamViewerModal: React.FC<{
   onClose: () => void;
 }> = ({ target, onClose }) => {
   const isElectron = typeof window !== 'undefined' && Boolean(window.electronAPI?.isElectron);
-  const [viewMode, setViewMode] = useState<'live' | 'preview'>(() => (isElectron ? 'live' : 'preview'));
+  const [viewMode, setViewMode] = useState<'live' | 'preview'>('preview');
   const [previewSrc, setPreviewSrc] = useState<string>('');
   const [watchUrl, setWatchUrl] = useState<string>(() =>
     target?.channelId
@@ -189,10 +189,10 @@ export const DiscordStreamViewerModal: React.FC<{
   }, [target, fetchPreview]);
 
   useEffect(() => {
-    if (!target || isPaused) return;
-    const timer = window.setInterval(() => void fetchPreview(), 2500);
+    if (!target || isPaused || viewMode === 'live') return;
+    const timer = window.setInterval(() => void fetchPreview(), 1500);
     return () => window.clearInterval(timer);
-  }, [target, isPaused, fetchPreview]);
+  }, [target, isPaused, viewMode, fetchPreview]);
 
   if (!target) return null;
 

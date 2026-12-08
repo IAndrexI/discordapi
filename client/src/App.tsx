@@ -9,6 +9,11 @@ import { VoiceStage } from './components/VoiceStage';
 import { SharedBrowserStage } from './components/SharedBrowserStage';
 import { MemberList } from './components/MemberList';
 import { ServerRingModal, IncomingServerRingBanner, type ServerRingEvent } from './components/ServerRingOverlay';
+import {
+  DiscordStreamPreviewCard,
+  DiscordStreamViewerModal,
+  type DiscordStreamTarget,
+} from './components/DiscordStreamViewerModal';
 import { SettingsModal, type SettingsTab } from './components/SettingsModal';
 import { QuickSwitcherModal } from './components/QuickSwitcherModal';
 import { LoginModal } from './components/LoginModal';
@@ -1225,6 +1230,7 @@ export const App: React.FC = () => {
   const [isMusicAppsOpen, setIsMusicAppsOpen] = useState(false);
   const [isRingModalOpen, setIsRingModalOpen] = useState(false);
   const [ringToast, setRingToast] = useState<string | null>(null);
+  const [activeStreamTarget, setActiveStreamTarget] = useState<DiscordStreamTarget | null>(null);
 
   // Global Discord-style Ctrl + Mouse Wheel Scroll Zoom & Alt+C Instant Clip Hotkey
   useEffect(() => {
@@ -1507,6 +1513,32 @@ export const App: React.FC = () => {
     }
     return Array.from(map.values());
   }, [rooms, effectiveUserId]);
+
+  const activeDiscordStreamers = React.useMemo(() => {
+    const map = new Map<string, DiscordStreamTarget>();
+    const candidateRooms = [
+      ...(activeVoiceRoom ? rooms.filter(r => r.name === activeVoiceRoom || r.id === activeVoiceRoom) : []),
+      ...(activeRoomId ? rooms.filter(r => r.id === activeRoomId) : []),
+      ...(activeGuildId ? rooms.filter(r => r.guildId === activeGuildId && r.isVoice) : []),
+    ];
+    for (const r of candidateRooms) {
+      for (const p of r.activeCall?.participants || []) {
+        if (!p.selfStream) continue;
+        const uid = String(p.userId || '');
+        if (!uid || map.has(uid)) continue;
+        map.set(uid, {
+          userId: uid,
+          username: p.username || 'Discord User',
+          avatarUrl: p.avatarUrl,
+          guildId: p.guildId || r.discordGuildId,
+          channelId: p.channelId || r.discordChannelId,
+          channelName: r.name,
+          streamKey: p.streamKey,
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [rooms, activeVoiceRoom, activeRoomId, activeGuildId]);
 
   const [deviceSwitchToast, setDeviceSwitchToast] = useState<string | null>(null);
   useEffect(() => {
@@ -1815,6 +1847,23 @@ export const App: React.FC = () => {
 
           {/* 3. Main Chat, Voice, & Co-Browse Stage Area */}
           <div className="flex-1 flex flex-col h-full min-w-0 min-h-0 overflow-hidden rounded-tl-xl border-t border-l border-[var(--border-subtle)] bg-[var(--bg-chat)]">
+            {activeDiscordStreamers.length > 0 && (
+              <div className="px-4 py-2.5 bg-[#0b0d12] border-b border-rose-500/30 flex flex-col gap-2 flex-shrink-0">
+                <div className="text-[11px] font-extrabold uppercase tracking-wider text-rose-400 flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
+                  <span>Live Screen Shares ({activeDiscordStreamers.length}) — Click to Watch</span>
+                </div>
+                <div className="flex items-center gap-3 overflow-x-auto pb-1">
+                  {activeDiscordStreamers.map(target => (
+                    <DiscordStreamPreviewCard
+                      key={`priority_${target.userId}`}
+                      target={target}
+                      onOpenViewer={setActiveStreamTarget}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
             {(isCoBrowseOpen || isCurrentRoomVoice || activeActivity) && (
               <div
                 className={`flex-shrink-0 flex flex-col ${
@@ -2232,6 +2281,11 @@ export const App: React.FC = () => {
         channelName={currentRoom?.name || 'general'}
         contacts={ringableContacts}
         onRingUser={handleRingUser}
+      />
+
+      <DiscordStreamViewerModal
+        target={activeStreamTarget}
+        onClose={() => setActiveStreamTarget(null)}
       />
 
       <IncomingServerRingBanner

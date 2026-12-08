@@ -84,17 +84,13 @@ export const DEFAULT_APP_ICON_FALLBACK = `data:image/svg+xml;utf8,${encodeURICom
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
     <linearGradient id="ptbg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#080c16"/>
-      <stop offset="100%" stop-color="#141e38"/>
-    </linearGradient>
-    <linearGradient id="ptfg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#00f2fe"/>
-      <stop offset="100%" stop-color="#7f00ff"/>
+      <stop offset="0%" stop-color="#5865F2"/>
+      <stop offset="100%" stop-color="#4338CA"/>
     </linearGradient>
   </defs>
   <rect width="512" height="512" rx="128" fill="url(#ptbg)"/>
-  <rect x="20" y="20" width="472" height="472" rx="112" fill="none" stroke="url(#ptfg)" stroke-width="14" opacity="0.85"/>
-  <path d="M160 124 h122 c58 0 98 38 98 92 c0 54 -40 92 -98 92 h-62 v84 h-60 Z M220 182 v68 h60 c28 0 42 -14 42 -34 c0 -20 -14 -34 -42 -34 Z" fill="url(#ptfg)"/>
+  <path d="M168 128 h112 c64 0 108 42 108 102 c0 60 -44 102 -108 102 h-52 v64 l-60 -64 Z" fill="#ffffff"/>
+  <path d="M228 184 v92 h48 c32 0 52 -18 52 -46 c0 -28 -20 -46 -52 -46 Z" fill="#5865F2"/>
 </svg>`)}`;
 
 export const APP_ICON_PRESETS: AppIconPreset[] = [
