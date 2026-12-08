@@ -1152,15 +1152,73 @@ export const App: React.FC = () => {
     }
   });
   const isNativeDiscordView = discordClientMode === 'direct_equicord';
-  const handleChangeDiscordClientMode = useCallback((mode: 'bridged' | 'direct_equicord') => {
-    setDiscordClientMode(mode);
-    setIsSettingsOpen(false);
+  const [isResyncingServers, setIsResyncingServers] = useState(false);
+  const handleChangeDiscordClientMode = useCallback(
+    (mode: 'bridged' | 'direct_equicord') => {
+      setDiscordClientMode(mode);
+      setIsSettingsOpen(false);
+      try {
+        localStorage.setItem('protutech_discord_client_mode', mode);
+      } catch {
+        // Ignore storage errors
+      }
+      if (mode === 'bridged' && engineMode !== 'hybrid') {
+        setEngineMode('hybrid');
+        try {
+          localStorage.setItem('protutech_engine_mode', 'hybrid');
+        } catch {
+          // Ignore
+        }
+        (matrix as unknown as { setEngineMode?: (m: EngineMode) => void }).setEngineMode?.('hybrid');
+        void matrix.loadInitialRooms().then(data => {
+          setRooms(data.rooms);
+          setGuilds(data.guilds);
+        });
+      }
+    },
+    [engineMode]
+  );
+
+  const handleResyncAllDiscordServers = useCallback(async () => {
+    if (isResyncingServers) return;
+    setIsResyncingServers(true);
     try {
-      localStorage.setItem('protutech_discord_client_mode', mode);
-    } catch {
-      // Ignore storage errors
+      if (engineMode !== 'hybrid') {
+        setEngineMode('hybrid');
+        try {
+          localStorage.setItem('protutech_engine_mode', 'hybrid');
+        } catch {}
+        (matrix as unknown as { setEngineMode?: (m: EngineMode) => void }).setEngineMode?.('hybrid');
+      }
+      const base = (matrix.getCustomServerUrl() || 'http://127.0.0.1:4175').replace(/\/+$/, '');
+      const token = matrix.getAccessToken();
+      const res = await fetch(`${base}/api/discord/sync-all`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ force: true }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        syncedGuilds?: number;
+        syncedRooms?: number;
+        error?: string;
+      } | null;
+      const refreshed = await matrix.loadInitialRooms();
+      setRooms(refreshed.rooms);
+      setGuilds(refreshed.guilds);
+      if (data?.ok) {
+        setRingToast(`✅ Resynced ${data.syncedGuilds || 0} servers & ${data.syncedRooms || 0} channels!`);
+      } else {
+        setRingToast(`⚠️ ${data?.error || 'Resync completed with warnings'}`);
+      }
+      window.setTimeout(() => setRingToast(null), 4000);
+    } finally {
+      setIsResyncingServers(false);
     }
-  }, []);
+  }, [isResyncingServers, engineMode]);
   const activeDiscordVoiceGuildRef = useRef<string | null | undefined>(undefined);
   const guildSyncTimestampsRef = useRef<Record<string, number>>({});
   const [isClipsOpen, setIsClipsOpen] = useState(false);
@@ -1695,6 +1753,8 @@ export const App: React.FC = () => {
             onOpenAddModal={() => handleOpenAddModal('server')}
             onOpenDiscordHub={tab => openDiscordHub(tab || 'quests')}
             onOpenEquicord={() => setIsEquicordOpen(true)}
+            onResyncAllServers={handleResyncAllDiscordServers}
+            isResyncingServers={isResyncingServers}
           />
 
           <>
@@ -2007,6 +2067,8 @@ export const App: React.FC = () => {
         }}
         discordClientMode={discordClientMode}
         onChangeDiscordClientMode={handleChangeDiscordClientMode}
+        onResyncAllServers={handleResyncAllDiscordServers}
+        isResyncingServers={isResyncingServers}
       />
 
       {/* Discord Hub Modal (Quests, Friends, Nitro, Inbox, Discover) */}

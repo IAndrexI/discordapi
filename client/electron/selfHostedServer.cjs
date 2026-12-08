@@ -2748,6 +2748,13 @@ startQr();
     }
 
     if (pathname === '/api/discord/sync-all' && method === 'POST') {
+      let reqBody = {};
+      try {
+        reqBody = await readJsonBody(req);
+      } catch {
+        // Optional body
+      }
+      const forceResync = Boolean(reqBody?.force);
       const activeDcToken = discordToken || discordBridge.getToken();
       if (!activeDcToken) {
         sendJson(res, 401, { ok: false, error: 'Discord token required to sync servers and DMs.' });
@@ -2785,8 +2792,9 @@ startQr();
           for (const c of chRes.data) {
             if (c.type === 4) cats.set(c.id, c.name);
           }
+          const allowedTypes = new Set([0, 2, 5, 10, 11, 12, 13, 15, 16]);
           for (const ch of chRes.data) {
-            if (ch.type !== 0 && ch.type !== 2 && ch.type !== 5 && ch.type !== 13 && ch.type !== 15) continue;
+            if (!allowedTypes.has(Number(ch.type))) continue;
             const roomId = `!dc_${ch.id}:discord.bridge`;
             const isVoice = ch.type === 2 || ch.type === 13;
             const existingRoom = db.rooms.find(
@@ -2878,6 +2886,13 @@ startQr();
         syncedGuilds += 1;
         syncedGuildEntries.push({ gId: localGuild.id, discordGuildId: String(g.id), name: localGuild.name });
       }
+      if (forceResync && allDiscordGuilds.length > 0) {
+        const validGuildIds = new Set(allDiscordGuilds.map((g) => String(g.id)));
+        db.guilds = db.guilds.filter((lg) => !lg.discordGuildId || validGuildIds.has(String(lg.discordGuildId)));
+        db.rooms = db.rooms.filter(
+          (r) => !r.discordGuildId || validGuildIds.has(String(r.discordGuildId))
+        );
+      }
       store.save();
       broadcastEvent('rooms_updated', { syncedGuilds, phase: 'guilds' });
 
@@ -2960,12 +2975,14 @@ startQr();
       store.save();
       broadcastEvent('rooms_updated', { syncedGuilds, syncedRooms, syncedDms, syncedGroups, phase: 'dms' });
 
-      // 3. Hydrate channels for guilds that don't have channels yet in small parallel batches
-      const guildsNeedingChannels = syncedGuildEntries.filter(
-        (entry) => !db.rooms.some((r) => r.guildId === entry.gId || r.discordGuildId === entry.discordGuildId)
-      );
-      const BATCH_SIZE = 5;
-      // Respond quickly after first 15 guilds and continue remaining in background so UI never times out
+      // 3. Hydrate channels for guilds (all guilds when forceResync, otherwise guilds without channels yet)
+      const guildsNeedingChannels = forceResync
+        ? syncedGuildEntries
+        : syncedGuildEntries.filter(
+            (entry) => !db.rooms.some((r) => r.guildId === entry.gId || r.discordGuildId === entry.discordGuildId)
+          );
+      const BATCH_SIZE = forceResync ? 3 : 5;
+      // Respond quickly after first batch and continue remaining in background so UI never times out
       const syncBatches = async (entries) => {
         for (let i = 0; i < entries.length; i += BATCH_SIZE) {
           const batch = entries.slice(i, i + BATCH_SIZE);
@@ -2978,6 +2995,12 @@ startQr();
             store.save();
             broadcastEvent('rooms_updated', { syncedGuilds, syncedRooms, syncedDms, syncedGroups });
           }
+          if (forceResync && i + BATCH_SIZE < entries.length) {
+            await new Promise((r) => setTimeout(r, 200));
+          }
+        }
+        if (forceResync && typeof discordBridge.syncAllGuildEmojis === 'function') {
+          void discordBridge.syncAllGuildEmojis();
         }
       };
 

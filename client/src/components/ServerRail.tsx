@@ -13,8 +13,8 @@ export interface ServerRailProps {
   engineMode?: EngineMode;
   onOpenDiscordHub?: (tab?: 'quests' | 'friends' | 'nitro' | 'inbox' | 'discover') => void;
   onOpenEquicord?: () => void;
-  isNativeDiscordView?: boolean;
-  onToggleNativeDiscordView?: () => void;
+  onResyncAllServers?: () => Promise<void> | void;
+  isResyncingServers?: boolean;
 }
 
 interface ServerFolder {
@@ -78,6 +78,8 @@ export const ServerRail: React.FC<ServerRailProps> = ({
   unreadDMsCount = 0,
   engineMode = 'hybrid',
   onOpenDiscordHub,
+  onResyncAllServers,
+  isResyncingServers = false,
 }) => {
   const [appIcon, setAppIcon] = useState(() => appIconService.getIcon());
   const [folders, setFolders] = useState<ServerFolder[]>(() => loadFolders());
@@ -528,13 +530,25 @@ export const ServerRail: React.FC<ServerRailProps> = ({
                 <div className="text-sm font-bold text-[var(--text-header)]">
                   All Discord Servers ({guilds.filter(isDiscordBridgedGuild).length})
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setShowBridgeDrawer(false)}
-                  className="px-2 py-1 rounded text-xs font-semibold text-[var(--text-muted)] hover:text-white hover:bg-[var(--bg-item-hover)] cursor-pointer"
-                >
-                  Close
-                </button>
+                <div className="flex items-center gap-2">
+                  {onResyncAllServers && (
+                    <button
+                      type="button"
+                      disabled={isResyncingServers}
+                      onClick={() => void onResyncAllServers()}
+                      className="px-2.5 py-1 rounded text-xs font-semibold bg-[var(--discord-blurple)] hover:bg-[var(--discord-blurple-hover)] text-white cursor-pointer disabled:opacity-50"
+                    >
+                      {isResyncingServers ? 'Resyncing...' : 'Resync All'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowBridgeDrawer(false)}
+                    className="px-2 py-1 rounded text-xs font-semibold text-[var(--text-muted)] hover:text-white hover:bg-[var(--bg-item-hover)] cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
               </div>
               <div className="p-3 border-b border-[var(--border-subtle)]">
                 <input

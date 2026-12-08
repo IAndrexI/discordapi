@@ -168,6 +168,8 @@ interface SettingsModalProps {
   onOpenDiscordConnect?: () => void;
   discordClientMode?: 'bridged' | 'direct_equicord';
   onChangeDiscordClientMode?: (mode: 'bridged' | 'direct_equicord') => void;
+  onResyncAllServers?: () => Promise<void> | void;
+  isResyncingServers?: boolean;
 }
 
 const BANNER_PRESET_COLORS = [
@@ -196,6 +198,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onOpenDiscordConnect,
   discordClientMode = 'bridged',
   onChangeDiscordClientMode,
+  onResyncAllServers,
+  isResyncingServers = false,
 }) => {
   const [discordLatencyWarningEnabled, setDiscordLatencyWarningEnabled] = useState(
     () => !isDiscordLatencyWarningSuppressed()
@@ -1036,7 +1040,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       : 'bg-[var(--discord-blurple)]/20 text-[var(--accent-cyan)]'
                   }`}
                 >
-                  {discordClientMode === 'direct_equicord' ? 'Direct + Equicord' : 'Bridged'}
+                  {discordClientMode === 'direct_equicord' ? 'Direct + Equicord' : 'Hybrid Bridged'}
                 </span>
               </div>
               <div className="grid grid-cols-2 gap-1">
@@ -1049,7 +1053,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       : 'bg-[var(--bg-channels)] text-[var(--text-muted)] hover:text-[var(--text-header)]'
                   }`}
                 >
-                  Bridged
+                  Hybrid Bridged
                 </button>
                 <button
                   type="button"
@@ -1063,6 +1067,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   Direct
                 </button>
               </div>
+              {onResyncAllServers && (
+                <button
+                  type="button"
+                  disabled={isResyncingServers}
+                  onClick={() => void onResyncAllServers()}
+                  className="w-full py-1 rounded text-[11px] font-semibold bg-[var(--bg-channels)] hover:bg-[var(--discord-blurple)] text-[var(--accent-cyan)] hover:text-white border border-[var(--border-subtle)] transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {isResyncingServers ? 'Resyncing Servers...' : 'Resync All Servers'}
+                </button>
+              )}
             </div>
           )}
 
