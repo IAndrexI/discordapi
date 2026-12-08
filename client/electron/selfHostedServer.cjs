@@ -3661,6 +3661,80 @@ startQr();
       return;
     }
 
+    // Ring a user to join a server / channel (SSE + optional Discord DM ping)
+    if (pathname === '/api/servers/ring' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const targetUserId = String(body.targetUserId || '').trim();
+      const targetDisplayName = String(body.targetDisplayName || 'User').trim();
+      const guildId = String(body.guildId || '').trim();
+      const guildName = String(body.guildName || 'Server').trim();
+      const channelId = String(body.channelId || '').trim();
+      const channelName = String(body.channelName || 'general').trim();
+      const fromUserId = String(body.fromUserId || '').trim();
+      const fromDisplayName = String(body.fromDisplayName || 'Someone').trim();
+      const isVoice = Boolean(body.isVoice);
+
+      const ringEvent = {
+        id: `ring_${Date.now()}`,
+        fromUserId,
+        fromDisplayName,
+        targetUserId,
+        targetDisplayName,
+        guildId,
+        guildName,
+        channelId,
+        channelName,
+        isVoice,
+        timestamp: Date.now(),
+      };
+      broadcastEvent('server_ring', ringEvent);
+
+      let discordNotified = false;
+      const activeDcToken = discordToken || discordBridge.getToken();
+      let targetDiscordId = String(body.targetDiscordId || '').trim();
+      if (!targetDiscordId && targetUserId) {
+        const m = targetUserId.match(/^@dc_(\d+):/);
+        if (m) targetDiscordId = m[1];
+      }
+      if (activeDcToken && targetDiscordId) {
+        try {
+          const targetRoom = db.rooms.find((r) => r.id === channelId || r.discordChannelId === channelId);
+          let inviteUrl = '';
+          if (targetRoom?.discordChannelId) {
+            const invRes = await discordBridge.api(
+              `/channels/${encodeURIComponent(targetRoom.discordChannelId)}/invites`,
+              { method: 'POST', token: activeDcToken, body: { max_age: 86400 } }
+            );
+            if (invRes.ok && invRes.data?.code) {
+              inviteUrl = `https://discord.gg/${invRes.data.code}`;
+            } else if (targetRoom.discordGuildId) {
+              inviteUrl = `https://discord.com/channels/${targetRoom.discordGuildId}/${targetRoom.discordChannelId}`;
+            }
+          }
+          const dmRes = await discordBridge.api('/users/@me/channels', {
+            method: 'POST',
+            token: activeDcToken,
+            body: { recipient_id: targetDiscordId },
+          });
+          if (dmRes.ok && dmRes.data?.id) {
+            const msgRes = await discordBridge.api(`/channels/${encodeURIComponent(dmRes.data.id)}/messages`, {
+              method: 'POST',
+              token: activeDcToken,
+              body: {
+                content: `📞 **${fromDisplayName}** is ringing you to join **${guildName}** (${isVoice ? '🔊' : '#'} ${channelName})!${inviteUrl ? `\n${inviteUrl}` : ''}`,
+              },
+            });
+            discordNotified = Boolean(msgRes.ok);
+          }
+        } catch {
+          // Ignore Discord DM ring errors
+        }
+      }
+
+      sendJson(res, 200, { ok: true, ring: ringEvent, discordNotified });
+      return;
+    }
+
     if (pathname === '/api/discord/voice/leave' && method === 'POST') {
       const body = await readJsonBody(req);
       const sent = discordBridge.sendVoiceStateUpdate(body.guildId || null, null, false, false);

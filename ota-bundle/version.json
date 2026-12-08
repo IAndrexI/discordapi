@@ -1,18 +1,18 @@
 {
-  "version": "1.0.48",
-  "updatedAt": "2026-12-08T00:31:04.563Z",
-  "buildTime": 1796689864563,
+  "version": "1.0.49",
+  "updatedAt": "2026-12-08T00:51:52.616Z",
+  "buildTime": 1796691112616,
   "assets": [
-    "dist-BfwnHSoD.js",
+    "dist-Cf7Z37dU.js",
     "dist-DWTMSIxz.js",
-    "index-Bam8P426.js",
-    "index-BOO1CYDi.css",
-    "ort.bundle.min-Djo_MfY_.js",
+    "index-CyHTVg0f.js",
+    "index-WqjOdw4H.css",
+    "ort.bundle.min-Dbrh3QFV.js",
     "rolldown-runtime-B1KBAlRl.js",
     "vendor-icons-DxrFXh9V.js",
     "vendor-livekit-B3WCIx1b.js",
     "vendor-react-Cgf3u3w9.js",
-    "vision_bundle-Dp6R_QM_.js",
+    "vision_bundle-C8yarEGt.js",
     "voiceClarity.worklet-B6m3Ojpp.js"
   ]
 }

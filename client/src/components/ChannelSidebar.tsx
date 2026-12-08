@@ -79,6 +79,7 @@ export interface ChannelSidebarProps {
   onEditChannel?: (channel: MatrixRoom) => void;
   onOpenServerSettings?: (guild: DiscordGuild) => void;
   onOpenDiscordConnect?: () => void;
+  onOpenRingModal?: () => void;
 }
 
 const VOICE_LOUNGE_ROOM: MatrixRoom = {
@@ -107,6 +108,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
   onEditChannel,
   onOpenServerSettings,
   onOpenDiscordConnect,
+  onOpenRingModal,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [dmScope, setDmScope] = useState<'all' | 'discord' | 'builtin'>('all');
@@ -801,6 +803,16 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                   <span>Text Channels</span>
                 </button>
                 <div className="flex items-center gap-1">
+                  {onOpenRingModal && (
+                    <button
+                      type="button"
+                      onClick={onOpenRingModal}
+                      className="px-1.5 py-0.5 rounded bg-emerald-600/20 hover:bg-emerald-600 text-[10px] font-bold text-emerald-400 hover:text-white transition-colors cursor-pointer"
+                      title="Ring People to this Server"
+                    >
+                      Ring
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {

@@ -8,6 +8,7 @@ import { UserBar } from './components/UserBar';
 import { VoiceStage } from './components/VoiceStage';
 import { SharedBrowserStage } from './components/SharedBrowserStage';
 import { MemberList } from './components/MemberList';
+import { ServerRingModal, IncomingServerRingBanner, type ServerRingEvent } from './components/ServerRingOverlay';
 import { SettingsModal, type SettingsTab } from './components/SettingsModal';
 import { QuickSwitcherModal } from './components/QuickSwitcherModal';
 import { LoginModal } from './components/LoginModal';
@@ -1164,6 +1165,8 @@ export const App: React.FC = () => {
   const guildSyncTimestampsRef = useRef<Record<string, number>>({});
   const [isClipsOpen, setIsClipsOpen] = useState(false);
   const [isMusicAppsOpen, setIsMusicAppsOpen] = useState(false);
+  const [isRingModalOpen, setIsRingModalOpen] = useState(false);
+  const [ringToast, setRingToast] = useState<string | null>(null);
 
   // Global Discord-style Ctrl + Mouse Wheel Scroll Zoom & Alt+C Instant Clip Hotkey
   useEffect(() => {
@@ -1402,6 +1405,50 @@ export const App: React.FC = () => {
     setDiscordHubTab(tab);
     setIsDiscordHubOpen(true);
   };
+
+  const handleRingUser = useCallback(
+    async (targetUser: MatrixUser) => {
+      const targetGuild = guilds.find(g => g.id === activeGuildId);
+      const targetChannel = rooms.find(r => r.id === activeRoomId);
+      if (!targetGuild && !targetChannel) return;
+      const base = (matrix.getCustomServerUrl() || 'http://127.0.0.1:4175').replace(/\/+$/, '');
+      const token = matrix.getAccessToken();
+      await fetch(`${base}/api/servers/ring`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          targetUserId: targetUser.userId,
+          targetDisplayName: targetUser.displayName,
+          targetDiscordId: targetUser.discordId,
+          guildId: targetGuild?.id || '',
+          guildName: targetGuild?.name || targetChannel?.guildName || 'Server',
+          channelId: targetChannel?.id || '',
+          channelName: targetChannel?.name || 'general',
+          isVoice: Boolean(targetChannel?.isVoice),
+          fromUserId: effectiveUserId,
+          fromDisplayName: effectiveDisplayName,
+        }),
+      }).catch(() => {});
+      setRingToast(`📞 Ringing ${targetUser.displayName} to ${targetGuild?.name || 'Server'}...`);
+      window.setTimeout(() => setRingToast(null), 3000);
+    },
+    [guilds, rooms, activeGuildId, activeRoomId, effectiveUserId, effectiveDisplayName]
+  );
+
+  const ringableContacts = React.useMemo(() => {
+    const map = new Map<string, MatrixUser>();
+    for (const r of rooms) {
+      for (const m of r.members || []) {
+        if (m && m.userId && m.userId !== effectiveUserId && !map.has(m.userId)) {
+          map.set(m.userId, m);
+        }
+      }
+    }
+    return Array.from(map.values());
+  }, [rooms, effectiveUserId]);
 
   const [deviceSwitchToast, setDeviceSwitchToast] = useState<string | null>(null);
   useEffect(() => {
@@ -1672,6 +1719,7 @@ export const App: React.FC = () => {
                 onEditChannel={ch => setEditingChannel(ch)}
                 onOpenServerSettings={g => setEditingGuild(g)}
                 onOpenDiscordConnect={() => setIsDiscordConnectOpen(true)}
+                onOpenRingModal={activeGuild ? () => setIsRingModalOpen(true) : undefined}
               />
             </div>
 
@@ -1793,6 +1841,8 @@ export const App: React.FC = () => {
             <MemberList
               members={currentRoom.members}
               onSelectUser={user => setSelectedProfileUser(user)}
+              onRingUser={activeGuild ? (user) => void handleRingUser(user) : undefined}
+              currentUserId={effectiveUserId}
             />
           )}
           </>
@@ -2112,6 +2162,33 @@ export const App: React.FC = () => {
         isOpen={isMusicAppsOpen}
         onClose={() => setIsMusicAppsOpen(false)}
       />
+
+      <ServerRingModal
+        isOpen={isRingModalOpen}
+        onClose={() => setIsRingModalOpen(false)}
+        guildName={activeGuild?.name || currentRoom?.guildName || 'Server'}
+        channelName={currentRoom?.name || 'general'}
+        contacts={ringableContacts}
+        onRingUser={handleRingUser}
+      />
+
+      <IncomingServerRingBanner
+        currentUserId={effectiveUserId}
+        onAccept={(ring: ServerRingEvent) => {
+          if (ring.guildId) setActiveGuildId(ring.guildId);
+          if (ring.channelId) {
+            selectRoom(ring.channelId);
+            const targetRoom = rooms.find(r => r.id === ring.channelId);
+            if (targetRoom?.isVoice) void handleJoinVoice(targetRoom);
+          }
+        }}
+      />
+
+      {ringToast && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[9999] px-4 py-2 rounded-full bg-emerald-600 text-white text-xs font-bold shadow-xl">
+          {ringToast}
+        </div>
+      )}
 
       <ClipsModal
         isOpen={isClipsOpen}

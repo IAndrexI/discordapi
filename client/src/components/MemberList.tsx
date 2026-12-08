@@ -1,12 +1,15 @@
 import React from 'react';
+import { PhoneCall } from 'lucide-react';
 import type { MatrixUser } from '../types';
 
 export interface MemberListProps {
   members: MatrixUser[];
   onSelectUser?: (user: MatrixUser) => void;
+  onRingUser?: (user: MatrixUser) => void;
+  currentUserId?: string;
 }
 
-export const MemberList: React.FC<MemberListProps> = ({ members, onSelectUser }) => {
+export const MemberList: React.FC<MemberListProps> = ({ members, onSelectUser, onRingUser, currentUserId }) => {
   const onlineMembers = members.filter(m => m.presence !== 'offline');
   const offlineMembers = members.filter(m => m.presence === 'offline');
 
@@ -22,7 +25,12 @@ export const MemberList: React.FC<MemberListProps> = ({ members, onSelectUser })
         </h3>
         <div className="space-y-0.5">
           {onlineMembers.map(user => (
-            <MemberItem key={user.userId} user={user} onSelect={() => onSelectUser?.(user)} />
+            <MemberItem
+              key={user.userId}
+              user={user}
+              onSelect={() => onSelectUser?.(user)}
+              onRing={onRingUser && user.userId !== currentUserId ? () => onRingUser(user) : undefined}
+            />
           ))}
         </div>
       </div>
@@ -40,6 +48,7 @@ export const MemberList: React.FC<MemberListProps> = ({ members, onSelectUser })
                 user={user}
                 isOffline
                 onSelect={() => onSelectUser?.(user)}
+                onRing={onRingUser && user.userId !== currentUserId ? () => onRingUser(user) : undefined}
               />
             ))}
           </div>
@@ -49,10 +58,11 @@ export const MemberList: React.FC<MemberListProps> = ({ members, onSelectUser })
   );
 };
 
-const MemberItem: React.FC<{ user: MatrixUser; isOffline?: boolean; onSelect?: () => void }> = ({
+const MemberItem: React.FC<{ user: MatrixUser; isOffline?: boolean; onSelect?: () => void; onRing?: () => void }> = ({
   user,
   isOffline,
   onSelect,
+  onRing,
 }) => {
   const isBot = user.userId.includes('bot') || user.userId.includes('discordbot');
 
@@ -126,6 +136,26 @@ const MemberItem: React.FC<{ user: MatrixUser; isOffline?: boolean; onSelect?: (
           </div>
         )}
       </div>
+      {onRing && (
+        <span
+          role="button"
+          tabIndex={0}
+          title="Ring to Server"
+          onClick={(e) => {
+            e.stopPropagation();
+            onRing();
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.stopPropagation();
+              onRing();
+            }
+          }}
+          className="opacity-0 group-hover:opacity-100 p-1 rounded bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white transition-all flex-shrink-0"
+        >
+          <PhoneCall className="w-3.5 h-3.5" />
+        </span>
+      )}
     </button>
   );
 };

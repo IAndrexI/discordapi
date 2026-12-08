@@ -2666,6 +2666,17 @@ export class MatrixClientService {
           });
         }, 120);
       });
+
+      es.addEventListener('server_ring', (ev) => {
+        try {
+          const payload = JSON.parse((ev as MessageEvent).data);
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('protutech:server-ring', { detail: payload }));
+          }
+        } catch {
+          // Ignore malformed SSE server_ring
+        }
+      });
     } catch {
       // Ignore EventSource init failures in restricted runtimes
     }
