@@ -1046,9 +1046,8 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                           </div>
                         </div>
 
-                        {/* Nested Live Discord Voice Channel Participants (even when you're not in the VC) */}
-                        {!isVoiceActive &&
-                          ch.activeCall &&
+                        {/* Nested Live Discord Voice Channel Participants (always visible, including when in VC) */}
+                        {ch.activeCall &&
                           ch.activeCall.participants.length > 0 && (
                             <div className="mt-0.5 space-y-0.5 pb-1">
                               {ch.activeCall.participants.map(p => (
