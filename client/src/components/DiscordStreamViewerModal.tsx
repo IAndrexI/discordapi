@@ -41,13 +41,13 @@ function buildPreviewEndpoint(target: DiscordStreamTarget): string {
 }
 
 export function openDiscordLiveStream(watchUrl: string) {
-  const bridge = (
-    window as unknown as {
-      protutechDesktop?: { openBrowser?: (url: string) => void };
-    }
-  ).protutechDesktop;
-  if (bridge?.openBrowser) {
-    bridge.openBrowser(watchUrl);
+  const api = (
+    typeof window !== 'undefined'
+      ? (window.electronAPI as unknown as { openDiscordCall?: (url: string) => Promise<unknown> })
+      : undefined
+  );
+  if (api?.openDiscordCall) {
+    void api.openDiscordCall(watchUrl);
   } else {
     window.open(watchUrl, '_blank', 'noopener,noreferrer');
   }
@@ -133,8 +133,14 @@ export const DiscordStreamViewerModal: React.FC<{
   target: DiscordStreamTarget | null;
   onClose: () => void;
 }> = ({ target, onClose }) => {
+  const isElectron = typeof window !== 'undefined' && Boolean(window.electronAPI?.isElectron);
+  const [viewMode, setViewMode] = useState<'live' | 'preview'>(() => (isElectron ? 'live' : 'preview'));
   const [previewSrc, setPreviewSrc] = useState<string>('');
-  const [watchUrl, setWatchUrl] = useState<string>('https://discord.com/channels/@me');
+  const [watchUrl, setWatchUrl] = useState<string>(() =>
+    target?.channelId
+      ? `https://discord.com/channels/${encodeURIComponent(target.guildId || '@me')}/${encodeURIComponent(target.channelId)}`
+      : 'https://discord.com/channels/@me'
+  );
   const [isPaused, setIsPaused] = useState<boolean>(false);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [lastUpdated, setLastUpdated] = useState<number>(0);
@@ -230,6 +236,21 @@ export const DiscordStreamViewerModal: React.FC<{
           </div>
 
           <div className="flex items-center gap-1.5 flex-shrink-0">
+            {isElectron && (
+              <button
+                type="button"
+                onClick={() => setViewMode(m => (m === 'live' ? 'preview' : 'live'))}
+                className={`px-2.5 py-1.5 rounded-md text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  viewMode === 'live'
+                    ? 'bg-rose-600 text-white'
+                    : 'bg-white/10 text-[var(--text-normal)] hover:bg-white/20'
+                }`}
+                title="Switch between Live 60 FPS Webview and Snapshot Preview"
+              >
+                <Radio className="w-3.5 h-3.5" />
+                <span>{viewMode === 'live' ? 'Live 60 FPS' : 'Snapshot'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setIsPaused(p => !p)}
@@ -280,7 +301,15 @@ export const DiscordStreamViewerModal: React.FC<{
 
         {/* Live Screen Share Preview Viewport */}
         <div className="relative bg-black aspect-video w-full flex items-center justify-center overflow-hidden">
-          {previewSrc ? (
+          {viewMode === 'live' && isElectron ? (
+            React.createElement('webview', {
+              key: watchUrl,
+              src: watchUrl,
+              partition: 'persist:discord-login',
+              allowpopups: 'true',
+              style: { width: '100%', height: '100%', border: 'none' },
+            })
+          ) : previewSrc ? (
             <img
               src={previewSrc}
               alt={`${target.username}'s Discord Stream`}

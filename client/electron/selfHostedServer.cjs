@@ -3380,10 +3380,10 @@ startQr();
     // Fetch live Discord Go Live screen share preview thumbnail & watch URL
     if (pathname === '/api/discord/stream-preview' && method === 'GET') {
       const activeDcToken = discordToken || discordBridge.getToken();
-      const rawKey = urlObj.searchParams.get('streamKey') || '';
-      const guildId = urlObj.searchParams.get('guildId') || '';
-      const channelId = urlObj.searchParams.get('channelId') || '';
-      const userId = urlObj.searchParams.get('userId') || '';
+      const rawKey = parsedUrl.searchParams.get('streamKey') || '';
+      const guildId = parsedUrl.searchParams.get('guildId') || '';
+      const channelId = parsedUrl.searchParams.get('channelId') || '';
+      const userId = parsedUrl.searchParams.get('userId') || '';
       const streamKey =
         rawKey ||
         (channelId && userId
