@@ -1,6 +1,6 @@
 {
-  "version": "1.0.53",
-  "updatedAt": "2026-12-08T05:36:26.663Z",
-  "buildTime": 1796708186664,
-  "changelog": "Incremental update with optimizations and store compatibility."
+  "version": "1.0.54",
+  "updatedAt": "2026-12-10T09:10:11.313Z",
+  "buildTime": 1796893811315,
+  "changelog": "Auto-bumped on commit"
 }
