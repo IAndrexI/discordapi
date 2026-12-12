@@ -1994,6 +1994,29 @@ export const App: React.FC = () => {
               avatarUrl={userProfile.avatarUrl.trim() || undefined}
               onOpenSettings={() => openSettingsTab('themes')}
               onOpenProfile={() => openSettingsTab('profile')}
+              onViewOwnProfile={() =>
+                setSelectedProfileUser({
+                  userId: effectiveUserId,
+                  username: userProfile.username,
+                  displayName: effectiveDisplayName,
+                  avatarUrl: userProfile.avatarUrl.trim() || undefined,
+                  avatarDecorationUrl: userProfile.avatarDecorationUrl,
+                  nameplateUrl: userProfile.nameplateUrl,
+                  bannerUrl: userProfile.bannerUrl,
+                  bannerColor: userProfile.bannerColor,
+                  accentColor: userProfile.accentColor,
+                  themeColors: userProfile.themeColors,
+                  bio: userProfile.bio,
+                  pronouns: userProfile.pronouns,
+                  presence: userProfile.presence,
+                  statusMsg: userProfile.customStatus,
+                  guildTag: userProfile.guildTag,
+                  badges: userProfile.badges,
+                  badgeItems: userProfile.badgeItems,
+                  discordId: userProfile.discordId,
+                  discordJoinDate: userProfile.createdAt || undefined,
+                })
+              }
               onToggleOverlay={() => overlayService.toggleEnabled()}
               onOpenMinecraftConsole={() => setIsMinecraftConsoleOpen(true)}
               onOpenSoundboard={() => setIsSoundboardOpen(prev => !prev)}
@@ -2114,7 +2137,18 @@ export const App: React.FC = () => {
           {/* 4. Right Member Sidebar */}
           {showMemberList && (
             <MemberList
-              members={activeGuild && activeGuildMembers.length > 0 ? activeGuildMembers : currentRoom.members}
+              members={(activeGuild && activeGuildMembers.length > 0 ? activeGuildMembers : currentRoom.members).map(m =>
+                m.userId === effectiveUserId || (userProfile.discordId && m.discordId === userProfile.discordId)
+                  ? {
+                      ...m,
+                      displayName: effectiveDisplayName,
+                      avatarUrl: userProfile.avatarUrl.trim() || m.avatarUrl,
+                      avatarDecorationUrl: userProfile.avatarDecorationUrl || m.avatarDecorationUrl,
+                      guildTag: userProfile.guildTag || m.guildTag,
+                      presence: userProfile.presence || m.presence,
+                    }
+                  : m
+              )}
               onSelectUser={user => setSelectedProfileUser(user)}
               onRingUser={activeGuild ? (user) => void handleRingUser(user) : undefined}
               currentUserId={effectiveUserId}

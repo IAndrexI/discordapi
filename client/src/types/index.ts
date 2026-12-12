@@ -1,5 +1,13 @@
+export interface DiscordBadgeItem {
+  id: string;
+  description: string;
+  iconUrl?: string;
+  link?: string;
+}
+
 export interface MatrixUser {
   userId: string;
+  username?: string;
   displayName: string;
   avatarUrl?: string;
   presence?: 'online' | 'idle' | 'dnd' | 'offline';
@@ -24,8 +32,12 @@ export interface MatrixUser {
   bannerColor?: string;
   bannerUrl?: string;
   accentColor?: string;
+  themeColors?: [string, string];
   avatarDecoration?: 'none' | 'cyber_ring' | 'neon_pulse' | 'plasma_aura' | 'discord_crown';
+  avatarDecorationUrl?: string;
+  nameplateUrl?: string;
   badges?: string[];
+  badgeItems?: DiscordBadgeItem[];
   isDiscordBridged?: boolean;
   hasProtutechApp?: boolean;
   roleColor?: string;

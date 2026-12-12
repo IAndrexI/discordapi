@@ -146,6 +146,14 @@ const MemberItem: React.FC<{
             {user.displayName.slice(0, 2).toUpperCase()}
           </div>
         )}
+        {user.avatarDecorationUrl && (
+          <img
+            src={user.avatarDecorationUrl}
+            alt=""
+            aria-hidden="true"
+            className="absolute -inset-1 w-10 h-10 pointer-events-none select-none object-contain"
+          />
+        )}
 
         <span
           className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full ring-[3px] ring-[var(--bg-channels)] ${

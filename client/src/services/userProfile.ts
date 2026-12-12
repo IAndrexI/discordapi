@@ -1,4 +1,5 @@
 import { matrix } from './matrix';
+import type { DiscordBadgeItem, DiscordGuildTag } from '../types';
 
 export type AvatarDecorationId =
   | 'none'
@@ -75,7 +76,36 @@ export const SOCIAL_PLATFORMS: Array<{
   { id: 'riotgames', name: 'Riot Games', color: '#d32936', buildUrl: () => 'https://account.riotgames.com' },
   { id: 'crunchyroll', name: 'Crunchyroll', color: '#f47521', buildUrl: () => 'https://www.crunchyroll.com' },
   { id: 'soundcloud', name: 'SoundCloud', color: '#ff5500', buildUrl: u => `https://soundcloud.com/${u}` },
+  { id: 'amazon-music', name: 'Amazon Music', color: '#25d1da', buildUrl: () => 'https://music.amazon.com' },
+  { id: 'bluesky', name: 'Bluesky', color: '#0085ff', buildUrl: u => `https://bsky.app/profile/${u}` },
+  { id: 'bungie', name: 'Bungie', color: '#1a2b3c', buildUrl: () => 'https://www.bungie.net' },
+  { id: 'domain', name: 'Website', color: '#5865f2', buildUrl: u => (/^https?:\/\//i.test(u) ? u : `https://${u}`) },
+  { id: 'ebay', name: 'eBay', color: '#e53238', buildUrl: u => `https://www.ebay.com/usr/${encodeURIComponent(u)}` },
+  { id: 'facebook', name: 'Facebook', color: '#1877f2', buildUrl: () => 'https://www.facebook.com' },
+  { id: 'skype', name: 'Skype', color: '#00aff0', buildUrl: () => '' },
+  { id: 'twitter', name: 'X (Twitter)', color: '#1da1f2', buildUrl: u => `https://x.com/${u}` },
 ];
+
+export function getSocialPlatformMeta(platform: string) {
+  const key = platform.toLowerCase();
+  return (
+    SOCIAL_PLATFORMS.find(p => p.id === key) || {
+      id: key,
+      name: platform,
+      color: '#5865f2',
+      buildUrl: () => '',
+    }
+  );
+}
+
+export function buildSocialConnectionUrl(platform: string, username: string): string {
+  const plat = getSocialPlatformMeta(platform);
+  try {
+    return plat.buildUrl(username) || '';
+  } catch {
+    return '';
+  }
+}
 
 export interface UserProfileCustomizations {
   displayName: string;
@@ -89,11 +119,20 @@ export interface UserProfileCustomizations {
   bannerColor: string;
   bannerUrl: string;
   accentColor: string;
+  themeColors?: [string, string];
   avatarDecoration: AvatarDecorationId;
+  avatarDecorationUrl?: string;
   nameplate?: NameplateId;
+  nameplateUrl?: string;
   profileEffect?: ProfileEffectId;
   nitroEnabled?: boolean;
   badges: string[];
+  badgeItems?: DiscordBadgeItem[];
+  guildTag?: DiscordGuildTag;
+  discordId?: string;
+  createdAt?: number | null;
+  autoMirrorDiscordProfile?: boolean;
+  mirroredFromDiscordAt?: number | null;
   connections?: SocialConnection[];
 }
 
@@ -183,6 +222,9 @@ function createDefaultProfile(): UserProfileCustomizations {
     profileEffect: 'none',
     nitroEnabled: true,
     badges: ['Protutech Member', 'Low-Latency Voice', 'Nitro'],
+    badgeItems: [],
+    autoMirrorDiscordProfile: true,
+    mirroredFromDiscordAt: null,
     connections: [],
   };
 }
@@ -190,6 +232,7 @@ function createDefaultProfile(): UserProfileCustomizations {
 class UserProfileService {
   private profile: UserProfileCustomizations;
   private listeners: Set<(profile: UserProfileCustomizations) => void> = new Set();
+  private mirrorInFlight: Promise<boolean> | null = null;
 
   constructor() {
     this.profile = this.loadProfile();
@@ -350,6 +393,60 @@ class UserProfileService {
     } catch {
       return 0;
     }
+  }
+
+  public async mirrorFromDiscord(force = false): Promise<boolean> {
+    if (!force && this.profile.autoMirrorDiscordProfile === false) {
+      return false;
+    }
+    if (this.mirrorInFlight) {
+      return this.mirrorInFlight;
+    }
+    this.mirrorInFlight = (async () => {
+      try {
+        const prof = await matrix.syncOwnProfileFromDiscord();
+        if (!prof) return false;
+        const syncedConns: SocialConnection[] = (prof.connectedAccounts || []).map(a => ({
+          id: `dc_conn_${a.type}_${a.name}`,
+          platform: a.type,
+          username: a.name,
+          url: buildSocialConnectionUrl(a.type, a.name),
+          showOnProfile: true,
+          verified: a.verified,
+          syncedFromDiscord: true,
+        }));
+        const manualConns = (this.profile.connections || []).filter(c => !c.syncedFromDiscord);
+        this.updateProfile({
+          displayName: prof.globalName || prof.username || this.profile.displayName,
+          username: prof.username || this.profile.username,
+          avatarUrl: prof.avatarUrl || this.profile.avatarUrl,
+          bannerUrl: prof.bannerUrl || '',
+          bannerColor: prof.accentColor || prof.themeColors?.[0] || '#04214e',
+          accentColor: prof.accentColor || prof.themeColors?.[0] || '#04214e',
+          themeColors: prof.themeColors,
+          avatarDecorationUrl: prof.avatarDecorationUrl || '',
+          nameplateUrl: prof.nameplateUrl || '',
+          nameplate: 'none',
+          bio: prof.bio || '',
+          pronouns: prof.pronouns || '',
+          guildTag: prof.guildTag,
+          badges: prof.badges || [],
+          badgeItems: prof.badgeItems || [],
+          connections: [...syncedConns, ...manualConns],
+          discordId: prof.id,
+          createdAt: prof.createdAt ?? null,
+          presence: prof.presence || this.profile.presence,
+          autoMirrorDiscordProfile: true,
+          mirroredFromDiscordAt: Date.now(),
+        });
+        return true;
+      } catch {
+        return false;
+      } finally {
+        this.mirrorInFlight = null;
+      }
+    })();
+    return this.mirrorInFlight;
   }
 }
 

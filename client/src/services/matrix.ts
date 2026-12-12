@@ -8,6 +8,29 @@ import type {
 } from '../types';
 import { vencord } from './vencord';
 
+export interface DiscordFullProfile {
+  id: string;
+  username: string;
+  globalName: string;
+  avatarUrl?: string;
+  bannerUrl?: string;
+  accentColor?: string;
+  themeColors?: [string, string];
+  avatarDecorationUrl?: string;
+  nameplateUrl?: string;
+  bio?: string;
+  pronouns?: string;
+  createdAt?: number | null;
+  badges: string[];
+  badgeItems?: Array<{ id: string; description: string; iconUrl?: string; link?: string }>;
+  guildTag?: { tag: string; guildId?: string; badgeUrl?: string };
+  connectedAccounts: Array<{ type: string; name: string; verified: boolean }>;
+  mutualGuilds: Array<{ id: string; name: string; iconUrl?: string; nick?: string }>;
+  mutualFriendsCount: number;
+  presence?: 'online' | 'idle' | 'dnd' | 'offline';
+  statusMsg?: string;
+}
+
 export type { EngineMode };
 
 const FALLBACK_LOCAL_SERVER = 'http://127.0.0.1:4175';
@@ -1001,46 +1024,39 @@ export class MatrixClientService {
     }
   }
 
-  public async getDiscordUserProfile(discordUserId: string): Promise<{
-    id: string;
-    username: string;
-    globalName: string;
-    avatarUrl?: string;
-    bannerUrl?: string;
-    accentColor?: string;
-    bio?: string;
-    pronouns?: string;
-    createdAt?: number | null;
-    badges: string[];
-    connectedAccounts: Array<{ type: string; name: string; verified: boolean }>;
-    mutualGuilds: Array<{ id: string; name: string; iconUrl?: string; nick?: string }>;
-    mutualFriendsCount: number;
-    presence?: 'online' | 'idle' | 'dnd' | 'offline';
-    statusMsg?: string;
-  } | null> {
+  public async getDiscordUserProfile(discordUserId: string): Promise<DiscordFullProfile | null> {
     try {
       const res = await this.fetchApi(`/api/discord/user/${encodeURIComponent(discordUserId)}/profile`);
       if (!res.ok) return null;
       const data = (await res.json()) as { ok?: boolean; profile?: unknown };
       if (!data.ok || !data.profile) return null;
-      return data.profile as {
-        id: string;
-        username: string;
-        globalName: string;
-        avatarUrl?: string;
-        bannerUrl?: string;
-        accentColor?: string;
-        bio?: string;
-        pronouns?: string;
-        createdAt?: number | null;
-        badges: string[];
-        guildTag?: { tag: string; guildId?: string; badgeUrl?: string };
-        connectedAccounts: Array<{ type: string; name: string; verified: boolean }>;
-        mutualGuilds: Array<{ id: string; name: string; iconUrl?: string; nick?: string }>;
-        mutualFriendsCount: number;
-        presence?: 'online' | 'idle' | 'dnd' | 'offline';
-        statusMsg?: string;
-      };
+      return data.profile as DiscordFullProfile;
+    } catch {
+      return null;
+    }
+  }
+
+  public async syncOwnProfileFromDiscord(): Promise<DiscordFullProfile | null> {
+    try {
+      const res = await this.fetchApi('/api/discord/sync-own-profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: this.userId || '@andrex:local.protutech' }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          ok?: boolean;
+          profile?: DiscordFullProfile;
+        };
+        if (data.ok && data.profile) {
+          return data.profile;
+        }
+      }
+      const status = await this.getDiscordStatus();
+      if (status.connected && status.user?.id) {
+        return await this.getDiscordUserProfile(status.user.id);
+      }
+      return null;
     } catch {
       return null;
     }

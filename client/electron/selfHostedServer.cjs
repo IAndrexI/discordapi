@@ -1350,12 +1350,14 @@ function createRequestHandler(dataDir) {
       db.messages[targetRoomId] = [];
     }
 
+    const senderUser = db.users[msgObj.sender || '@andrex:local.protutech'];
     const message = {
       id: msgObj.id || `msg_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
       roomId: targetRoomId,
       sender: msgObj.sender || '@andrex:local.protutech',
-      senderName: msgObj.senderName || 'andrex',
-      avatarUrl: msgObj.avatarUrl,
+      senderName: msgObj.senderName || senderUser?.displayName || 'andrex',
+      avatarUrl: msgObj.avatarUrl || senderUser?.avatarUrl,
+      senderGuildTag: msgObj.senderGuildTag || senderUser?.guildTag,
       body: msgObj.body || '',
       formattedBody: msgObj.formattedBody,
       timestamp: msgObj.timestamp || Date.now(),
@@ -2128,6 +2130,164 @@ function createRequestHandler(dataDir) {
       return;
     }
 
+    async function fetchFullDiscordProfile(targetId, activeDcToken) {
+      const profRes = await discordBridge.api(
+        `/users/${encodeURIComponent(targetId)}/profile?with_mutual_guilds=true&with_mutual_friends_count=true`,
+        { token: activeDcToken }
+      );
+      if (!profRes.ok || !profRes.data) return null;
+      const d = profRes.data;
+      const u = d.user || {};
+      const up = d.user_profile || {};
+      let createdAt = null;
+      try {
+        createdAt = Number((BigInt(targetId) >> 22n) + 1420070400000n);
+      } catch {
+        createdAt = null;
+      }
+      const bannerHash = up.banner || u.banner;
+      const bannerUrl = bannerHash
+        ? `https://cdn.discordapp.com/banners/${targetId}/${bannerHash}.${String(bannerHash).startsWith('a_') ? 'gif' : 'png'}?size=600`
+        : undefined;
+      const avatarUrl = u.avatar
+        ? `https://cdn.discordapp.com/avatars/${targetId}/${u.avatar}.${String(u.avatar).startsWith('a_') ? 'gif' : 'png'}?size=256`
+        : undefined;
+      const accentHex =
+        typeof up.accent_color === 'number'
+          ? `#${up.accent_color.toString(16).padStart(6, '0')}`
+          : typeof u.accent_color === 'number'
+            ? `#${u.accent_color.toString(16).padStart(6, '0')}`
+            : undefined;
+      const themeColors =
+        Array.isArray(up.theme_colors) && up.theme_colors.length >= 2
+          ? [
+              `#${Number(up.theme_colors[0]).toString(16).padStart(6, '0')}`,
+              `#${Number(up.theme_colors[1]).toString(16).padStart(6, '0')}`,
+            ]
+          : undefined;
+      const avatarDecorationUrl = u.avatar_decoration_data?.asset
+        ? `/api/discord/media?url=${encodeURIComponent(
+            `https://cdn.discordapp.com/avatar-decoration-presets/${u.avatar_decoration_data.asset}.png?size=160&passthrough=true`
+          )}`
+        : undefined;
+      const nameplateUrl = u.collectibles?.nameplate?.asset
+        ? `/api/discord/media?url=${encodeURIComponent(
+            `https://cdn.discordapp.com/assets/collectibles/${u.collectibles.nameplate.asset}static.png`
+          )}`
+        : undefined;
+      const badgeItems = Array.isArray(d.badges)
+        ? d.badges
+            .map((b) => ({
+              id: String(b.id || ''),
+              description: String(b.description || b.id || ''),
+              iconUrl: b.icon
+                ? `/api/discord/media?url=${encodeURIComponent(`https://cdn.discordapp.com/badge-icons/${b.icon}.png`)}`
+                : undefined,
+              link: b.link ? String(b.link) : undefined,
+            }))
+            .filter((b) => b.description || b.id)
+        : [];
+      const badges = badgeItems.map((b) => b.description || b.id).filter(Boolean);
+      const connectedAccounts = Array.isArray(d.connected_accounts)
+        ? d.connected_accounts.map((a) => ({
+            type: String(a.type || ''),
+            name: String(a.name || ''),
+            verified: Boolean(a.verified),
+          }))
+        : [];
+      const mutualGuilds = Array.isArray(d.mutual_guilds)
+        ? d.mutual_guilds.map((mg) => {
+            const local = db.guilds.find((g) => g.discordGuildId === String(mg.id));
+            return {
+              id: String(mg.id),
+              name: local?.name || `Server ${String(mg.id).slice(-4)}`,
+              iconUrl: local?.iconUrl,
+              nick: mg.nick || undefined,
+            };
+          })
+        : [];
+      const liveP = discordBridge.getFriendPresence?.(targetId);
+      const selfSt = discordBridge.getStatus?.();
+      const presence =
+        liveP?.presence ||
+        (selfSt?.user?.id === targetId ? selfSt?.presence?.status : undefined);
+      const statusMsg =
+        liveP?.statusMsg ||
+        (selfSt?.user?.id === targetId ? selfSt?.presence?.customStatusText : undefined);
+      const pg = u.primary_guild || u.clan;
+      const guildTag =
+        pg && pg.tag && pg.identity_enabled !== false
+          ? {
+              tag: String(pg.tag).slice(0, 8),
+              guildId: pg.identity_guild_id ? String(pg.identity_guild_id) : undefined,
+              badgeUrl:
+                pg.identity_guild_id && pg.badge
+                  ? `/api/discord/media?url=${encodeURIComponent(`https://cdn.discordapp.com/clan-badges/${pg.identity_guild_id}/${pg.badge}.png?size=32`)}`
+                  : undefined,
+            }
+          : undefined;
+      return {
+        id: targetId,
+        username: u.username || '',
+        globalName: u.global_name || u.username || '',
+        avatarUrl,
+        bannerUrl,
+        accentColor: accentHex,
+        themeColors,
+        avatarDecorationUrl,
+        nameplateUrl,
+        bio: up.bio || u.bio || '',
+        pronouns: up.pronouns || '',
+        createdAt,
+        badges,
+        badgeItems,
+        guildTag,
+        connectedAccounts,
+        mutualGuilds,
+        mutualFriendsCount: typeof d.mutual_friends_count === 'number' ? d.mutual_friends_count : 0,
+        presence,
+        statusMsg,
+      };
+    }
+
+    function applyMirroredDiscordProfileToLocalUser(localUserId, prof) {
+      if (!prof) return;
+      const existing = db.users[localUserId] || { userId: localUserId };
+      const nextUser = {
+        ...existing,
+        userId: localUserId,
+        username: prof.username || existing.username || localUserId.split(':')[0].replace(/^@/, ''),
+        displayName: prof.globalName || prof.username || existing.displayName || 'andrex',
+        avatarUrl: prof.avatarUrl || existing.avatarUrl,
+        bannerUrl: prof.bannerUrl || existing.bannerUrl,
+        bannerColor: prof.accentColor || prof.themeColors?.[0] || existing.bannerColor,
+        accentColor: prof.accentColor || prof.themeColors?.[0] || existing.accentColor,
+        themeColors: prof.themeColors || existing.themeColors,
+        avatarDecorationUrl: prof.avatarDecorationUrl || existing.avatarDecorationUrl,
+        nameplateUrl: prof.nameplateUrl || existing.nameplateUrl,
+        bio: prof.bio ?? existing.bio,
+        pronouns: prof.pronouns ?? existing.pronouns,
+        discordId: prof.id,
+        discordJoinDate: prof.createdAt || existing.discordJoinDate,
+        guildTag: prof.guildTag || existing.guildTag,
+        badges: Array.isArray(prof.badges) && prof.badges.length > 0 ? prof.badges : existing.badges,
+        badgeItems: Array.isArray(prof.badgeItems) && prof.badgeItems.length > 0 ? prof.badgeItems : existing.badgeItems,
+        presence: prof.presence || existing.presence || 'online',
+      };
+      db.users[localUserId] = nextUser;
+      db.settings.displayName = nextUser.displayName;
+      for (const room of db.rooms) {
+        if (!Array.isArray(room.members)) continue;
+        for (let i = 0; i < room.members.length; i += 1) {
+          if (room.members[i]?.userId === localUserId) {
+            room.members[i] = { ...room.members[i], ...nextUser };
+          }
+        }
+      }
+      store.save();
+      broadcastEvent('rooms_updated', { syncedProfile: true });
+    }
+
     const dcProfileMatch = pathname.match(/^\/api\/discord\/user\/([^/]+)\/profile$/);
     if (dcProfileMatch && method === 'GET') {
       const targetId = decodeURIComponent(dcProfileMatch[1]).replace(/[^0-9]/g, '');
@@ -2136,91 +2296,49 @@ function createRequestHandler(dataDir) {
         sendJson(res, 400, { ok: false, error: 'Discord user ID and token required.' });
         return;
       }
-      const profRes = await discordBridge.api(
-        `/users/${encodeURIComponent(targetId)}/profile?with_mutual_guilds=true&with_mutual_friends_count=true`,
-        { token: activeDcToken }
-      );
-      if (profRes.ok && profRes.data) {
-        const d = profRes.data;
-        const u = d.user || {};
-        const up = d.user_profile || {};
-        let createdAt = null;
-        try {
-          createdAt = Number((BigInt(targetId) >> 22n) + 1420070400000n);
-        } catch {
-          createdAt = null;
+      const profile = await fetchFullDiscordProfile(targetId, activeDcToken);
+      if (profile) {
+        const selfId = discordBridge.getStatus?.()?.user?.id;
+        if (
+          selfId &&
+          targetId === selfId &&
+          (!db.users['@andrex:local.protutech']?.discordId || !db.users['@andrex:local.protutech']?.avatarUrl)
+        ) {
+          applyMirroredDiscordProfileToLocalUser('@andrex:local.protutech', profile);
         }
-        const bannerHash = up.banner || u.banner;
-        const bannerUrl = bannerHash
-          ? `https://cdn.discordapp.com/banners/${targetId}/${bannerHash}.${String(bannerHash).startsWith('a_') ? 'gif' : 'png'}?size=600`
-          : undefined;
-        const avatarUrl = u.avatar
-          ? `https://cdn.discordapp.com/avatars/${targetId}/${u.avatar}.${String(u.avatar).startsWith('a_') ? 'gif' : 'png'}?size=256`
-          : undefined;
-        const accentHex =
-          typeof up.accent_color === 'number'
-            ? `#${up.accent_color.toString(16).padStart(6, '0')}`
-            : typeof u.accent_color === 'number'
-              ? `#${u.accent_color.toString(16).padStart(6, '0')}`
-              : undefined;
-        const badges = Array.isArray(d.badges)
-          ? d.badges.map((b) => String(b.description || b.id || '')).filter(Boolean)
-          : [];
-        const connectedAccounts = Array.isArray(d.connected_accounts)
-          ? d.connected_accounts.map((a) => ({
-              type: String(a.type || ''),
-              name: String(a.name || ''),
-              verified: Boolean(a.verified),
-            }))
-          : [];
-        const mutualGuilds = Array.isArray(d.mutual_guilds)
-          ? d.mutual_guilds.map((mg) => {
-              const local = db.guilds.find((g) => g.discordGuildId === String(mg.id));
-              return {
-                id: String(mg.id),
-                name: local?.name || `Server ${String(mg.id).slice(-4)}`,
-                iconUrl: local?.iconUrl,
-                nick: mg.nick || undefined,
-              };
-            })
-          : [];
-        const liveP = discordBridge.getFriendPresence?.(targetId);
-        const pg = u.primary_guild || u.clan;
-        const guildTag =
-          pg && pg.tag && pg.identity_enabled !== false
-            ? {
-                tag: String(pg.tag).slice(0, 8),
-                guildId: pg.identity_guild_id ? String(pg.identity_guild_id) : undefined,
-                badgeUrl:
-                  pg.identity_guild_id && pg.badge
-                    ? `/api/discord/media?url=${encodeURIComponent(`https://cdn.discordapp.com/clan-badges/${pg.identity_guild_id}/${pg.badge}.png?size=32`)}`
-                    : undefined,
-              }
-            : undefined;
-        sendJson(res, 200, {
-          ok: true,
-          profile: {
-            id: targetId,
-            username: u.username || '',
-            globalName: u.global_name || u.username || '',
-            avatarUrl,
-            bannerUrl,
-            accentColor: accentHex,
-            bio: up.bio || u.bio || '',
-            pronouns: up.pronouns || '',
-            createdAt,
-            badges,
-            guildTag,
-            connectedAccounts,
-            mutualGuilds,
-            mutualFriendsCount: typeof d.mutual_friends_count === 'number' ? d.mutual_friends_count : 0,
-            presence: liveP?.presence,
-            statusMsg: liveP?.statusMsg,
-          },
-        });
+        sendJson(res, 200, { ok: true, profile });
         return;
       }
       sendJson(res, 200, { ok: false, error: 'Could not fetch full Discord profile.' });
+      return;
+    }
+
+    if (pathname === '/api/discord/sync-own-profile' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const localUserId = String(body?.userId || '@andrex:local.protutech');
+      const activeDcToken = discordToken || discordBridge.getToken();
+      if (!activeDcToken) {
+        sendJson(res, 400, { ok: false, error: 'Discord token required.' });
+        return;
+      }
+      let selfDcId = discordBridge.getStatus?.()?.user?.id;
+      if (!selfDcId) {
+        const meRes = await discordBridge.api('/users/@me', { token: activeDcToken });
+        if (meRes.ok && meRes.data?.id) {
+          selfDcId = String(meRes.data.id);
+        }
+      }
+      if (!selfDcId) {
+        sendJson(res, 400, { ok: false, error: 'Could not determine connected Discord user ID.' });
+        return;
+      }
+      const profile = await fetchFullDiscordProfile(selfDcId, activeDcToken);
+      if (!profile) {
+        sendJson(res, 200, { ok: false, error: 'Could not fetch full Discord profile.' });
+        return;
+      }
+      applyMirroredDiscordProfileToLocalUser(localUserId, profile);
+      sendJson(res, 200, { ok: true, profile });
       return;
     }
 

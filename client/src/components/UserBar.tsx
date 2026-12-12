@@ -16,9 +16,11 @@ import {
   Monitor,
   Smartphone,
   Globe,
+  User,
 } from 'lucide-react';
 import { livekit } from '../services/livekit';
 import { matrix } from '../services/matrix';
+import { DiscordGuildTagBadge } from './DiscordMessageFormat';
 import { proxmoxRpc, type ProxmoxRpcSnapshot } from '../services/proxmoxRpc';
 import {
   userProfileService,
@@ -35,6 +37,7 @@ export interface UserBarProps {
   onOpenSettings: () => void;
   onOpenMinecraftConsole?: () => void;
   onOpenProfile?: () => void;
+  onViewOwnProfile?: () => void;
   onToggleOverlay?: () => void;
   onOpenSoundboard?: () => void;
   isSoundboardOpen?: boolean;
@@ -48,6 +51,7 @@ export const UserBar: React.FC<UserBarProps> = ({
   onOpenSettings,
   onOpenMinecraftConsole,
   onOpenProfile,
+  onViewOwnProfile,
   onToggleOverlay,
   onOpenSoundboard,
   isSoundboardOpen = false,
@@ -112,8 +116,13 @@ export const UserBar: React.FC<UserBarProps> = ({
         customStatusEmoji?: string;
       }>).detail;
       applyDiscordStatus(detail);
+      if (!userProfileService.getProfile().mirroredFromDiscordAt) {
+        void userProfileService.mirrorFromDiscord(false);
+      }
     };
     window.addEventListener('protutech:discord-status-sync', onDiscordStatusSync);
+
+    void userProfileService.mirrorFromDiscord(false);
 
     void matrix.getDiscordStatus().then(res => {
       if (res?.connected && res.presence) {
@@ -243,6 +252,59 @@ export const UserBar: React.FC<UserBarProps> = ({
           aria-label="Status"
           className="fixed bottom-[60px] left-[80px] w-64 max-w-[calc(100vw/var(--app-zoom,1)-24px)] max-h-[calc(100vh/var(--app-zoom,1)-96px)] overflow-y-auto bg-[var(--bg-popout)] border border-[var(--border-subtle)] rounded-lg shadow-2xl p-2.5 z-[9999] space-y-2 text-[var(--text-normal)]"
         >
+          {onViewOwnProfile && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowStatusPicker(false);
+                onViewOwnProfile();
+              }}
+              className="w-full rounded-lg overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-card)] hover:border-[var(--discord-blurple)]/60 transition-colors text-left cursor-pointer group"
+            >
+              <div
+                className="h-10 w-full bg-cover bg-center"
+                style={{
+                  backgroundColor: profile.bannerColor || '#04214e',
+                  backgroundImage: profile.bannerUrl ? `url("${profile.bannerUrl}")` : undefined,
+                }}
+              />
+              <div className="px-2.5 pb-2 -mt-4 flex items-end justify-between gap-2">
+                <div className="flex items-end gap-2 min-w-0">
+                  <div className="relative flex-shrink-0">
+                    {effectiveAvatar ? (
+                      <img
+                        src={effectiveAvatar}
+                        alt={username}
+                        className="w-9 h-9 rounded-full object-cover border-2 border-[var(--bg-card)]"
+                      />
+                    ) : (
+                      <div className="w-9 h-9 rounded-full border-2 border-[var(--bg-card)] bg-[var(--discord-blurple)] flex items-center justify-center text-white font-bold text-xs">
+                        {username.slice(0, 2).toUpperCase()}
+                      </div>
+                    )}
+                  </div>
+                  <div className="min-w-0 pb-0.5">
+                    <div className="flex items-center gap-1 min-w-0">
+                      <span className="text-xs font-bold text-[var(--text-header)] truncate">
+                        {username}
+                      </span>
+                      <DiscordGuildTagBadge guildTag={profile.guildTag} compact />
+                    </div>
+                    {profile.username && (
+                      <div className="text-[10px] text-[var(--text-muted)] truncate">
+                        {profile.username}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <span className="text-[10px] font-semibold text-[var(--text-link)] group-hover:underline flex items-center gap-1 flex-shrink-0 pb-0.5">
+                  <User className="w-3 h-3" />
+                  <span>Profile</span>
+                </span>
+              </div>
+            </button>
+          )}
+
           <div className="flex items-center justify-between px-1">
             <span className="text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-wider">
               Status
@@ -416,7 +478,13 @@ export const UserBar: React.FC<UserBarProps> = ({
         aria-label="Account status"
         aria-expanded={showStatusPicker}
         aria-haspopup="dialog"
-        style={nameplateStyle ? { background: nameplateStyle } : undefined}
+        style={
+          profile.nameplateUrl
+            ? { backgroundImage: `url("${profile.nameplateUrl}")`, backgroundSize: 'cover', backgroundPosition: 'center' }
+            : nameplateStyle
+              ? { background: nameplateStyle }
+              : undefined
+        }
         className="flex items-center gap-1.5 p-1 rounded hover:bg-[var(--bg-item-hover)] cursor-pointer flex-1 min-w-0 transition-colors text-left"
         title="Status"
       >
@@ -434,6 +502,14 @@ export const UserBar: React.FC<UserBarProps> = ({
               </div>
             )}
           </div>
+          {profile.avatarDecorationUrl && (
+            <img
+              src={profile.avatarDecorationUrl}
+              alt=""
+              aria-hidden="true"
+              className="absolute -inset-1 w-9 h-9 pointer-events-none select-none object-contain"
+            />
+          )}
           {profile.avatarDecoration === 'discord_crown' && (
             <Crown className="w-3 h-3 text-[var(--status-idle)] absolute -top-1.5 -right-0.5" />
           )}
@@ -449,6 +525,7 @@ export const UserBar: React.FC<UserBarProps> = ({
             <span className="text-[12px] font-semibold text-[var(--text-header)] truncate">
               {username}
             </span>
+            <DiscordGuildTagBadge guildTag={profile.guildTag} compact />
             <span title={isDesktopApp ? 'Desktop App' : isMobileScreen ? 'Mobile' : 'Web Browser'} className="text-[var(--text-muted)] flex-shrink-0">
               {isDesktopApp ? (
                 <Monitor className="w-2.5 h-2.5" />

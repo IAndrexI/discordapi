@@ -12,9 +12,10 @@ import {
   Globe,
   ExternalLink,
   Flame,
+  CheckCircle2,
 } from 'lucide-react';
 import type { MatrixUser } from '../types';
-import { DiscordGuildTagBadge } from './DiscordMessageFormat';
+import { DiscordGuildTagBadge, DiscordRichText } from './DiscordMessageFormat';
 import {
   steamService,
   POPULAR_STEAM_GAMES,
@@ -25,7 +26,8 @@ import { matrix } from '../services/matrix';
 import { proxmoxRpc, type ProxmoxRpcSnapshot } from '../services/proxmoxRpc';
 import {
   userProfileService,
-  SOCIAL_PLATFORMS,
+  getSocialPlatformMeta,
+  buildSocialConnectionUrl,
   type UserProfileCustomizations,
 } from '../services/userProfile';
 import { activityTracker } from '../services/activityTracker';
@@ -60,10 +62,14 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     avatarUrl?: string;
     bannerUrl?: string;
     accentColor?: string;
+    themeColors?: [string, string];
+    avatarDecorationUrl?: string;
+    nameplateUrl?: string;
     bio?: string;
     pronouns?: string;
     createdAt?: number | null;
     badges: string[];
+    badgeItems?: Array<{ id: string; description: string; iconUrl?: string; link?: string }>;
     guildTag?: { tag: string; guildId?: string; badgeUrl?: string };
     connectedAccounts: Array<{ type: string; name: string; verified: boolean }>;
     mutualGuilds: Array<{ id: string; name: string; iconUrl?: string; nick?: string }>;
@@ -85,10 +91,19 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   useEffect(() => {
     if (!user) return;
     let cancelled = false;
+    const selfMatch = Boolean(isOwnProfile || (matrix.getUserId() && user.userId === matrix.getUserId()));
     const rawDcId =
       (user as MatrixUser & { discordId?: string }).discordId ||
-      (user.userId.match(/^@(?:_discord_|dc_)(\d+):/)?.[1] ?? '');
+      (user.userId.match(/^@(?:_discord_|dc_)(\d+):/)?.[1] ?? '') ||
+      (selfMatch ? ownProfile.discordId || '' : '');
     if (!rawDcId) {
+      if (selfMatch) {
+        void matrix.syncOwnProfileFromDiscord().then(prof => {
+          if (!cancelled && prof) {
+            setRemoteDiscordProfile(prof);
+          }
+        });
+      }
       return;
     }
     void matrix.getDiscordUserProfile(rawDcId).then(prof => {
@@ -99,7 +114,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [user]);
+  }, [user, isOwnProfile, ownProfile.discordId]);
 
   useEffect(() => {
     if (!user) return;
@@ -119,7 +134,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   const matchedRemote =
     remoteDiscordProfile &&
     (remoteDiscordProfile.id === (user as MatrixUser & { discordId?: string }).discordId ||
-      user.userId.includes(remoteDiscordProfile.id))
+      user.userId.includes(remoteDiscordProfile.id) ||
+      (isSelf && (!ownProfile.discordId || remoteDiscordProfile.id === ownProfile.discordId)))
       ? remoteDiscordProfile
       : null;
 
@@ -150,14 +166,68 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     (isSelf && ownProfile.bannerUrl.trim()) || matchedRemote?.bannerUrl || extUser.bannerUrl || '';
   const accentColor =
     (isSelf && ownProfile.accentColor) || matchedRemote?.accentColor || extUser.accentColor || '';
+  const themeColors =
+    (isSelf && ownProfile.themeColors) || matchedRemote?.themeColors || extUser.themeColors;
   const avatarDecoration =
     (isSelf ? ownProfile.avatarDecoration : extUser.avatarDecoration) || 'none';
+  const avatarDecorationUrl =
+    (isSelf && ownProfile.avatarDecorationUrl) ||
+    matchedRemote?.avatarDecorationUrl ||
+    extUser.avatarDecorationUrl ||
+    '';
+  const usernameHandle =
+    (isSelf && ownProfile.username) || matchedRemote?.username || extUser.username || '';
+  const guildTag = (isSelf ? ownProfile.guildTag : undefined) || matchedRemote?.guildTag || user.guildTag;
+  const badgeItems =
+    (isSelf && ownProfile.badgeItems && ownProfile.badgeItems.length > 0
+      ? ownProfile.badgeItems
+      : matchedRemote?.badgeItems && matchedRemote.badgeItems.length > 0
+        ? matchedRemote.badgeItems
+        : extUser.badgeItems) || [];
   const badges = [
     ...new Set([
       ...((isSelf && ownProfile.badges.length > 0 ? ownProfile.badges : extUser.badges) || []),
       ...(matchedRemote?.badges || []),
     ]),
   ];
+  const mergedConnections = (() => {
+    const map = new Map<
+      string,
+      { id: string; platform: string; username: string; url: string; verified?: boolean }
+    >();
+    const addConn = (c: {
+      id: string;
+      platform: string;
+      username: string;
+      url?: string;
+      verified?: boolean;
+    }) => {
+      const key = `${c.platform.toLowerCase()}:${c.username.toLowerCase()}`;
+      if (!map.has(key)) {
+        map.set(key, {
+          id: c.id,
+          platform: c.platform,
+          username: c.username,
+          url: c.url || buildSocialConnectionUrl(c.platform, c.username),
+          verified: c.verified,
+        });
+      }
+    };
+    if (isSelf) {
+      for (const c of ownProfile.connections || []) {
+        if (c.showOnProfile) addConn(c);
+      }
+    }
+    for (const acc of matchedRemote?.connectedAccounts || []) {
+      addConn({
+        id: `dc_${acc.type}_${acc.name}`,
+        platform: acc.type,
+        username: acc.name,
+        verified: acc.verified,
+      });
+    }
+    return Array.from(map.values());
+  })();
   const isDiscordBridged = Boolean(
     extUser.isDiscordBridged ||
       matchedRemote ||
@@ -169,11 +239,14 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   const decorationClass = userProfileService.getDecorationClass(avatarDecoration);
 
   // Discord account creation calculation or snowflake date
-  const discordCreated = matchedRemote?.createdAt
-    ? new Date(matchedRemote.createdAt)
-    : user.discordJoinDate
-      ? new Date(user.discordJoinDate)
-      : new Date(fallbackNow - 1000 * 60 * 60 * 24 * 365 * 2.5);
+  const discordCreated =
+    isSelf && ownProfile.createdAt
+      ? new Date(ownProfile.createdAt)
+      : matchedRemote?.createdAt
+        ? new Date(matchedRemote.createdAt)
+        : user.discordJoinDate
+          ? new Date(user.discordJoinDate)
+          : new Date(fallbackNow - 1000 * 60 * 60 * 24 * 365 * 2.5);
 
   // Server join date
   const serverJoined = user.serverJoinDate
@@ -234,7 +307,19 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         aria-modal="true"
         aria-label={`${displayName} profile`}
         className="w-[min(28rem,100%)] max-w-full max-h-full bg-[var(--bg-chat)] rounded-2xl shadow-2xl border border-[var(--border-subtle)] flex flex-col overflow-hidden relative"
-        style={accentColor ? { borderColor: `${accentColor}55` } : undefined}
+        style={
+          themeColors && themeColors.length >= 2
+            ? {
+                borderColor: `${themeColors[0]}cc`,
+                background: `linear-gradient(180deg, ${themeColors[0]}ee 0%, ${themeColors[1]}f2 100%)`,
+              }
+            : accentColor
+              ? {
+                  borderColor: `${accentColor}88`,
+                  background: `linear-gradient(180deg, ${accentColor}38 0%, var(--bg-chat) 42%)`,
+                }
+              : undefined
+        }
       >
         <button
           type="button"
@@ -299,6 +384,15 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   )}
                 </div>
 
+                {avatarDecorationUrl && (
+                  <img
+                    src={avatarDecorationUrl}
+                    alt=""
+                    aria-hidden="true"
+                    className="absolute -inset-2 w-[96px] h-[96px] pointer-events-none select-none z-10 object-contain"
+                  />
+                )}
+
                 {avatarDecoration === 'discord_crown' && (
                   <span
                     title="Crown Badge"
@@ -322,25 +416,50 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center justify-end gap-1.5 pt-2">
-                <DiscordGuildTagBadge guildTag={matchedRemote?.guildTag || user.guildTag} />
-                {isDiscordBridged && (
+                {!isSelf && isDiscordBridged && (
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--discord-blurple)]/20 text-[var(--text-link)] border border-[var(--discord-blurple)]/40 flex items-center gap-1">
                     <Globe className="w-3 h-3" />
                     <span>Bridged</span>
                   </span>
                 )}
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-cyan-500/15 text-[var(--text-link)] border border-cyan-500/30 flex items-center gap-1">
-                  <Shield className="w-3 h-3" />
-                  <span>Verified</span>
-                </span>
-                {badges.map(badge => (
-                  <span
-                    key={badge}
-                    className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--bg-userpanel)] text-[var(--text-normal)] border border-[var(--border-subtle)]"
-                  >
-                    {badge}
-                  </span>
-                ))}
+                {badgeItems.length > 0 ? (
+                  <div className="px-2 py-1 rounded-lg bg-[#111214]/85 border border-white/10 flex items-center flex-wrap justify-end gap-1.5 max-w-[230px]">
+                    {badgeItems.map(b =>
+                      b.iconUrl ? (
+                        <img
+                          key={b.id || b.description}
+                          src={b.iconUrl}
+                          alt={b.description}
+                          title={b.description}
+                          className="w-[18px] h-[18px] object-contain"
+                        />
+                      ) : (
+                        <span
+                          key={b.id || b.description}
+                          title={b.description}
+                          className="px-1.5 py-0.5 rounded bg-white/10 text-[9px] font-bold text-white"
+                        >
+                          {b.description}
+                        </span>
+                      )
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-cyan-500/15 text-[var(--text-link)] border border-cyan-500/30 flex items-center gap-1">
+                      <Shield className="w-3 h-3" />
+                      <span>Verified</span>
+                    </span>
+                    {badges.map(badge => (
+                      <span
+                        key={badge}
+                        className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--bg-userpanel)] text-[var(--text-normal)] border border-[var(--border-subtle)]"
+                      >
+                        {badge}
+                      </span>
+                    ))}
+                  </>
+                )}
               </div>
             </div>
 
@@ -348,13 +467,18 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             <div className="mb-3">
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-xl font-bold text-[var(--text-header)] leading-tight">{displayName}</h2>
+                <DiscordGuildTagBadge guildTag={guildTag} />
                 {pronouns && (
                   <span className="px-2 py-0.5 rounded-md bg-[var(--bg-userpanel)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-normal)]">
                     {pronouns}
                   </span>
                 )}
               </div>
-              <div className="text-xs text-[var(--text-muted)] font-mono">{user.userId}</div>
+              <div className="text-xs text-[var(--text-muted)] flex items-center gap-1.5 flex-wrap mt-0.5">
+                {usernameHandle && <span className="font-medium text-[var(--text-normal)]">{usernameHandle}</span>}
+                {usernameHandle && <span className="opacity-40">•</span>}
+                <span className="font-mono text-[11px]">{user.userId}</span>
+              </div>
             </div>
 
             {/* Custom Status Pill (Separate from Activity) */}
@@ -413,14 +537,13 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               </div>
             )}
 
-            {/* Mutual Servers & Connected Accounts (Full Discord Profile) */}
-            {matchedRemote &&
-              (matchedRemote.mutualGuilds.length > 0 ||
-                matchedRemote.connectedAccounts.length > 0 ||
-                matchedRemote.mutualFriendsCount > 0) && (
+            {/* Mutual Servers (Other Users) */}
+            {!isSelf &&
+              matchedRemote &&
+              (matchedRemote.mutualGuilds.length > 0 || matchedRemote.mutualFriendsCount > 0) && (
                 <div className="mb-3 p-3.5 rounded-xl bg-[var(--bg-userpanel)] border border-[var(--border-subtle)] space-y-2.5">
                   <div className="flex items-center justify-between text-[11px] font-bold text-[var(--text-muted)] uppercase tracking-wider">
-                    <span>Discord Connections &amp; Mutuals</span>
+                    <span>Mutuals</span>
                     <span>
                       {matchedRemote.mutualGuilds.length} Servers • {matchedRemote.mutualFriendsCount} Mutual Friends
                     </span>
@@ -440,70 +563,55 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                       ))}
                     </div>
                   )}
-                  {matchedRemote.connectedAccounts.length > 0 && (
-                    <div className="grid grid-cols-2 gap-1.5 pt-1">
-                      {matchedRemote.connectedAccounts.map(acc => (
-                        <div
-                          key={`${acc.type}_${acc.name}`}
-                          className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-channels)] border border-[var(--border-subtle)] flex items-center justify-between text-[11px]"
-                        >
-                          <span className="truncate font-semibold text-[var(--text-header)]">
-                            {acc.name}
-                          </span>
-                          <span className="text-[9px] uppercase font-bold text-[var(--text-muted)] ml-1">
-                            {acc.type}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
                 </div>
               )}
 
-            {/* Linked Social Connections (Self + Discord) */}
-            {((isSelf && (ownProfile.connections || []).filter(c => c.showOnProfile).length > 0) ||
-              (matchedRemote && matchedRemote.connectedAccounts.length > 0)) && (
+            {/* Unified Connections (Discord + Linked Socials) */}
+            {mergedConnections.length > 0 && (
               <div className="mb-3 p-3.5 rounded-xl bg-[var(--bg-userpanel)] border border-[var(--border-subtle)] space-y-2">
                 <div className="text-[11px] font-bold text-[var(--text-muted)] uppercase tracking-wider">
-                  Linked Social Connections
+                  Connections
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
-                  {isSelf &&
-                    (ownProfile.connections || [])
-                      .filter(c => c.showOnProfile)
-                      .map(c => {
-                        const plat = SOCIAL_PLATFORMS.find(p => p.id === c.platform);
-                        return (
-                          <a
-                            key={c.id}
-                            href={c.url || '#'}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-channels)] hover:bg-white/10 border border-[var(--border-subtle)] flex items-center justify-between text-[11px] transition-colors"
-                          >
-                            <span className="truncate font-semibold text-[var(--text-header)] flex items-center gap-1.5">
-                              <span
-                                className="w-2 h-2 rounded-full flex-shrink-0"
-                                style={{ backgroundColor: plat?.color || '#5865f2' }}
-                              />
-                              <span className="truncate">{c.username}</span>
-                            </span>
-                            <span className="text-[9px] uppercase font-bold text-[var(--text-muted)] ml-1 flex items-center gap-0.5 flex-shrink-0">
-                              {plat?.name || c.platform}
-                              {c.url && <ExternalLink className="w-2.5 h-2.5" />}
-                            </span>
-                          </a>
-                        );
-                      })}
-                  {matchedRemote?.connectedAccounts.map(acc => (
-                    <div
-                      key={`${acc.type}_${acc.name}`}
-                      className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-channels)] border border-[var(--border-subtle)] flex items-center justify-between text-[11px]"
-                    >
-                      <span className="truncate font-semibold text-[var(--text-header)]">{acc.name}</span>
-                      <span className="text-[9px] uppercase font-bold text-[var(--text-muted)] ml-1">{acc.type}</span>
-                    </div>
-                  ))}
+                  {mergedConnections.map(c => {
+                    const plat = getSocialPlatformMeta(c.platform);
+                    const content = (
+                      <>
+                        <span className="truncate font-semibold text-[var(--text-header)] flex items-center gap-1.5 min-w-0">
+                          <span
+                            className="w-2 h-2 rounded-full flex-shrink-0"
+                            style={{ backgroundColor: plat.color }}
+                          />
+                          <span className="truncate">{c.username}</span>
+                          {c.verified && (
+                            <CheckCircle2 className="w-3 h-3 text-sky-400 flex-shrink-0" />
+                          )}
+                        </span>
+                        <span className="text-[9px] uppercase font-bold text-[var(--text-muted)] ml-1 flex items-center gap-0.5 flex-shrink-0">
+                          {plat.name}
+                          {c.url && <ExternalLink className="w-2.5 h-2.5" />}
+                        </span>
+                      </>
+                    );
+                    return c.url ? (
+                      <a
+                        key={c.id}
+                        href={c.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-channels)] hover:bg-white/10 border border-[var(--border-subtle)] flex items-center justify-between text-[11px] transition-colors"
+                      >
+                        {content}
+                      </a>
+                    ) : (
+                      <div
+                        key={c.id}
+                        className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-channels)] border border-[var(--border-subtle)] flex items-center justify-between text-[11px]"
+                      >
+                        {content}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -534,7 +642,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 <div className="text-[11px] font-bold text-[var(--text-muted)] uppercase tracking-wider">
                   About Me
                 </div>
-                <p className="text-xs text-[var(--text-normal)] whitespace-pre-wrap leading-relaxed">{bio}</p>
+                <DiscordRichText text={bio} className="text-xs text-[var(--text-normal)] leading-relaxed" />
               </div>
             )}
 
@@ -583,6 +691,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             </div>
 
             {/* Direct Multi-Launcher Game Invite Section (Steam, Epic, Roblox, MC, Battle.net, Xbox, Riot) */}
+            {!isSelf && (
             <div className="p-3.5 rounded-xl bg-[var(--bg-channels)] border border-[var(--border-subtle)] space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--text-header)]">
@@ -670,6 +779,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 </div>
               </form>
             </div>
+            )}
           </div>
         </div>
       </div>

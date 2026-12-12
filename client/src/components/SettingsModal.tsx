@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { mediaPrefs } from '../services/mediaPrefs';
 import { hotkeysService, type HotkeyAction } from '../services/hotkeys';
+import { DiscordGuildTagBadge, DiscordRichText } from './DiscordMessageFormat';
 import {
   X,
   Paintbrush,
@@ -560,6 +561,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   );
   const [profileSavedToast, setProfileSavedToast] = useState(false);
   const [profileAvatarError, setProfileAvatarError] = useState<string | null>(null);
+  const [mirroringDiscord, setMirroringDiscord] = useState(false);
 
   // In-Game Overlay State
   const [overlayConfig, setOverlayConfig] = useState<OverlayConfig>(() =>
@@ -801,7 +803,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleSaveProfile = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    userProfileService.updateProfile(profileDraft);
+    userProfileService.updateProfile({ ...profileDraft, autoMirrorDiscordProfile: false });
     if (syncSettings.syncEnabled) {
       void discordSettingsSync.updateMultiple({
         displayName: profileDraft.displayName,
@@ -1451,29 +1453,64 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     Customize your profile card, banner, avatar decoration, and status.
                   </p>
                 </div>
-                {profileSavedToast && (
-                  <span className="px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-[var(--status-online)] text-xs font-bold flex items-center gap-1.5 animate-fadeIn">
-                    <CheckCircle className="w-3.5 h-3.5" />
-                    <span>Saved</span>
-                  </span>
-                )}
+                <div className="flex items-center gap-2 flex-shrink-0">
+                  <button
+                    type="button"
+                    disabled={mirroringDiscord}
+                    onClick={async () => {
+                      setMirroringDiscord(true);
+                      try {
+                        const ok = await userProfileService.mirrorFromDiscord(true);
+                        if (ok) {
+                          setProfileDraft(userProfileService.getProfile());
+                          setProfileSavedToast(true);
+                          window.setTimeout(() => setProfileSavedToast(false), 2200);
+                        }
+                      } finally {
+                        setMirroringDiscord(false);
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-[var(--discord-blurple)]/20 hover:bg-[var(--discord-blurple)]/35 border border-[var(--discord-blurple)]/40 text-[var(--text-link)] text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>{mirroringDiscord ? 'Mirroring...' : 'Mirror from Discord'}</span>
+                  </button>
+                  {profileSavedToast && (
+                    <span className="px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-[var(--status-online)] text-xs font-bold flex items-center gap-1.5 animate-fadeIn">
+                      <CheckCircle className="w-3.5 h-3.5" />
+                      <span>Saved</span>
+                    </span>
+                  )}
+                </div>
               </div>
 
               {/* Live Profile Card Preview */}
               <div
                 className="rounded-xl overflow-hidden border shadow-xl bg-[var(--bg-userpanel)]"
-                style={{ borderColor: profileDraft.accentColor || 'var(--discord-blurple)' }}
+                style={
+                  profileDraft.themeColors && profileDraft.themeColors.length >= 2
+                    ? {
+                        borderColor: `${profileDraft.themeColors[0]}cc`,
+                        background: `linear-gradient(180deg, ${profileDraft.themeColors[0]}ee 0%, ${profileDraft.themeColors[1]}f2 100%)`,
+                      }
+                    : { borderColor: profileDraft.accentColor || 'var(--discord-blurple)' }
+                }
               >
                 {/* Banner */}
                 <div
-                  className="h-24 w-full relative bg-cover bg-center"
+                  className="h-24 w-full relative overflow-hidden"
                   style={{
                     backgroundColor: profileDraft.bannerColor || '#0e7490',
-                    backgroundImage: profileDraft.bannerUrl
-                      ? `url("${profileDraft.bannerUrl}")`
-                      : undefined,
                   }}
-                />
+                >
+                  {profileDraft.bannerUrl && (
+                    <img
+                      src={profileDraft.bannerUrl}
+                      alt="Profile Banner"
+                      className="w-full h-full object-cover"
+                    />
+                  )}
+                </div>
                 <div className="px-5 pb-5 relative">
                   <div className="flex items-end justify-between -mt-10 mb-3">
                     <div className="relative">
@@ -1490,6 +1527,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           </div>
                         )}
                       </div>
+                      {profileDraft.avatarDecorationUrl && (
+                        <img
+                          src={profileDraft.avatarDecorationUrl}
+                          alt=""
+                          aria-hidden="true"
+                          className="absolute -inset-2 w-[96px] h-[96px] pointer-events-none select-none z-10 object-contain"
+                        />
+                      )}
                       <span
                         className={`absolute bottom-1 right-1 w-5 h-5 rounded-full ring-4 ring-[var(--bg-userpanel)] ${
                           profileDraft.presence === 'idle'
@@ -1503,17 +1548,41 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       />
                     </div>
 
-                    {profileDraft.badges.length > 0 && (
-                      <div className="flex items-center flex-wrap gap-1.5 justify-end">
-                        {profileDraft.badges.map(b => (
-                          <span
-                            key={b}
-                            className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--bg-channels)] text-[var(--text-link)] border border-[var(--border-subtle)]"
-                          >
-                            {b}
-                          </span>
-                        ))}
+                    {(profileDraft.badgeItems && profileDraft.badgeItems.length > 0) ? (
+                      <div className="px-2 py-1 rounded-lg bg-[#111214]/85 border border-white/10 flex items-center flex-wrap justify-end gap-1.5 max-w-[220px]">
+                        {profileDraft.badgeItems.map(b =>
+                          b.iconUrl ? (
+                            <img
+                              key={b.id || b.description}
+                              src={b.iconUrl}
+                              alt={b.description}
+                              title={b.description}
+                              className="w-[18px] h-[18px] object-contain"
+                            />
+                          ) : (
+                            <span
+                              key={b.id || b.description}
+                              title={b.description}
+                              className="px-1.5 py-0.5 rounded bg-white/10 text-[9px] font-bold text-white"
+                            >
+                              {b.description}
+                            </span>
+                          )
+                        )}
                       </div>
+                    ) : (
+                      profileDraft.badges.length > 0 && (
+                        <div className="flex items-center flex-wrap gap-1.5 justify-end">
+                          {profileDraft.badges.map(b => (
+                            <span
+                              key={b}
+                              className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--bg-channels)] text-[var(--text-link)] border border-[var(--border-subtle)]"
+                            >
+                              {b}
+                            </span>
+                          ))}
+                        </div>
+                      )
                     )}
                   </div>
 
@@ -1521,13 +1590,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <h3 className="text-lg font-extrabold text-[var(--text-header)]">
                       {previewDisplayName}
                     </h3>
+                    <DiscordGuildTagBadge guildTag={profileDraft.guildTag} />
                     {profileDraft.pronouns && (
                       <span className="px-2 py-0.5 rounded bg-[var(--bg-channels)] text-[var(--text-normal)] text-[11px] font-medium">
                         {profileDraft.pronouns}
                       </span>
                     )}
                   </div>
-                  <div className="text-xs text-[var(--text-muted)] font-mono">{userId}</div>
+                  <div className="text-xs text-[var(--text-muted)] flex items-center gap-1.5 flex-wrap">
+                    {profileDraft.username && (
+                      <span className="font-medium text-[var(--text-normal)]">{profileDraft.username}</span>
+                    )}
+                    {profileDraft.username && <span className="opacity-40">•</span>}
+                    <span className="font-mono">{userId}</span>
+                  </div>
 
                   {(profileDraft.customStatus || profileDraft.customStatusEmoji) && (
                     <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--bg-channels)] border border-[var(--border-subtle)] text-xs text-[var(--text-normal)]">
@@ -1537,9 +1613,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   )}
 
                   {profileDraft.bio && (
-                    <p className="mt-3 text-xs text-[var(--text-normal)] leading-relaxed whitespace-pre-wrap border-t border-[var(--border-subtle)] pt-2.5">
-                      {profileDraft.bio}
-                    </p>
+                    <div className="mt-3 border-t border-[var(--border-subtle)] pt-2.5">
+                      <DiscordRichText
+                        text={profileDraft.bio}
+                        className="text-xs text-[var(--text-normal)] leading-relaxed"
+                      />
+                    </div>
                   )}
                 </div>
               </div>
