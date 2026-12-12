@@ -3672,6 +3672,83 @@ startQr();
       return sendJson(res, 200, payload);
     }
 
+    // Food Discovery & Delivery App Links (DoorDash, Uber Eats, Grubhub)
+    if (pathname === '/api/food/search' && method === 'GET') {
+      const q = String(parsedUrl.searchParams.get('q') || '').trim() || 'restaurant';
+      const location = String(parsedUrl.searchParams.get('location') || '').trim();
+      const cacheKey = `food:${q.toLowerCase()}:${location.toLowerCase()}`;
+      if (!global.__foodHubCache) global.__foodHubCache = new Map();
+      const cached = global.__foodHubCache.get(cacheKey);
+      if (cached && Date.now() - cached.ts < 10 * 60 * 1000) {
+        return sendJson(res, 200, cached.data);
+      }
+      const items = [];
+      const mkLinks = (name) => {
+        const term = encodeURIComponent(location ? `${name} ${location}` : name);
+        return {
+          doordashUrl: `https://www.doordash.com/search/store/${term}/`,
+          ubereatsUrl: `https://www.ubereats.com/search?q=${term}`,
+          grubhubUrl: `https://www.grubhub.com/search?queryText=${term}`,
+        };
+      };
+      try {
+        const searchStr = location ? `${q} restaurant ${location}` : `${q} restaurant`;
+        const resp = await fetch(
+          `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(searchStr)}&limit=12&addressdetails=1`,
+          {
+            headers: { 'User-Agent': 'ProtutechChat/1.0' },
+            signal: AbortSignal.timeout(5000),
+          }
+        );
+        const data = await resp.json().catch(() => []);
+        if (Array.isArray(data)) {
+          for (const place of data) {
+            const name = String(place.name || (place.display_name || '').split(',')[0] || '').trim();
+            if (!name) continue;
+            items.push({
+              id: String(place.place_id || name),
+              name,
+              address: String(place.display_name || '').split(',').slice(1, 3).join(',').trim(),
+              cuisine: q,
+              ...mkLinks(name),
+            });
+          }
+        }
+      } catch {
+        // Fallback below
+      }
+      if (items.length === 0) {
+        const fallback = [
+          { name: `${q === 'restaurant' ? 'Chipotle Mexican Grill' : `${q} Spot`}`, address: location || 'Nearby' },
+          { name: 'Shake Shack', address: location || 'Nearby' },
+          { name: 'Chick-fil-A', address: location || 'Nearby' },
+          { name: 'Panda Express', address: location || 'Nearby' },
+          { name: 'Wingstop', address: location || 'Nearby' },
+          { name: 'Sweetgreen', address: location || 'Nearby' },
+        ];
+        for (const f of fallback) {
+          items.push({ id: f.name, name: f.name, address: f.address, cuisine: q, ...mkLinks(f.name) });
+        }
+      }
+      const payload = { ok: true, items };
+      global.__foodHubCache.set(cacheKey, { ts: Date.now(), data: payload });
+      return sendJson(res, 200, payload);
+    }
+
+    // Probe ProtuSound (SoulSync) / Jellyfin custom music server health
+    if (pathname === '/api/music/protusound/status' && method === 'GET') {
+      const rawBase = String(parsedUrl.searchParams.get('baseUrl') || 'http://localhost:8008').trim().replace(/\/+$/, '');
+      if (!/^https?:\/\//i.test(rawBase)) {
+        return sendJson(res, 200, { ok: true, reachable: false, status: 0, baseUrl: rawBase });
+      }
+      try {
+        const resp = await fetch(`${rawBase}/`, { signal: AbortSignal.timeout(2500) });
+        return sendJson(res, 200, { ok: true, reachable: resp.ok || resp.status < 500, status: resp.status, baseUrl: rawBase });
+      } catch {
+        return sendJson(res, 200, { ok: true, reachable: false, status: 0, baseUrl: rawBase });
+      }
+    }
+
     // Fetch OpenGraph / Twitter / screenshot preview metadata for a URL
     if (pathname === '/api/link-preview' && method === 'GET') {
       const targetUrl = String(parsedUrl.searchParams.get('url') || '').trim();

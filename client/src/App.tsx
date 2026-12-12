@@ -53,6 +53,7 @@ const SoundboardPopover = lazy(() => import('./components/SoundboardPopover').th
 const TeamSpeakLayout = lazy(() => import('./components/TeamSpeakLayout').then(m => ({ default: m.TeamSpeakLayout })));
 const WebcamBackgroundModal = lazy(() => import('./components/WebcamBackgroundModal').then(m => ({ default: m.WebcamBackgroundModal })));
 const GameHubModal = lazy(() => import('./components/GameHubModal').then(m => ({ default: m.GameHubModal })));
+const FoodHubModal = lazy(() => import('./components/FoodHubModal').then(m => ({ default: m.FoodHubModal })));
 
 import { matrix } from './services/matrix';
 import { livekit } from './services/livekit';
@@ -1240,6 +1241,7 @@ export const App: React.FC = () => {
   const [activeStreamTarget, setActiveStreamTarget] = useState<DiscordStreamTarget | null>(null);
   const [dockedStreamTarget, setDockedStreamTarget] = useState<DiscordStreamTarget | null>(null);
   const [isGameHubOpen, setIsGameHubOpen] = useState(false);
+  const [isFoodHubOpen, setIsFoodHubOpen] = useState(false);
   const [mobileView, setMobileView] = useState<'nav' | 'chat' | 'members'>('chat');
   const [activeGuildMembers, setActiveGuildMembers] = useState<MatrixUser[]>([]);
 
@@ -1722,6 +1724,8 @@ export const App: React.FC = () => {
         onOpenLargeFileShare={() => setIsLargeFileModalOpen(true)}
         onOpenClips={() => setIsClipsOpen(true)}
         onOpenMusicApps={() => setIsMusicAppsOpen(true)}
+        onOpenGameHub={() => setIsGameHubOpen(true)}
+        onOpenFoodHub={() => setIsFoodHubOpen(true)}
         onOpenDiscordConnect={() => setIsDiscordConnectOpen(true)}
       />
 
@@ -2325,6 +2329,9 @@ export const App: React.FC = () => {
       <MusicAppsModal
         isOpen={isMusicAppsOpen}
         onClose={() => setIsMusicAppsOpen(false)}
+        onShareToChat={(text) => {
+          if (currentRoom?.id) void handleSendMessage(text);
+        }}
       />
 
       <ServerRingModal
@@ -2343,6 +2350,13 @@ export const App: React.FC = () => {
       <GameHubModal
         isOpen={isGameHubOpen}
         onClose={() => setIsGameHubOpen(false)}
+        onShareToChat={(text) => {
+          if (currentRoom?.id) void handleSendMessage(text);
+        }}
+      />
+      <FoodHubModal
+        isOpen={isFoodHubOpen}
+        onClose={() => setIsFoodHubOpen(false)}
         onShareToChat={(text) => {
           if (currentRoom?.id) void handleSendMessage(text);
         }}
@@ -2374,6 +2388,13 @@ export const App: React.FC = () => {
           className="px-3 py-1 rounded-md text-xs font-bold text-emerald-400"
         >
           Games
+        </button>
+        <button
+          type="button"
+          onClick={() => setIsFoodHubOpen(true)}
+          className="px-3 py-1 rounded-md text-xs font-bold text-amber-400"
+        >
+          Food
         </button>
         <button
           type="button"

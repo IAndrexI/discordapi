@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { MatrixRoom } from '../types';
 import { SharedBrowserStage } from './SharedBrowserStage';
+import { BuiltInWordle } from './BuiltInWordle';
 
 export interface ActivityItem {
   id: string;
@@ -26,6 +27,66 @@ export interface ActivityItem {
 }
 
 const BUILT_IN_ACTIVITIES: ActivityItem[] = [
+  {
+    id: 'wordle_builtin',
+    name: 'Wordle (Built-In)',
+    category: 'game',
+    description: 'Play Discord-style 6x5 Wordle natively inside the client and share your grid to chat!',
+    embedUrl: 'builtin:wordle',
+    thumbnail: '🟩',
+    tag: 'Built-In Game',
+    badgeColor: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30',
+  },
+  {
+    id: 'poki_games',
+    name: 'Poki Browser Games',
+    category: 'game',
+    description: 'Thousands of instant HTML5 & WebGL browser games playable right inside the app.',
+    embedUrl: 'https://poki.com/',
+    thumbnail: '🕹️',
+    tag: 'Browser Games',
+    badgeColor: 'bg-sky-500/20 text-sky-400 border-sky-500/30',
+  },
+  {
+    id: 'crazygames',
+    name: 'CrazyGames',
+    category: 'game',
+    description: 'Play multiplayer & 3D WebGL browser games at 60 FPS inside Protutech.',
+    embedUrl: 'https://www.crazygames.com/',
+    thumbnail: '🔥',
+    tag: 'Browser Games',
+    badgeColor: 'bg-orange-500/20 text-orange-400 border-orange-500/30',
+  },
+  {
+    id: 'gartic_phone',
+    name: 'Gartic Phone',
+    category: 'game',
+    description: 'The telephone drawing game to play with your voice channel friends.',
+    embedUrl: 'https://garticphone.com/',
+    thumbnail: '🎨',
+    tag: 'Party Game',
+    badgeColor: 'bg-pink-500/20 text-pink-400 border-pink-500/30',
+  },
+  {
+    id: 'skribbl_io',
+    name: 'Skribbl.io',
+    category: 'game',
+    description: 'Multiplayer drawing and guessing game in your browser.',
+    embedUrl: 'https://skribbl.io/',
+    thumbnail: '✏️',
+    tag: 'Party Game',
+    badgeColor: 'bg-indigo-500/20 text-indigo-400 border-indigo-500/30',
+  },
+  {
+    id: 'tetrio',
+    name: 'TETR.IO',
+    category: 'game',
+    description: 'Fast-paced competitive multiplayer Tetris.',
+    embedUrl: 'https://tetr.io/',
+    thumbnail: '🧱',
+    tag: 'Arcade',
+    badgeColor: 'bg-purple-500/20 text-purple-400 border-purple-500/30',
+  },
   {
     id: 'youtube_together',
     name: 'Watch Together (YouTube)',
@@ -513,16 +574,28 @@ export const EmbeddedActivityStage: React.FC<EmbeddedActivityStageProps> = ({
         </div>
       </div>
 
-      {/* Embedded Iframe */}
+      {/* Embedded Native Wordle OR GPU Webview (Electron) OR Iframe */}
       <div className="flex-1 w-full bg-black relative">
-        <iframe
-          ref={iframeRef}
-          src={currentUrl}
-          title={activity.name}
-          allow="autoplay; encrypted-media; fullscreen; camera; microphone"
-          className="w-full h-full border-none"
-          sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-presentation"
-        />
+        {currentUrl === 'builtin:wordle' ? (
+          <BuiltInWordle onShareToChat={onShareToChat} />
+        ) : typeof window !== 'undefined' && window.electronAPI?.isElectron ? (
+          React.createElement('webview', {
+            key: currentUrl,
+            src: currentUrl,
+            partition: 'persist:games',
+            allowpopups: 'true',
+            style: { width: '100%', height: '100%', border: 'none', backgroundColor: '#000' },
+          })
+        ) : (
+          <iframe
+            ref={iframeRef}
+            src={currentUrl}
+            title={activity.name}
+            allow="autoplay; encrypted-media; fullscreen; camera; microphone"
+            className="w-full h-full border-none"
+            sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-presentation"
+          />
+        )}
       </div>
     </div>
   );

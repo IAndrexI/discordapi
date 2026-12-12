@@ -61,10 +61,19 @@ const DEFAULT_MUSIC_APPS: MusicAppConfig[] = [
     showOnProfile: true,
   },
   {
-    id: 'soulsync',
-    name: 'SoulSync (Custom)',
-    url: 'http://localhost:3000',
+    id: 'protusound',
+    name: 'ProtuSound (Your Music App)',
+    url: 'http://localhost:8008/music-hub',
     color: '#8B5CF6',
+    connected: false,
+    showOnProfile: true,
+    isCustom: true,
+  },
+  {
+    id: 'jellyfin',
+    name: 'Jellyfin (ProtuSound Media)',
+    url: 'http://localhost:8096',
+    color: '#00A4DC',
     connected: false,
     showOnProfile: true,
     isCustom: true,
@@ -80,7 +89,17 @@ class MusicAppsService {
       const raw = localStorage.getItem(MUSIC_APPS_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as MusicAppConfig[];
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const migrated = parsed.map(a =>
+            a.id === 'soulsync'
+              ? { ...a, id: 'protusound', name: 'ProtuSound (Your Music App)', url: a.url === 'http://localhost:3000' ? 'http://localhost:8008/music-hub' : a.url }
+              : a
+          );
+          for (const def of DEFAULT_MUSIC_APPS) {
+            if (!migrated.some(m => m.id === def.id)) migrated.push(def);
+          }
+          return migrated;
+        }
       }
     } catch {
       // Ignore

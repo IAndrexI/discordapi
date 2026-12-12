@@ -17,6 +17,8 @@ import {
   Pickaxe,
   RotateCcw,
   Camera,
+  Gamepad2,
+  UtensilsCrossed,
 } from 'lucide-react';
 import type { EngineMode } from '../types';
 import pkg from '../../package.json';
@@ -96,6 +98,8 @@ export interface TitleBarProps {
   onOpenCameraPreview?: () => void;
   onOpenClips?: () => void;
   onOpenMusicApps?: () => void;
+  onOpenGameHub?: () => void;
+  onOpenFoodHub?: () => void;
   onOpenDiscordConnect?: () => void;
 }
 
@@ -121,6 +125,8 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   onOpenCameraPreview,
   onOpenClips,
   onOpenMusicApps,
+  onOpenGameHub,
+  onOpenFoodHub,
   onOpenDiscordConnect,
 }) => {
   const isDesktop = desktopBridge.isDesktopApp();
@@ -458,7 +464,33 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                   >
                     <span className="flex items-center gap-2">
                       <Music className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>Music Apps (Spotify / SoulSync)</span>
+                      <span>Music Apps (Spotify / ProtuSound)</span>
+                    </span>
+                  </button>
+                )}
+                {onOpenGameHub && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => runMenuAction(onOpenGameHub)}
+                    className="w-full flex items-center justify-between px-2.5 py-1.5 rounded hover:bg-[var(--discord-blurple)] hover:text-white transition-colors cursor-pointer text-left"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Gamepad2 className="w-3.5 h-3.5 text-[var(--discord-blurple)]" />
+                      <span>Game Discovery Hub</span>
+                    </span>
+                  </button>
+                )}
+                {onOpenFoodHub && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => runMenuAction(onOpenFoodHub)}
+                    className="w-full flex items-center justify-between px-2.5 py-1.5 rounded hover:bg-[var(--discord-blurple)] hover:text-white transition-colors cursor-pointer text-left"
+                  >
+                    <span className="flex items-center gap-2">
+                      <UtensilsCrossed className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Food &amp; Delivery Hub</span>
                     </span>
                   </button>
                 )}
