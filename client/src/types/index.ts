@@ -34,6 +34,12 @@ export interface MatrixUser {
   isBot?: boolean;
   isVerifiedBot?: boolean;
   guildTag?: DiscordGuildTag;
+  platform?: 'desktop' | 'mobile' | 'web';
+  isOwner?: boolean;
+  nameplate?: string;
+  profileEffect?: string;
+  lastActivityAt?: number;
+  gameStreakDays?: number;
 }
 
 export interface GameInvite {
@@ -222,6 +228,7 @@ export interface DiscordGuild {
   systemChannelId?: string | null;
   verificationLevel?: 'none' | 'low' | 'medium' | 'high';
   defaultNotifications?: 'all' | 'mentions';
+  ownerId?: string;
 }
 
 export interface DiscordAvailableGuild {

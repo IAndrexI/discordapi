@@ -1,40 +1,85 @@
 import React from 'react';
-import { PhoneCall } from 'lucide-react';
+import { PhoneCall, Crown, Monitor, Smartphone, Globe, Volume2, Video } from 'lucide-react';
 import type { MatrixUser } from '../types';
 import { DiscordGuildTagBadge } from './DiscordMessageFormat';
+
+export interface ActiveVoiceInfo {
+  roomId: string;
+  roomName: string;
+  hasStream?: boolean;
+  hasVideo?: boolean;
+}
 
 export interface MemberListProps {
   members: MatrixUser[];
   onSelectUser?: (user: MatrixUser) => void;
   onRingUser?: (user: MatrixUser) => void;
   currentUserId?: string;
+  activeVoiceByUserId?: Map<string, ActiveVoiceInfo>;
+  onJoinVoiceById?: (roomId: string) => void;
+  guildOwnerId?: string;
 }
 
-export const MemberList: React.FC<MemberListProps> = React.memo(({ members, onSelectUser, onRingUser, currentUserId }) => {
+export const MemberList: React.FC<MemberListProps> = React.memo(({
+  members,
+  onSelectUser,
+  onRingUser,
+  currentUserId,
+  activeVoiceByUserId,
+  onJoinVoiceById,
+  guildOwnerId,
+}) => {
   const onlineMembers = members.filter(m => m.presence !== 'offline');
   const offlineMembers = members.filter(m => m.presence === 'offline');
+
+  // Group online members by hoisted role (Owner / Role Groups / Online)
+  const groupedOnline = React.useMemo(() => {
+    const groups = new Map<string, { label: string; position: number; items: MatrixUser[] }>();
+    for (const m of onlineMembers) {
+      const isOwner = Boolean(m.isOwner || (guildOwnerId && m.discordId === guildOwnerId));
+      const key = isOwner ? '__owner__' : m.roleName ? `role_${m.roleName}` : '__online__';
+      const label = isOwner ? 'Server Owner' : m.roleName || 'Online';
+      const pos = isOwner ? 999999 : m.rolePosition ?? 0;
+      if (!groups.has(key)) groups.set(key, { label, position: pos, items: [] });
+      groups.get(key)!.items.push(m);
+    }
+    return Array.from(groups.values()).sort((a, b) => b.position - a.position);
+  }, [onlineMembers, guildOwnerId]);
+
+  const resolveVoice = (user: MatrixUser): ActiveVoiceInfo | undefined => {
+    if (!activeVoiceByUserId) return undefined;
+    return (
+      activeVoiceByUserId.get(user.userId) ||
+      (user.discordId ? activeVoiceByUserId.get(user.discordId) : undefined)
+    );
+  };
 
   return (
     <aside
       aria-label="Members"
       className="hidden lg:flex w-60 h-full bg-[var(--bg-channels)] flex-col py-4 px-2 select-none flex-shrink-0 border-l border-[var(--border-subtle)] overflow-y-auto"
     >
-      {/* Online Section */}
-      <div className="mb-4">
-        <h3 className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider px-2 mb-1">
-          Online — {onlineMembers.length}
-        </h3>
-        <div className="space-y-0.5">
-          {onlineMembers.map(user => (
-            <MemberItem
-              key={user.userId}
-              user={user}
-              onSelect={() => onSelectUser?.(user)}
-              onRing={onRingUser && user.userId !== currentUserId ? () => onRingUser(user) : undefined}
-            />
-          ))}
+      {/* Role-Grouped Online Sections */}
+      {groupedOnline.map(grp => (
+        <div key={grp.label} className="mb-4">
+          <h3 className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider px-2 mb-1">
+            {grp.label} — {grp.items.length}
+          </h3>
+          <div className="space-y-0.5">
+            {grp.items.map(user => (
+              <MemberItem
+                key={user.userId}
+                user={user}
+                isOwner={Boolean(user.isOwner || (guildOwnerId && user.discordId === guildOwnerId))}
+                voiceInfo={resolveVoice(user)}
+                onJoinVoice={onJoinVoiceById}
+                onSelect={() => onSelectUser?.(user)}
+                onRing={onRingUser && user.userId !== currentUserId ? () => onRingUser(user) : undefined}
+              />
+            ))}
+          </div>
         </div>
-      </div>
+      ))}
 
       {/* Offline Section */}
       {offlineMembers.length > 0 && (
@@ -59,9 +104,20 @@ export const MemberList: React.FC<MemberListProps> = React.memo(({ members, onSe
   );
 });
 
-const MemberItem: React.FC<{ user: MatrixUser; isOffline?: boolean; onSelect?: () => void; onRing?: () => void }> = ({
+const MemberItem: React.FC<{
+  user: MatrixUser;
+  isOffline?: boolean;
+  isOwner?: boolean;
+  voiceInfo?: ActiveVoiceInfo;
+  onJoinVoice?: (roomId: string) => void;
+  onSelect?: () => void;
+  onRing?: () => void;
+}> = ({
   user,
   isOffline,
+  isOwner,
+  voiceInfo,
+  onJoinVoice,
   onSelect,
   onRing,
 }) => {
@@ -117,6 +173,22 @@ const MemberItem: React.FC<{ user: MatrixUser; isOffline?: boolean; onSelect?: (
             {user.displayName}
           </span>
           <DiscordGuildTagBadge guildTag={user.guildTag} compact />
+          {isOwner && (
+            <span title="Server Owner" className="text-amber-400 flex-shrink-0">
+              <Crown className="w-3 h-3" />
+            </span>
+          )}
+          {!isOffline && user.platform && (
+            <span title={`Online on ${user.platform}`} className="text-[var(--text-muted)] flex-shrink-0">
+              {user.platform === 'mobile' ? (
+                <Smartphone className="w-3 h-3 text-emerald-400" />
+              ) : user.platform === 'web' ? (
+                <Globe className="w-3 h-3" />
+              ) : (
+                <Monitor className="w-3 h-3" />
+              )}
+            </span>
+          )}
           {isBot && (
             <span className="bg-[var(--discord-blurple)] text-white text-[10px] font-semibold px-1 py-0.2 rounded-[3px] uppercase leading-tight flex-shrink-0">
               APP
@@ -124,13 +196,35 @@ const MemberItem: React.FC<{ user: MatrixUser; isOffline?: boolean; onSelect?: (
           )}
         </div>
 
-        {/* Mutual Channel or Group Chat Presence Indicator */}
-        {user.currentRoomName && !isOffline && (
+        {/* In Voice Call Indicator (Discord-style) */}
+        {voiceInfo && !isOffline ? (
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={(e) => {
+              if (onJoinVoice) {
+                e.stopPropagation();
+                onJoinVoice(voiceInfo.roomId);
+              }
+            }}
+            className="flex items-center gap-1 text-[11px] text-emerald-400 font-medium truncate hover:underline cursor-pointer"
+            title={`In voice: ${voiceInfo.roomName} (click to join)`}
+          >
+            <Volume2 className="w-3 h-3 flex-shrink-0" />
+            <span className="truncate">{voiceInfo.roomName}</span>
+            {voiceInfo.hasStream && (
+              <span className="px-1 rounded bg-rose-500 text-white text-[8px] font-bold uppercase flex-shrink-0">
+                LIVE
+              </span>
+            )}
+            {voiceInfo.hasVideo && <Video className="w-3 h-3 text-sky-400 flex-shrink-0" />}
+          </div>
+        ) : user.currentRoomName && !isOffline ? (
           <div className="flex items-center gap-1 text-[11px] text-[var(--status-online)] font-medium truncate">
             <span className="w-1.5 h-1.5 rounded-full bg-[var(--status-online)] flex-shrink-0" />
             <span className="truncate">in #{user.currentRoomName}</span>
           </div>
-        )}
+        ) : null}
 
         {/* Custom Activity or Status */}
         {user.statusMsg && (

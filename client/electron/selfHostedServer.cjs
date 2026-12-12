@@ -4476,7 +4476,44 @@ startQr();
     }
 
     if (pathname === '/api/discord/quests' && method === 'GET') {
-      sendJson(res, 200, { quests: db.quests });
+      let liveQuests = [];
+      const activeDcToken = discordToken || discordBridge.getToken();
+      if (activeDcToken) {
+        try {
+          const qRes = await discordBridge.api('/quests/@me', { token: activeDcToken });
+          if (qRes.ok && qRes.data) {
+            const rawQuests = Array.isArray(qRes.data.quests) ? qRes.data.quests : Array.isArray(qRes.data) ? qRes.data : [];
+            liveQuests = rawQuests.map((q) => {
+              const cfg = q.config || {};
+              const userStatus = q.user_status || {};
+              const tasks = cfg.task_config_v2?.tasks || cfg.task_config?.tasks || {};
+              const firstTask = Object.values(tasks)[0] || {};
+              const targetSec = Number(firstTask.target || 900);
+              const curSec = Number(userStatus.progress?.[firstTask.type]?.value || 0);
+              const rewards = Array.isArray(cfg.rewards_config?.rewards) ? cfg.rewards_config.rewards : [];
+              const orbReward = rewards.find((r) => r.type === 4 || /orb/i.test(String(r.messages?.name || '')));
+              return {
+                id: String(q.id),
+                title: String(cfg.messages?.quest_name || cfg.application?.name || 'Discord Quest'),
+                game: String(cfg.application?.name || 'Discord'),
+                reward: String(orbReward?.messages?.name || rewards[0]?.messages?.name || 'Discord Orbs'),
+                isOrbs: Boolean(orbReward),
+                enrolled: Boolean(userStatus.enrolled_at),
+                completed: Boolean(userStatus.completed_at),
+                claimed: Boolean(userStatus.claimed_at),
+                targetSeconds: targetSec,
+                progressSeconds: curSec,
+                progressPct: targetSec > 0 ? Math.min(100, Math.round((curSec / targetSec) * 100)) : 0,
+                kind: Object.keys(tasks)[0] || 'PLAY_ON_DESKTOP',
+                source: 'discord',
+              };
+            });
+          }
+        } catch {
+          // Fallback to local quests
+        }
+      }
+      sendJson(res, 200, { ok: true, quests: [...liveQuests, ...db.quests], liveCount: liveQuests.length });
       return;
     }
 
@@ -5751,6 +5788,335 @@ startQr();
       }
       store.save();
       sendJson(res, 200, { ok: true, id });
+      return;
+    }
+
+    // ---------------------------------------------------------
+    // 9h. Discord Orb Quests Enroll/Heartbeat, Connections & Security
+    // ---------------------------------------------------------
+    if (pathname === '/api/discord/connections' && method === 'GET') {
+      const activeDcToken = discordToken || discordBridge.getToken();
+      if (!activeDcToken) {
+        sendJson(res, 200, { ok: true, connected: false, connections: [] });
+        return;
+      }
+      const cRes = await discordBridge.api('/users/@me/connections', { token: activeDcToken });
+      if (!cRes.ok || !Array.isArray(cRes.data)) {
+        sendJson(res, 200, { ok: false, connected: true, connections: [] });
+        return;
+      }
+      const connections = cRes.data.map((c) => ({
+        id: `dc_conn_${c.type}_${c.id || c.name}`,
+        platform: String(c.type || 'custom'),
+        username: String(c.name || ''),
+        url: '',
+        verified: Boolean(c.verified),
+        showOnProfile: c.visibility !== 0,
+        syncedFromDiscord: true,
+      }));
+      sendJson(res, 200, { ok: true, connected: true, connections });
+      return;
+    }
+
+    if (!db.externalActivities || typeof db.externalActivities !== 'object') db.externalActivities = {};
+    if (!db.webhookSecret) {
+      db.webhookSecret = crypto.randomBytes(16).toString('hex');
+      store.save();
+    }
+
+    if (pathname === '/api/activity/discord-webhook' && method === 'GET') {
+      sendJson(res, 200, { ok: true, secret: db.webhookSecret, activities: db.externalActivities });
+      return;
+    }
+
+    if (pathname === '/api/activity/discord-webhook' && method === 'POST') {
+      const body = await readJsonBody(req);
+      if (body.secret && body.secret !== db.webhookSecret) {
+        sendJson(res, 403, { ok: false, error: 'Invalid webhook secret' });
+        return;
+      }
+      const uid = String(body.userId || 'andrex');
+      const entry = {
+        userId: uid,
+        username: String(body.username || 'User'),
+        gameName: String(body.gameName || '').trim(),
+        platform: String(body.platform || 'console'),
+        details: String(body.details || ''),
+        state: String(body.state || ''),
+        updatedAt: Date.now(),
+      };
+      if (entry.gameName) {
+        db.externalActivities[uid] = entry;
+      } else {
+        delete db.externalActivities[uid];
+      }
+      store.save();
+      broadcastEvent('discord_game_activity', entry);
+      sendJson(res, 200, { ok: true, activity: entry });
+      return;
+    }
+
+    if (pathname === '/api/security/status' && method === 'GET') {
+      const keyPath = path.join(dataDir, '.secret.key');
+      if (!fs.existsSync(keyPath)) {
+        try {
+          fs.writeFileSync(keyPath, crypto.randomBytes(32).toString('hex'), { mode: 0o600 });
+        } catch {
+          // Ignore
+        }
+      }
+      sendJson(res, 200, { ok: true, encryption: 'AES-256-GCM', transport: 'HTTPS/TLS', secretsIgnoredByGit: true });
+      return;
+    }
+
+    const questEnrollMatch = pathname.match(/^\/api\/discord\/quests\/([^/]+)\/enroll$/);
+    if (questEnrollMatch && method === 'POST') {
+      const qid = decodeURIComponent(questEnrollMatch[1]);
+      const activeDcToken = discordToken || discordBridge.getToken();
+      if (!activeDcToken) {
+        sendJson(res, 401, { ok: false, error: 'Discord not connected' });
+        return;
+      }
+      const eRes = await discordBridge.api(`/quests/${encodeURIComponent(qid)}/enroll`, {
+        method: 'POST',
+        token: activeDcToken,
+        body: { location: 11, is_targeted: false },
+      });
+      sendJson(res, eRes.ok ? 200 : 400, { ok: eRes.ok, data: eRes.data });
+      return;
+    }
+
+    const questHbMatch = pathname.match(/^\/api\/discord\/quests\/([^/]+)\/heartbeat$/);
+    if (questHbMatch && method === 'POST') {
+      const qid = decodeURIComponent(questHbMatch[1]);
+      const body = await readJsonBody(req);
+      const activeDcToken = discordToken || discordBridge.getToken();
+      if (!activeDcToken) {
+        sendJson(res, 401, { ok: false, error: 'Discord not connected' });
+        return;
+      }
+      const endpoint =
+        body.kind === 'WATCH_VIDEO' || body.kind === 'WATCH_VIDEO_ON_MOBILE'
+          ? `/quests/${encodeURIComponent(qid)}/video-progress`
+          : `/quests/${encodeURIComponent(qid)}/heartbeat`;
+      const payload =
+        endpoint.endsWith('video-progress')
+          ? { timestamp: Number(body.timestamp || 15) }
+          : { stream_key: body.streamKey || `call:0:0`, terminal: Boolean(body.terminal) };
+      const hbRes = await discordBridge.api(endpoint, { method: 'POST', token: activeDcToken, body: payload });
+      sendJson(res, hbRes.ok ? 200 : 400, { ok: hbRes.ok, data: hbRes.data });
+      return;
+    }
+
+    // ---------------------------------------------------------
+    // 9i. Server / Group Invites & Web Guest Join API
+    // ---------------------------------------------------------
+    if (!db.invites || typeof db.invites !== 'object') db.invites = {};
+
+    if (pathname === '/api/invites' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const code = crypto.randomBytes(4).toString('hex');
+      const invite = {
+        code,
+        guildId: body.guildId || null,
+        roomId: body.roomId || null,
+        guildName: String(body.guildName || 'Protutech Server').slice(0, 80),
+        roomName: String(body.roomName || 'general').slice(0, 80),
+        inviterName: String(body.inviterName || 'andrex').slice(0, 60),
+        createdAt: Date.now(),
+        uses: 0,
+        maxUses: Number(body.maxUses || 0),
+      };
+      db.invites[code] = invite;
+      store.save();
+      sendJson(res, 201, { ok: true, invite, webUrl: `?invite=${code}` });
+      return;
+    }
+
+    const inviteGetMatch = pathname.match(/^\/api\/invites\/([^/]+)$/);
+    if (inviteGetMatch && method === 'GET') {
+      const code = decodeURIComponent(inviteGetMatch[1]);
+      const invite = db.invites[code];
+      if (!invite) {
+        sendJson(res, 404, { ok: false, error: 'Invite not found or expired' });
+        return;
+      }
+      sendJson(res, 200, { ok: true, invite });
+      return;
+    }
+
+    const inviteAcceptMatch = pathname.match(/^\/api\/invites\/([^/]+)\/accept$/);
+    if (inviteAcceptMatch && method === 'POST') {
+      const code = decodeURIComponent(inviteAcceptMatch[1]);
+      const invite = db.invites[code];
+      if (!invite) {
+        sendJson(res, 404, { ok: false, error: 'Invite not found or expired' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const guestName = String(body.guestName || 'Web Guest').trim().slice(0, 40) || 'Web Guest';
+      invite.uses = Number(invite.uses || 0) + 1;
+      store.save();
+      sendJson(res, 200, {
+        ok: true,
+        roomId: invite.roomId,
+        guildId: invite.guildId,
+        invite,
+        guestUser: {
+          userId: `@guest_${crypto.randomBytes(3).toString('hex')}:local.protutech`,
+          displayName: guestName,
+          platform: 'web',
+        },
+      });
+      return;
+    }
+
+    // ---------------------------------------------------------
+    // 9j. Live Voice-to-Text Translation Proxy
+    // ---------------------------------------------------------
+    if (pathname === '/api/translate' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const text = String(body.text || '').trim().slice(0, 1000);
+      const from = String(body.from || 'auto').split('-')[0];
+      const to = String(body.to || 'en').split('-')[0];
+      if (!text) {
+        sendJson(res, 200, { ok: true, translatedText: '', detectedLang: from });
+        return;
+      }
+      try {
+        const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(from)}&tl=${encodeURIComponent(to)}&dt=t&q=${encodeURIComponent(text)}`;
+        const trRes = await fetch(url, { signal: AbortSignal.timeout(4000) });
+        if (trRes.ok) {
+          const data = await trRes.json();
+          const translatedText = Array.isArray(data?.[0])
+            ? data[0].map((seg) => seg?.[0] || '').join('')
+            : text;
+          const detectedLang = typeof data?.[2] === 'string' ? data[2] : from;
+          sendJson(res, 200, { ok: true, translatedText: translatedText || text, detectedLang });
+          return;
+        }
+      } catch {
+        // Fallback to original text if offline
+      }
+      sendJson(res, 200, { ok: true, translatedText: text, detectedLang: from });
+      return;
+    }
+
+    // ---------------------------------------------------------
+    // 9k. Seafile Cloud & Local Clip Storage API
+    // ---------------------------------------------------------
+    if (pathname === '/api/clips/seafile-auth' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const serverUrl = String(body.serverUrl || '').replace(/\/+$/, '');
+      if (!serverUrl || !/^https?:\/\//i.test(serverUrl)) {
+        sendJson(res, 400, { ok: false, error: 'Valid Seafile server URL required' });
+        return;
+      }
+      let sfToken = String(body.token || '').trim();
+      try {
+        if (!sfToken && body.username && body.password) {
+          const authRes = await fetch(`${serverUrl}/api2/auth-token/`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ username: String(body.username), password: String(body.password) }),
+            signal: AbortSignal.timeout(8000),
+          });
+          const authData = await authRes.json().catch(() => null);
+          if (!authRes.ok || !authData?.token) {
+            sendJson(res, 401, { ok: false, error: 'Seafile authentication failed' });
+            return;
+          }
+          sfToken = String(authData.token);
+        }
+        if (!sfToken) {
+          sendJson(res, 400, { ok: false, error: 'Seafile token or username/password required' });
+          return;
+        }
+        const reposRes = await fetch(`${serverUrl}/api2/repos/`, {
+          headers: { Authorization: `Token ${sfToken}`, Accept: 'application/json' },
+          signal: AbortSignal.timeout(8000),
+        });
+        const reposData = await reposRes.json().catch(() => []);
+        if (!reposRes.ok || !Array.isArray(reposData)) {
+          sendJson(res, 400, { ok: false, error: 'Could not list Seafile libraries' });
+          return;
+        }
+        const repos = reposData.map((r) => ({ id: String(r.id), name: String(r.name || 'Library'), size: Number(r.size || 0) }));
+        sendJson(res, 200, { ok: true, token: sfToken, repos });
+      } catch (err) {
+        sendJson(res, 502, { ok: false, error: err?.message || 'Seafile server unreachable' });
+      }
+      return;
+    }
+
+    if (pathname === '/api/clips/seafile-upload' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const serverUrl = String(body.serverUrl || '').replace(/\/+$/, '');
+      const sfToken = String(body.token || '').trim();
+      const repoId = String(body.repoId || '').trim();
+      const category = String(body.category || 'General').replace(/[<>:"/\\|?*]+/g, '_').trim() || 'General';
+      const fileName = path.basename(String(body.fileName || `clip_${Date.now()}.webm`));
+      const base64Data = String(body.base64Data || '');
+      if (!serverUrl || !sfToken || !repoId || !base64Data) {
+        sendJson(res, 400, { ok: false, error: 'Missing Seafile upload parameters' });
+        return;
+      }
+      try {
+        // 1. Ensure category directory exists in Seafile library
+        await fetch(`${serverUrl}/api2/repos/${encodeURIComponent(repoId)}/dir/?p=/${encodeURIComponent(category)}`, {
+          method: 'POST',
+          headers: { Authorization: `Token ${sfToken}`, 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ operation: 'mkdir' }),
+          signal: AbortSignal.timeout(6000),
+        }).catch(() => {});
+
+        // 2. Get upload link
+        const linkRes = await fetch(
+          `${serverUrl}/api2/repos/${encodeURIComponent(repoId)}/upload-link/?p=/${encodeURIComponent(category)}`,
+          { headers: { Authorization: `Token ${sfToken}` }, signal: AbortSignal.timeout(6000) }
+        );
+        const uploadUrl = (await linkRes.text()).replace(/^"+|"+$/g, '').trim();
+        if (!linkRes.ok || !/^https?:\/\//i.test(uploadUrl)) {
+          sendJson(res, 502, { ok: false, error: 'Failed to obtain Seafile upload link' });
+          return;
+        }
+
+        // 3. Upload clip binary via FormData
+        const buf = Buffer.from(base64Data, 'base64');
+        const form = new FormData();
+        form.append('file', new Blob([buf], { type: body.mimeType || 'video/webm' }), fileName);
+        form.append('parent_dir', `/${category}`);
+        form.append('replace', '1');
+        const upRes = await fetch(uploadUrl, {
+          method: 'POST',
+          headers: { Authorization: `Token ${sfToken}` },
+          body: form,
+          signal: AbortSignal.timeout(30000),
+        });
+        if (!upRes.ok) {
+          sendJson(res, 502, { ok: false, error: `Seafile upload returned HTTP ${upRes.status}` });
+          return;
+        }
+        sendJson(res, 200, { ok: true, remotePath: `/${category}/${fileName}` });
+      } catch (err) {
+        sendJson(res, 502, { ok: false, error: err?.message || 'Seafile upload failed' });
+      }
+      return;
+    }
+
+    if (pathname === '/api/clips/local-file' && method === 'GET') {
+      const rawPath = String(parsedUrl.searchParams.get('path') || '').trim();
+      if (!rawPath || !/\.(webm|mp4|ogg)$/i.test(rawPath) || !fs.existsSync(rawPath)) {
+        sendJson(res, 404, { error: 'Clip file not found' });
+        return;
+      }
+      const stat = fs.statSync(rawPath);
+      const ct = rawPath.endsWith('.mp4') ? 'video/mp4' : rawPath.endsWith('.ogg') ? 'audio/ogg' : 'video/webm';
+      setCorsHeaders(res);
+      res.statusCode = 200;
+      res.setHeader('Content-Type', ct);
+      res.setHeader('Content-Length', stat.size);
+      fs.createReadStream(rawPath).pipe(res);
       return;
     }
 

@@ -80,7 +80,12 @@ const CodeBlock: React.FC<{ lang?: string; code: string }> = ({ lang, code }) =>
   );
 };
 
-function renderInlineTokens(text: string, keyPrefix: string, isEmojiOnly = false): React.ReactNode[] {
+function renderInlineTokens(
+  text: string,
+  keyPrefix: string,
+  isEmojiOnly = false,
+  onMentionClick?: (userId: string, displayName: string) => void
+): React.ReactNode[] {
   if (!text) return [];
   const tokenRegex =
     /(<a?:[a-zA-Z0-9_]+:\d+>|`[^`\n]+`|<\/[a-zA-Z0-9_-]+:\d+>|<@user:\d+:[^>]+>|<#chan:\d+:[^>]+>|<@role:\d+:[^:>]+:[^>]+>|<t:\d+(?::[tTdDfFR])?>|\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|\|\|[^|]+\|\||\*[^*\n]+\*|\[[^\]]+\]\(https?:\/\/[^)]+\)|https?:\/\/[^\s<>"{}|\\^`[\]]+)/g;
@@ -141,6 +146,18 @@ function renderInlineTokens(text: string, keyPrefix: string, isEmojiOnly = false
       return (
         <span
           key={k}
+          role="button"
+          tabIndex={0}
+          onClick={(e) => {
+            e.stopPropagation();
+            onMentionClick?.(userMatch[1], userMatch[2]);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.stopPropagation();
+              onMentionClick?.(userMatch[1], userMatch[2]);
+            }
+          }}
           className="inline-flex items-center px-1 rounded bg-[#5865f2]/30 text-[#c9cdfb] hover:bg-[#5865f2] hover:text-white font-medium cursor-pointer transition-colors"
         >
           @{userMatch[2]}
@@ -265,7 +282,11 @@ function renderInlineTokens(text: string, keyPrefix: string, isEmojiOnly = false
   });
 }
 
-export const DiscordRichText: React.FC<{ text: string; className?: string }> = ({ text, className = '' }) => {
+export const DiscordRichText: React.FC<{
+  text: string;
+  className?: string;
+  onMentionClick?: (userId: string, displayName: string) => void;
+}> = ({ text, className = '', onMentionClick }) => {
   if (!text) return null;
   const trimmed = text.trim();
   const isEmojiOnly = /^(?:<a?:[a-zA-Z0-9_]+:\d+>\s*){1,8}$/.test(trimmed);
@@ -322,7 +343,7 @@ export const DiscordRichText: React.FC<{ text: string; className?: string }> = (
               }
               return (
                 <React.Fragment key={lk}>
-                  {renderInlineTokens(line, lk, isEmojiOnly)}
+                  {renderInlineTokens(line, lk, isEmojiOnly, onMentionClick)}
                   {lineIdx < lines.length - 1 && <br />}
                 </React.Fragment>
               );
@@ -534,17 +555,24 @@ export const DiscordGuildTagBadge: React.FC<{
   );
 };
 
-export const DiscordInteractionHeader: React.FC<{ interaction: DiscordInteractionMeta }> = ({
-  interaction,
-}) => (
+export const DiscordInteractionHeader: React.FC<{
+  interaction: DiscordInteractionMeta;
+  onMentionClick?: (userId: string, displayName: string) => void;
+}> = ({ interaction, onMentionClick }) => (
   <div className="flex items-center gap-1.5 text-[12px] text-[var(--text-muted)] mb-1 pl-2">
     <span className="w-4 h-2.5 border-l-2 border-t-2 border-[#4e5058] rounded-tl-md inline-block -mb-1" />
     {interaction.userAvatar && (
       <img src={interaction.userAvatar} alt="" className="w-4 h-4 rounded-full object-cover" />
     )}
     <span
+      role="button"
+      tabIndex={0}
+      onClick={(e) => {
+        e.stopPropagation();
+        onMentionClick?.(interaction.id || '', interaction.userName);
+      }}
       style={interaction.userRoleColor ? { color: interaction.userRoleColor } : undefined}
-      className="font-medium text-[var(--text-normal)]"
+      className="font-medium text-[var(--text-normal)] hover:underline cursor-pointer"
     >
       @{interaction.userName}
     </span>

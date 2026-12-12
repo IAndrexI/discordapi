@@ -23,6 +23,7 @@ import {
   Bot,
   Award,
   Calendar,
+  Languages,
 } from 'lucide-react';
 import type { EngineMode } from '../types';
 import pkg from '../../package.json';
@@ -518,6 +519,17 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                     </span>
                   </button>
                 )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => runMenuAction(() => window.dispatchEvent(new CustomEvent('protutech:toggle-translator')))}
+                  className="w-full flex items-center justify-between px-2.5 py-1.5 rounded hover:bg-[var(--discord-blurple)] hover:text-white transition-colors cursor-pointer text-left"
+                >
+                  <span className="flex items-center gap-2">
+                    <Languages className="w-3.5 h-3.5 text-[#9aa4ff]" />
+                    <span>Live Voice Translator</span>
+                  </span>
+                </button>
                 {onOpenMusicApps && (
                   <button
                     type="button"

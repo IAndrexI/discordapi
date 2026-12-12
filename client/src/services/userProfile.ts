@@ -7,6 +7,76 @@ export type AvatarDecorationId =
   | 'plasma_aura'
   | 'discord_crown';
 
+export type NameplateId =
+  | 'none'
+  | 'aurora'
+  | 'sakura'
+  | 'cyber_grid'
+  | 'sunset_glow'
+  | 'midnight_stars'
+  | 'emerald_wave';
+
+export type ProfileEffectId =
+  | 'none'
+  | 'sparkle_rain'
+  | 'cyber_scan'
+  | 'neon_embers'
+  | 'aurora_veil';
+
+export const NAMEPLATE_PRESETS: Array<{ id: NameplateId; name: string; gradient: string }> = [
+  { id: 'none', name: 'None', gradient: 'transparent' },
+  { id: 'aurora', name: 'Aurora Borealis', gradient: 'linear-gradient(90deg, rgba(16,185,129,0.28), rgba(56,189,248,0.28), rgba(139,92,246,0.28))' },
+  { id: 'sakura', name: 'Sakura Blossom', gradient: 'linear-gradient(90deg, rgba(244,114,182,0.28), rgba(251,113,133,0.25), rgba(192,132,252,0.25))' },
+  { id: 'cyber_grid', name: 'Cyberpunk Neon', gradient: 'linear-gradient(90deg, rgba(0,242,254,0.25), rgba(88,101,242,0.30), rgba(236,72,153,0.25))' },
+  { id: 'sunset_glow', name: 'Sunset Horizon', gradient: 'linear-gradient(90deg, rgba(249,115,22,0.28), rgba(236,72,153,0.26), rgba(168,85,247,0.26))' },
+  { id: 'midnight_stars', name: 'Midnight Galaxy', gradient: 'linear-gradient(90deg, rgba(30,41,59,0.65), rgba(88,101,242,0.32), rgba(15,23,42,0.65))' },
+  { id: 'emerald_wave', name: 'Emerald Pulse', gradient: 'linear-gradient(90deg, rgba(5,150,105,0.28), rgba(16,185,129,0.24), rgba(6,182,212,0.24))' },
+];
+
+export const PROFILE_EFFECTS: Array<{ id: ProfileEffectId; name: string; accent: string }> = [
+  { id: 'none', name: 'None', accent: 'transparent' },
+  { id: 'sparkle_rain', name: 'Sparkle Rain', accent: '#facc15' },
+  { id: 'cyber_scan', name: 'Cyber Scanline', accent: '#00f2fe' },
+  { id: 'neon_embers', name: 'Neon Embers', accent: '#f43f5e' },
+  { id: 'aurora_veil', name: 'Aurora Veil', accent: '#34d399' },
+];
+
+export interface SocialConnection {
+  id: string;
+  platform: string;
+  username: string;
+  url: string;
+  showOnProfile: boolean;
+  verified?: boolean;
+  syncedFromDiscord?: boolean;
+}
+
+export const SOCIAL_PLATFORMS: Array<{
+  id: string;
+  name: string;
+  color: string;
+  buildUrl: (u: string) => string;
+}> = [
+  { id: 'paypal', name: 'PayPal', color: '#0070ba', buildUrl: u => `https://paypal.me/${u}` },
+  { id: 'reddit', name: 'Reddit', color: '#ff4500', buildUrl: u => `https://reddit.com/u/${u}` },
+  { id: 'youtube', name: 'YouTube', color: '#ff0000', buildUrl: u => `https://youtube.com/@${u}` },
+  { id: 'twitch', name: 'Twitch', color: '#9146ff', buildUrl: u => `https://twitch.tv/${u}` },
+  { id: 'steam', name: 'Steam', color: '#1b2838', buildUrl: u => `https://steamcommunity.com/id/${u}` },
+  { id: 'playstation', name: 'PlayStation', color: '#003791', buildUrl: u => `https://psnprofiles.com/${u}` },
+  { id: 'xbox', name: 'Xbox', color: '#107c10', buildUrl: u => `https://account.xbox.com/profile?gamertag=${encodeURIComponent(u)}` },
+  { id: 'spotify', name: 'Spotify', color: '#1db954', buildUrl: u => `https://open.spotify.com/user/${u}` },
+  { id: 'tiktok', name: 'TikTok', color: '#ff0050', buildUrl: u => `https://tiktok.com/@${u}` },
+  { id: 'instagram', name: 'Instagram', color: '#e1306c', buildUrl: u => `https://instagram.com/${u}` },
+  { id: 'x', name: 'X (Twitter)', color: '#1da1f2', buildUrl: u => `https://x.com/${u}` },
+  { id: 'github', name: 'GitHub', color: '#333333', buildUrl: u => `https://github.com/${u}` },
+  { id: 'epicgames', name: 'Epic Games', color: '#2f2d2e', buildUrl: u => `https://store.epicgames.com/u/${u}` },
+  { id: 'roblox', name: 'Roblox', color: '#00a2ff', buildUrl: u => `https://www.roblox.com/search/users?keyword=${encodeURIComponent(u)}` },
+  { id: 'battlenet', name: 'Battle.net', color: '#00aeff', buildUrl: () => 'https://account.battle.net' },
+  { id: 'riotgames', name: 'Riot Games', color: '#d32936', buildUrl: () => 'https://account.riotgames.com' },
+  { id: 'crunchyroll', name: 'Crunchyroll', color: '#f47521', buildUrl: () => 'https://www.crunchyroll.com' },
+  { id: 'soundcloud', name: 'SoundCloud', color: '#ff5500', buildUrl: u => `https://soundcloud.com/${u}` },
+];
+
 export interface UserProfileCustomizations {
   displayName: string;
   username: string;
@@ -20,7 +90,11 @@ export interface UserProfileCustomizations {
   bannerUrl: string;
   accentColor: string;
   avatarDecoration: AvatarDecorationId;
+  nameplate?: NameplateId;
+  profileEffect?: ProfileEffectId;
+  nitroEnabled?: boolean;
   badges: string[];
+  connections?: SocialConnection[];
 }
 
 export const AVATAR_DECORATIONS: Array<{
@@ -105,7 +179,11 @@ function createDefaultProfile(): UserProfileCustomizations {
     bannerUrl: '',
     accentColor: '#00f2fe',
     avatarDecoration: 'none',
-    badges: ['Protutech Member', 'Low-Latency Voice'],
+    nameplate: 'aurora',
+    profileEffect: 'none',
+    nitroEnabled: true,
+    badges: ['Protutech Member', 'Low-Latency Voice', 'Nitro'],
+    connections: [],
   };
 }
 
@@ -228,6 +306,50 @@ class UserProfileService {
     return () => {
       this.listeners.delete(cb);
     };
+  }
+
+  public addConnection(platform: string, username: string, customUrl?: string) {
+    const clean = username.trim();
+    if (!clean) return;
+    const plat = SOCIAL_PLATFORMS.find(p => p.id === platform);
+    const url = customUrl?.trim() || (plat ? plat.buildUrl(clean) : '');
+    const current = this.profile.connections || [];
+    const next: SocialConnection = {
+      id: `conn_${platform}_${Date.now()}`,
+      platform,
+      username: clean,
+      url,
+      showOnProfile: true,
+      verified: true,
+    };
+    this.updateProfile({ connections: [...current, next] });
+  }
+
+  public removeConnection(id: string) {
+    const current = this.profile.connections || [];
+    this.updateProfile({ connections: current.filter(c => c.id !== id) });
+  }
+
+  public toggleConnectionVisibility(id: string) {
+    const current = this.profile.connections || [];
+    this.updateProfile({
+      connections: current.map(c => (c.id === id ? { ...c, showOnProfile: !c.showOnProfile } : c)),
+    });
+  }
+
+  public async syncConnectionsFromDiscord(): Promise<number> {
+    try {
+      const res = await fetch('/api/discord/connections');
+      if (!res.ok) return 0;
+      const data = await res.json();
+      if (!data.ok || !Array.isArray(data.connections)) return 0;
+      const existing = (this.profile.connections || []).filter(c => !c.syncedFromDiscord);
+      const merged = [...data.connections, ...existing];
+      this.updateProfile({ connections: merged });
+      return data.connections.length;
+    } catch {
+      return 0;
+    }
   }
 }
 

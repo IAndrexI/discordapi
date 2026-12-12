@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { mediaPrefs } from '../services/mediaPrefs';
+import { hotkeysService, type HotkeyAction } from '../services/hotkeys';
 import {
   X,
   Paintbrush,
@@ -5341,7 +5343,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       type="button"
                       role="switch"
                       aria-checked={clonedSettings[key]}
-                      onClick={() => updateClonedSetting(key, !clonedSettings[key])}
+                      onClick={() => {
+                        const next = !clonedSettings[key];
+                        updateClonedSetting(key, next);
+                        if (key === 'autoPlayGifs') mediaPrefs.setAutoPlayGifs(next);
+                        if (key === 'linkPreviews') mediaPrefs.updatePrefs({ linkPreviews: next });
+                      }}
                       className={`w-11 h-6 rounded-full transition-colors relative cursor-pointer flex-shrink-0 ${
                         clonedSettings[key] ? 'bg-[var(--discord-blurple)]' : 'bg-[#353842]'
                       }`}
@@ -5354,6 +5361,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </button>
                   </div>
                 ))}
+                <div className="flex items-center justify-between gap-3 py-1 border-t border-[var(--border-subtle)] pt-3">
+                  <div>
+                    <div className="text-sm font-semibold text-[var(--text-header)]">Blur all images by default</div>
+                    <div className="text-xs text-[var(--text-muted)]">Blur incoming chat images until you click to reveal them.</div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={mediaPrefs.getPrefs().blurImagesByDefault}
+                    onClick={() => {
+                      mediaPrefs.toggleBlurImagesByDefault();
+                      setClonedSettings(prev => ({ ...prev }));
+                    }}
+                    className={`w-11 h-6 rounded-full transition-colors relative cursor-pointer flex-shrink-0 ${
+                      mediaPrefs.getPrefs().blurImagesByDefault ? 'bg-[var(--discord-blurple)]' : 'bg-[#353842]'
+                    }`}
+                  >
+                    <span
+                      className={`block w-4 h-4 rounded-full bg-white transition-transform absolute top-1 ${
+                        mediaPrefs.getPrefs().blurImagesByDefault ? 'left-6' : 'left-1'
+                      }`}
+                    />
+                  </button>
+                </div>
               </div>
             </div>
           )}
@@ -5368,24 +5399,47 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </p>
               </div>
               <div className="p-4 rounded-xl bg-[var(--bg-userpanel)] border border-[var(--border-subtle)] space-y-2">
-                <div className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)] mb-2">
-                  Active Global Shortcuts
-                </div>
-                {[
-                  ['Toggle Mute', 'Ctrl + Shift + M'],
-                  ['Toggle Deafen', 'Ctrl + Shift + D'],
-                  ['Toggle In-Game Overlay', 'Ctrl + Shift + O'],
-                  ['Save Video Clip', 'Ctrl + Shift + S'],
-                  ['Zoom In / Out / Reset', 'Ctrl + Scroll  •  Ctrl + + / - / 0'],
-                ].map(([action, keys]) => (
-                  <div
-                    key={action}
-                    className="flex items-center justify-between px-3 py-2 rounded-lg bg-[var(--bg-channels)] border border-[var(--border-subtle)] text-xs"
+                <div className="flex items-center justify-between mb-2">
+                  <div className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                    Customizable Global &amp; App Hotkeys
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      hotkeysService.resetDefaults();
+                      setClonedSettings(prev => ({ ...prev }));
+                    }}
+                    className="text-[11px] text-[#00a8fc] hover:underline cursor-pointer"
                   >
-                    <span className="font-semibold text-[var(--text-header)]">{action}</span>
-                    <kbd className="px-2 py-0.5 rounded bg-black/40 border border-white/15 font-mono text-[11px] text-cyan-300">
-                      {keys}
-                    </kbd>
+                    Reset Defaults
+                  </button>
+                </div>
+                {(Object.values(hotkeysService.getBindings())).map((hk) => (
+                  <div
+                    key={hk.action}
+                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[var(--bg-channels)] border border-[var(--border-subtle)] text-xs"
+                  >
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={hk.enabled}
+                        onChange={(e) => {
+                          hotkeysService.updateBinding(hk.action as HotkeyAction, { enabled: e.target.checked });
+                          setClonedSettings(prev => ({ ...prev }));
+                        }}
+                        className="accent-[#5865f2]"
+                      />
+                      <span className="font-semibold text-[var(--text-header)]">{hk.label}</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={hk.combo}
+                      onChange={(e) => {
+                        hotkeysService.updateBinding(hk.action as HotkeyAction, { combo: e.target.value });
+                        setClonedSettings(prev => ({ ...prev }));
+                      }}
+                      className="w-36 px-2 py-0.5 rounded bg-black/40 border border-white/15 font-mono text-[11px] text-cyan-300 text-center outline-none focus:border-[#5865f2]"
+                    />
                   </div>
                 ))}
               </div>

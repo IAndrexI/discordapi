@@ -1,3 +1,11 @@
+export interface GameStreakEntry {
+  name: string;
+  totalSeconds: number;
+  lastPlayedAt: number;
+  streakDays: number;
+  lastPlayedDate: string;
+}
+
 export interface ActivityStats {
   callTimeSeconds: number;
   streamTimeSeconds: number;
@@ -8,6 +16,9 @@ export interface ActivityStats {
   suggestionsAccepted: number;
   lastActiveDate: string;
   streakDays: number;
+  lastActivityLabel?: string;
+  lastActivityAt?: number;
+  gameHistory?: Record<string, GameStreakEntry>;
 }
 
 export interface ActivityBadge {
@@ -41,6 +52,9 @@ function loadStats(): ActivityStats {
         suggestionsAccepted: Number(parsed.suggestionsAccepted || 0),
         lastActiveDate: String(parsed.lastActiveDate || todayKey()),
         streakDays: Math.max(1, Number(parsed.streakDays || 1)),
+        lastActivityLabel: parsed.lastActivityLabel ? String(parsed.lastActivityLabel) : undefined,
+        lastActivityAt: typeof parsed.lastActivityAt === 'number' ? parsed.lastActivityAt : undefined,
+        gameHistory: parsed.gameHistory && typeof parsed.gameHistory === 'object' ? parsed.gameHistory : {},
       };
     }
   } catch {
@@ -119,6 +133,38 @@ class ActivityTrackerService {
   public recordSuggestionAccepted() {
     this.stats.suggestionsAccepted += 1;
     this.save();
+  }
+
+  public recordGameSession(gameName: string, deltaSeconds = 5) {
+    const clean = String(gameName || '').trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    const today = todayKey();
+    if (!this.stats.gameHistory) this.stats.gameHistory = {};
+    const existing = this.stats.gameHistory[key];
+    let streak = existing?.streakDays || 1;
+    if (existing && existing.lastPlayedDate && existing.lastPlayedDate !== today) {
+      const prev = new Date(existing.lastPlayedDate);
+      const now = new Date(today);
+      const diff = Math.round((now.getTime() - prev.getTime()) / 86400000);
+      streak = diff === 1 ? streak + 1 : 1;
+    }
+    const nowMs = Date.now();
+    this.stats.gameHistory[key] = {
+      name: clean,
+      totalSeconds: (existing?.totalSeconds || 0) + deltaSeconds,
+      lastPlayedAt: nowMs,
+      streakDays: streak,
+      lastPlayedDate: today,
+    };
+    this.stats.lastActivityLabel = `Playing ${clean}`;
+    this.stats.lastActivityAt = nowMs;
+    this.save();
+  }
+
+  public getRecentGames(): GameStreakEntry[] {
+    const map = this.stats.gameHistory || {};
+    return Object.values(map).sort((a, b) => b.lastPlayedAt - a.lastPlayedAt);
   }
 
   public getBadges(): ActivityBadge[] {

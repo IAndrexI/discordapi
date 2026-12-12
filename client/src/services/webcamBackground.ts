@@ -1017,6 +1017,16 @@ class WebcamBackgroundService {
   private lastSegVideoTime = -1;
   private maskCanvas: HTMLCanvasElement | null = null;
   private personCanvas: HTMLCanvasElement | null = null;
+  private prevMask: Float32Array | null = null;
+  private edgeTightness: 'relaxed' | 'balanced' | 'strict' = 'balanced';
+
+  public getEdgeTightness(): 'relaxed' | 'balanced' | 'strict' {
+    return this.edgeTightness;
+  }
+
+  public setEdgeTightness(mode: 'relaxed' | 'balanced' | 'strict') {
+    this.edgeTightness = mode;
+  }
 
   private ensureSegmenter(): void {
     if (this.segmenter || this.segmenterLoading || this.segmenterFailed) return;
@@ -1230,17 +1240,46 @@ class WebcamBackgroundService {
           const mCtx = this.maskCanvas.getContext('2d');
           if (mCtx) {
             const floatData = confMask.getAsFloat32Array();
+            if (!this.prevMask || this.prevMask.length !== floatData.length) {
+              this.prevMask = new Float32Array(floatData);
+            }
+            const smoothed = this.prevMask;
+            for (let i = 0; i < floatData.length; i += 1) {
+              const cur = floatData[i];
+              const diff = Math.abs(cur - smoothed[i]);
+              // Motion-adaptive EMA: fast motion snaps immediately (no ghosting), steady pixels smooth flicker
+              const w = diff > 0.25 ? 0.85 : 0.55;
+              smoothed[i] = smoothed[i] * (1 - w) + cur * w;
+            }
+
             const imgData = mCtx.createImageData(mw, mh);
             const pixels = imgData.data;
-            for (let i = 0; i < floatData.length; i += 1) {
-              // Smooth thresholded alpha: suppresses background completely while keeping natural edges around user
-              const v = floatData[i];
-              const alpha = v < 0.35 ? 0 : v > 0.72 ? 255 : Math.round(((v - 0.35) / 0.37) * 255);
-              const off = i * 4;
-              pixels[off] = 255;
-              pixels[off + 1] = 255;
-              pixels[off + 2] = 255;
-              pixels[off + 3] = alpha;
+            const low = this.edgeTightness === 'strict' ? 0.58 : this.edgeTightness === 'relaxed' ? 0.38 : 0.50;
+            const high = this.edgeTightness === 'strict' ? 0.88 : this.edgeTightness === 'relaxed' ? 0.75 : 0.84;
+
+            for (let y = 0; y < mh; y += 1) {
+              const row = y * mw;
+              for (let x = 0; x < mw; x += 1) {
+                const i = row + x;
+                let v = smoothed[i];
+                // 4-neighbor morphological erosion to shave 1-2px background halo around moving limbs
+                if (x > 0 && x < mw - 1 && y > 0 && y < mh - 1) {
+                  const minNb = Math.min(smoothed[i - 1], smoothed[i + 1], smoothed[i - mw], smoothed[i + mw]);
+                  v = v * 0.65 + minNb * 0.35;
+                }
+                let alpha = 0;
+                if (v >= high) {
+                  alpha = 255;
+                } else if (v > low) {
+                  const t = (v - low) / (high - low);
+                  alpha = Math.round(t * t * (3 - 2 * t) * 255); // Hermite smoothstep
+                }
+                const off = i * 4;
+                pixels[off] = 255;
+                pixels[off + 1] = 255;
+                pixels[off + 2] = 255;
+                pixels[off + 3] = alpha;
+              }
             }
             mCtx.putImageData(imgData, 0, 0);
 

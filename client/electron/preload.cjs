@@ -58,4 +58,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
   openSharedBrowser: (url) => ipcRenderer.invoke('open-shared-browser', url),
   getDesktopPrefs: () => ipcRenderer.invoke('get-desktop-prefs'),
   setDesktopPrefs: (updates) => ipcRenderer.invoke('set-desktop-prefs', updates),
+  updateGlobalHotkeys: (bindings) => ipcRenderer.invoke('update-global-hotkeys', bindings),
+  onHotkeyAction: (callback) => {
+    const handler = (_, payload) => callback(payload);
+    ipcRenderer.on('native-hotkey-action', handler);
+    return () => ipcRenderer.removeListener('native-hotkey-action', handler);
+  },
+  chooseClipsFolder: () => ipcRenderer.invoke('choose-clips-folder'),
+  saveClipLocal: (payload) => ipcRenderer.invoke('save-clip-local', payload),
+  listLocalClips: (payload) => ipcRenderer.invoke('list-local-clips', payload),
 });

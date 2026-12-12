@@ -21,6 +21,7 @@ import { voiceProxy } from '../services/voiceProxy';
 import { webcamBackground } from '../services/webcamBackground';
 import { WebcamBackgroundModal } from './WebcamBackgroundModal';
 import { ScreenSharePickerModal, type ScreenShareSelection } from './ScreenSharePickerModal';
+import { CallTimer } from './CallTimer';
 
 type ScreenQualityOption = '720p30' | '1080p60' | '1440p60' | '4k30' | '4k60';
 
@@ -106,6 +107,7 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({
   const [showSettings, setShowSettings] = useState(false);
   const [showBackgroundModal, setShowBackgroundModal] = useState(false);
   const [showScreenPicker, setShowScreenPicker] = useState(false);
+  const [callStartedAt] = useState<number>(() => Date.now());
 
   const miniVideoRef = useRef<HTMLVideoElement>(null);
   const settingsPopoverRef = useRef<HTMLDivElement>(null);
@@ -291,8 +293,10 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({
             <div className="text-[12px] font-bold text-[var(--status-online)] leading-tight truncate">
               {connectionTitle}
             </div>
-            <div className="text-[11px] text-[var(--text-muted)] truncate leading-tight">
-              {roomName} • {rtcPing}ms • {livekit.getChannelBitrate()} kbps
+            <div className="text-[11px] text-[var(--text-muted)] truncate leading-tight flex items-center gap-1">
+              <span className="truncate">{roomName} • {rtcPing}ms • {livekit.getChannelBitrate()} kbps</span>
+              <span>•</span>
+              <CallTimer startedAt={callStartedAt} className="text-emerald-400 font-semibold flex-shrink-0" />
             </div>
           </div>
         </div>

@@ -83,6 +83,7 @@ export interface ChannelSidebarProps {
   onOpenDiscordConnect?: () => void;
   onOpenRingModal?: () => void;
   onOpenServerEvents?: () => void;
+  onOpenInviteModal?: () => void;
 }
 
 const VOICE_LOUNGE_ROOM: MatrixRoom = {
@@ -113,6 +114,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
   onOpenDiscordConnect,
   onOpenRingModal,
   onOpenServerEvents,
+  onOpenInviteModal,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [dmScope, setDmScope] = useState<'all' | 'discord' | 'builtin'>('all');
@@ -252,6 +254,21 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
               className="fixed top-[80px] left-[80px] w-[224px] bg-[var(--bg-popout)] border border-[var(--border-subtle)] rounded-lg shadow-2xl p-1.5 z-[9999] max-h-[calc(100vh/var(--app-zoom,1)-100px)] overflow-y-auto text-xs text-[var(--text-normal)] animate-fadeIn"
               role="menu"
             >
+              {onOpenInviteModal && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setServerMenuOpen(false);
+                    onOpenInviteModal();
+                  }}
+                  className="w-full flex items-center justify-between px-2.5 py-1.5 rounded hover:bg-[var(--discord-blurple)] hover:text-white transition-colors cursor-pointer text-left text-[#9aa4ff] font-semibold"
+                >
+                  <span>Invite People</span>
+                  <UserPlus className="w-3.5 h-3.5" />
+                </button>
+              )}
+
               <button
                 type="button"
                 role="menuitem"
@@ -1034,7 +1051,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                               ? 'bg-[var(--bg-item-active)] text-[var(--text-header)] font-medium'
                               : 'text-[var(--text-muted)] hover:bg-[var(--bg-item-hover)] hover:text-[var(--text-normal)]'
                           }`}
-                          title={
+                            title={
                             isLounge
                               ? 'Join Voice Lounge'
                               : 'Join Voice Channel'

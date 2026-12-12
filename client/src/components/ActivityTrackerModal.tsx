@@ -125,6 +125,42 @@ export const ActivityTrackerModal: React.FC<ActivityTrackerModalProps> = ({
 
           <div>
             <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)] mb-2.5">
+              Game Streaks &amp; Last Activity
+            </h3>
+            {(() => {
+              const games = activityTracker.getRecentGames();
+              if (games.length === 0) {
+                return (
+                  <div className="p-3 rounded-lg bg-[var(--bg-chat)] border border-[var(--border-subtle)] text-xs text-[var(--text-muted)]">
+                    No tracked games yet. Play a built-in game or launch a tracked game to start a multi-day streak!
+                  </div>
+                );
+              }
+              return (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {games.slice(0, 6).map((g) => (
+                    <div
+                      key={g.name}
+                      className="p-3 rounded-lg bg-[var(--bg-chat)] border border-[var(--border-subtle)] flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[var(--text-header)] truncate">{g.name}</div>
+                        <div className="text-[10px] text-[var(--text-muted)] mt-0.5">
+                          Last active: {new Date(g.lastPlayedAt).toLocaleString()}
+                        </div>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[10px] font-bold flex-shrink-0">
+                        🔥 {g.streakDays}d streak
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
+          </div>
+
+          <div>
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)] mb-2.5">
               Discord-Style Badges
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">

@@ -39,11 +39,14 @@ import {
   Copy,
   Video,
   Bot,
-  ExternalLink,
+  EyeOff,
 } from 'lucide-react';
-import type { MatrixMessage, MatrixRoom } from '../types';
+import type { MatrixMessage, MatrixRoom, MatrixUser } from '../types';
 import { EmojiPicker } from './EmojiPicker';
 import { LinkPreviewCard, extractUrlsFromText } from './LinkPreviewCard';
+import { BlurrableImage, ControllableGif } from './ControllableMedia';
+import { CallTimer } from './CallTimer';
+import { mediaPrefs } from '../services/mediaPrefs';
 import {
   DiscordRichText,
   DiscordEmbedCard,
@@ -122,6 +125,8 @@ export interface ChatAreaProps {
   currentUserName?: string;
   isGuestMode?: boolean;
   onEditChannel?: (room: MatrixRoom) => void;
+  onSelectUser?: (user: MatrixUser) => void;
+  onOpenInviteModal?: () => void;
 }
 
 const formatTimestamp = (ts: number) => {
@@ -145,6 +150,9 @@ interface MessageRowProps {
   onDeleteMessage?: (roomId: string, messageId: string) => void;
   onEditMessage?: (roomId: string, messageId: string, newText: string) => void;
   onAddReaction?: (roomId: string, messageId: string, emoji: string) => void;
+  onMentionClick?: (userId: string, displayName: string) => void;
+  blurImagesByDefault?: boolean;
+  autoPlayGifs?: boolean;
 }
 
 const MessageRow = React.memo<MessageRowProps>(
@@ -164,6 +172,9 @@ const MessageRow = React.memo<MessageRowProps>(
     onDeleteMessage,
     onEditMessage,
     onAddReaction,
+    onMentionClick,
+    blurImagesByDefault = false,
+    autoPlayGifs = true,
   }) => {
     const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
     const [isEditing, setIsEditing] = useState(false);
@@ -401,7 +412,7 @@ const MessageRow = React.memo<MessageRowProps>(
       if (isCompactMode) {
         return (
           <span className="text-[var(--text-normal)] text-[14px] leading-[1.375rem] break-words select-text">
-            {msg.body && <DiscordRichText text={msg.body} className="inline" />}
+            {msg.body && <DiscordRichText text={msg.body} className="inline" onMentionClick={onMentionClick} />}
             {msg.isEdited && (
               <span className="ml-1.5 text-[10px] text-[var(--text-muted)]">(edited)</span>
             )}
@@ -417,7 +428,7 @@ const MessageRow = React.memo<MessageRowProps>(
 
       return (
         <div className="text-[var(--text-normal)] text-[15px] leading-[1.375rem] break-words select-text">
-          {msg.body && <DiscordRichText text={msg.body} />}
+          {msg.body && <DiscordRichText text={msg.body} onMentionClick={onMentionClick} />}
           {isSameSender && !msg.replyTo && msg.isEdited && (
             <span className="ml-1.5 text-[10px] text-[var(--text-muted)]">(edited)</span>
           )}
@@ -470,88 +481,69 @@ const MessageRow = React.memo<MessageRowProps>(
         )}
 
         {msg.mediaType === 'video' && resolvedMediaUrl && (
-          <div className="mt-1.5 max-w-lg rounded-md overflow-hidden border border-[var(--border-subtle)] bg-black">
-            <video
-              src={resolvedMediaUrl}
-              controls={!isGifvVideo}
-              autoPlay={isGifvVideo}
-              loop={isGifvVideo}
-              muted={isGifvVideo}
-              playsInline
-              className="w-full max-h-[360px] object-contain"
-            />
-          </div>
+          isGifvVideo ? (
+            <ControllableGif src={resolvedMediaUrl} isVideo autoPlayGifs={autoPlayGifs} />
+          ) : (
+            <div className="mt-1.5 max-w-lg rounded-md overflow-hidden border border-[var(--border-subtle)] bg-black">
+              <video
+                src={resolvedMediaUrl}
+                controls
+                playsInline
+                className="w-full max-h-[360px] object-contain"
+              />
+            </div>
+          )
         )}
 
         {msg.mediaType === 'image' && resolvedMediaUrl && (
-          <div className="mt-1.5 max-w-md rounded-md overflow-hidden border border-[var(--border-subtle)] inline-block relative group">
-            <img
+          /\.gif(\?|$)/i.test(resolvedMediaUrl) && !autoPlayGifs ? (
+            <ControllableGif src={resolvedMediaUrl} alt={msg.body || 'GIF'} autoPlayGifs={autoPlayGifs} />
+          ) : (
+            <BlurrableImage
               src={resolvedMediaUrl}
               alt={msg.body || 'Attachment'}
-              onClick={() => window.open(resolvedMediaUrl, '_blank')}
-              className="max-h-[320px] rounded object-cover cursor-pointer hover:opacity-95"
-            />
-            <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity bg-black/75 backdrop-blur-sm rounded-md p-1 border border-white/10 shadow-md">
-              <button
-                type="button"
-                title="Download image"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void (async () => {
-                    const cleanBase = (msg.body || '')
-                      .replace(/[^\w.\-]+/g, '_')
-                      .replace(/^_+|_+$/g, '');
-                    let filename = cleanBase;
-                    if (!filename || !/\.\w{2,5}$/.test(filename)) {
-                      try {
-                        const urlPath = new URL(resolvedMediaUrl).pathname.split('/').pop() || '';
-                        filename = urlPath && /\.\w{2,5}$/.test(urlPath) ? urlPath : `image-${Date.now()}.png`;
-                      } catch {
-                        filename = `image-${Date.now()}.png`;
-                      }
-                    }
+              blurByDefault={blurImagesByDefault}
+              onOpenOriginal={() => window.open(resolvedMediaUrl, '_blank', 'noopener,noreferrer')}
+              onDownload={() => {
+                void (async () => {
+                  const cleanBase = (msg.body || '')
+                    .replace(/[^\w.\-]+/g, '_')
+                    .replace(/^_+|_+$/g, '');
+                  let filename = cleanBase;
+                  if (!filename || !/\.\w{2,5}$/.test(filename)) {
                     try {
-                      const resp = await fetch(resolvedMediaUrl);
-                      if (!resp.ok) throw new Error('Fetch failed');
-                      const blob = await resp.blob();
-                      const objUrl = URL.createObjectURL(blob);
-                      const a = document.createElement('a');
-                      a.href = objUrl;
-                      a.download = filename;
-                      document.body.appendChild(a);
-                      a.click();
-                      a.remove();
-                      setTimeout(() => URL.revokeObjectURL(objUrl), 1500);
+                      const urlPath = new URL(resolvedMediaUrl).pathname.split('/').pop() || '';
+                      filename = urlPath && /\.\w{2,5}$/.test(urlPath) ? urlPath : `image-${Date.now()}.png`;
                     } catch {
-                      const a = document.createElement('a');
-                      a.href = resolvedMediaUrl;
-                      a.download = filename;
-                      a.target = '_blank';
-                      a.rel = 'noopener noreferrer';
-                      document.body.appendChild(a);
-                      a.click();
-                      a.remove();
+                      filename = `image-${Date.now()}.png`;
                     }
-                  })();
-                }}
-                className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-white hover:bg-white/15 transition-colors"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Download</span>
-              </button>
-              <button
-                type="button"
-                title="Open original"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  window.open(resolvedMediaUrl, '_blank', 'noopener,noreferrer');
-                }}
-                className="p-1 rounded text-white/80 hover:text-white hover:bg-white/15 transition-colors"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
+                  }
+                  try {
+                    const resp = await fetch(resolvedMediaUrl);
+                    if (!resp.ok) throw new Error('Fetch failed');
+                    const blob = await resp.blob();
+                    const objUrl = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = objUrl;
+                    a.download = filename;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    setTimeout(() => URL.revokeObjectURL(objUrl), 1500);
+                  } catch {
+                    const a = document.createElement('a');
+                    a.href = resolvedMediaUrl;
+                    a.download = filename;
+                    a.target = '_blank';
+                    a.rel = 'noopener noreferrer';
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                  }
+                })();
+              }}
+            />
+          )
         )}
 
         {msg.mediaType === 'audio' && resolvedMediaUrl && (
@@ -802,7 +794,7 @@ const MessageRow = React.memo<MessageRowProps>(
 
         {/* Main Message Body */}
         <div className="flex-1 min-w-0">
-          {msg.interaction && <DiscordInteractionHeader interaction={msg.interaction} />}
+          {msg.interaction && <DiscordInteractionHeader interaction={msg.interaction} onMentionClick={onMentionClick} />}
 
           {msg.replyTo && (
             <div className="flex items-center gap-1.5 text-xs text-[var(--text-muted)] mb-1">
@@ -817,6 +809,9 @@ const MessageRow = React.memo<MessageRowProps>(
           {(!isSameSender || msg.replyTo || msg.interaction) && (
             <div className="flex items-baseline gap-2 mb-0.5 flex-wrap">
               <span
+                role="button"
+                tabIndex={0}
+                onClick={() => onMentionClick?.(msg.sender, msg.senderName)}
                 style={msg.senderRoleColor ? { color: msg.senderRoleColor } : undefined}
                 className="font-medium text-[var(--text-header)] text-[15px] hover:underline cursor-pointer"
               >
@@ -1794,7 +1789,36 @@ export const ChatArea: React.FC<ChatAreaProps> = React.memo(({
   currentUserName,
   isGuestMode,
   onEditChannel,
+  onSelectUser,
+  onOpenInviteModal,
 }) => {
+  const [pinSearch, setPinSearch] = useState('');
+  const [mPrefs, setMPrefs] = useState(() => mediaPrefs.getPrefs());
+  useEffect(() => mediaPrefs.subscribe(setMPrefs), []);
+
+  const handleMentionClick = useCallback(
+    (rawId: string, displayName: string) => {
+      if (!onSelectUser) return;
+      const cleanId = String(rawId || '').replace(/^@dc_|:discord\.bridge$/g, '');
+      const matched = (room.members || []).find(
+        m =>
+          m.userId === rawId ||
+          (cleanId && (String(m.discordId || '') === cleanId || m.userId.includes(cleanId))) ||
+          m.displayName.toLowerCase() === displayName.toLowerCase()
+      );
+      if (matched) {
+        onSelectUser(matched);
+        return;
+      }
+      onSelectUser({
+        userId: cleanId ? `@dc_${cleanId}:discord.bridge` : `@${displayName}:local.protutech`,
+        displayName: displayName || 'Discord User',
+        discordId: /^\d+$/.test(cleanId) ? cleanId : undefined,
+        isDiscordBridged: /^\d+$/.test(cleanId),
+      });
+    },
+    [onSelectUser, room.members]
+  );
   const [slowmodeRemaining, setSlowmodeRemaining] = useState(0);
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [inviteCopied, setInviteCopied] = useState(false);
@@ -2075,6 +2099,31 @@ export const ChatArea: React.FC<ChatAreaProps> = React.memo(({
           {/* Notification Bell */}
           <button
             type="button"
+            onClick={() => mediaPrefs.toggleBlurImagesByDefault()}
+            aria-label="Toggle Blur Images"
+            title={mPrefs.blurImagesByDefault ? 'Images Blurred by Default (Click to Unblur)' : 'Blur All Images by Default'}
+            className={`w-8 h-8 rounded hover:bg-[var(--bg-item-hover)] flex items-center justify-center transition-colors cursor-pointer ${
+              mPrefs.blurImagesByDefault ? 'text-amber-400 bg-amber-500/15' : 'hover:text-[var(--text-header)]'
+            }`}
+          >
+            <EyeOff className="w-[18px] h-[18px]" />
+          </button>
+
+          {onOpenInviteModal && (
+            <button
+              type="button"
+              onClick={onOpenInviteModal}
+              aria-label="Invite People"
+              title="Invite Friends (Web & App Link)"
+              className="w-8 h-8 rounded hover:bg-[var(--bg-item-hover)] hover:text-[var(--text-header)] flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <UserPlus className="w-[18px] h-[18px]" />
+            </button>
+          )}
+
+          {/* Notification Bell */}
+          <button
+            type="button"
             onClick={() => setIsChannelMuted(m => !m)}
             aria-label={isChannelMuted ? 'Unmute Channel' : 'Mute Channel'}
             aria-pressed={isChannelMuted}
@@ -2341,13 +2390,31 @@ export const ChatArea: React.FC<ChatAreaProps> = React.memo(({
               </button>
             </div>
 
+            {pinnedMessages.length > 0 && (
+              <div className="mb-2">
+                <input
+                  type="text"
+                  value={pinSearch}
+                  onChange={e => setPinSearch(e.target.value)}
+                  placeholder="Search pinned messages..."
+                  className="w-full px-2.5 py-1 rounded bg-[var(--bg-message-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-header)] placeholder:text-[var(--text-muted)] outline-none focus:border-[#5865f2]"
+                />
+              </div>
+            )}
             {pinnedMessages.length === 0 ? (
               <div className="py-6 text-center text-xs text-[var(--text-muted)]">
                 No pinned messages yet
               </div>
             ) : (
               <div className="space-y-2">
-                {pinnedMessages.map(pinnedMsg => (
+                {pinnedMessages
+                  .filter(
+                    pm =>
+                      !pinSearch.trim() ||
+                      (pm.body || '').toLowerCase().includes(pinSearch.trim().toLowerCase()) ||
+                      (pm.senderName || '').toLowerCase().includes(pinSearch.trim().toLowerCase())
+                  )
+                  .map(pinnedMsg => (
                   <div
                     key={pinnedMsg.id}
                     className="p-2.5 rounded-md bg-[var(--bg-card)] border border-[var(--border-subtle)] space-y-1.5"
@@ -2392,6 +2459,13 @@ export const ChatArea: React.FC<ChatAreaProps> = React.memo(({
       {/* Discord-Style Centered Call Stage Banner (Large Profile Avatars + Green Call Buttons) */}
       {room.activeCall && room.activeCall.participants.length > 0 && (
         <div className="px-4 py-4 bg-[#0b0d12] border-b border-[var(--border-subtle)] flex flex-col items-center justify-center gap-3 flex-shrink-0 select-none">
+          {room.activeCall.startedAt && (
+            <div className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[11px] font-semibold text-emerald-400 flex items-center gap-1.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              <span>Call Duration:</span>
+              <CallTimer startedAt={room.activeCall.startedAt} />
+            </div>
+          )}
           <div className="flex items-center justify-center flex-wrap gap-4">
             {room.activeCall.participants.map(rawP => {
               const uid = String(rawP.userId || '');
@@ -2581,6 +2655,9 @@ export const ChatArea: React.FC<ChatAreaProps> = React.memo(({
                 isSameSender={isSameSender}
                 isOwnMessage={isOwnMessage}
                 isPinned={pinnedIdSet.has(msg.id)}
+                onMentionClick={handleMentionClick}
+                blurImagesByDefault={mPrefs.blurImagesByDefault}
+                autoPlayGifs={mPrefs.autoPlayGifs}
                 isLoggerEnabled={isLoggerEnabled}
                 isCompactMode={isCompactMode}
                 currentUserId={effectiveUserId}

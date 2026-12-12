@@ -10,7 +10,11 @@ export type AiProviderId =
   | 'openrouter'
   | 'groq'
   | 'xai'
-  | 'deepseek';
+  | 'deepseek'
+  | 'mistral'
+  | 'perplexity'
+  | 'together'
+  | 'github';
 
 export interface AiProviderPreset {
   id: AiProviderId;
@@ -112,6 +116,42 @@ export const AI_PROVIDER_PRESETS: AiProviderPreset[] = [
     defaultModel: 'deepseek-chat',
     requiresKey: true,
     description: 'DeepSeek-V3 & DeepSeek-R1 reasoning models.',
+  },
+  {
+    id: 'mistral',
+    name: 'Mistral AI API',
+    category: 'cloud',
+    defaultBaseUrl: 'https://api.mistral.ai/v1',
+    defaultModel: 'mistral-large-latest',
+    requiresKey: true,
+    description: 'Mistral Large, Codestral & Ministral models.',
+  },
+  {
+    id: 'perplexity',
+    name: 'Perplexity Sonar API',
+    category: 'cloud',
+    defaultBaseUrl: 'https://api.perplexity.ai',
+    defaultModel: 'sonar-pro',
+    requiresKey: true,
+    description: 'Real-time web-grounded Perplexity Sonar models.',
+  },
+  {
+    id: 'together',
+    name: 'Together AI',
+    category: 'cloud',
+    defaultBaseUrl: 'https://api.together.xyz/v1',
+    defaultModel: 'meta-llama/Llama-3.3-70B-Instruct-Turbo',
+    requiresKey: true,
+    description: 'Fast cloud inference for Llama 3.3, Qwen 2.5, and DeepSeek.',
+  },
+  {
+    id: 'github',
+    name: 'GitHub Models / Copilot',
+    category: 'cloud',
+    defaultBaseUrl: 'https://models.inference.ai.azure.com',
+    defaultModel: 'gpt-4o',
+    requiresKey: true,
+    description: 'Use your GitHub / Copilot token for GPT-4o, o3-mini & Claude.',
   },
 ];
 

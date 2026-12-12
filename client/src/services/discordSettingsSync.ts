@@ -28,6 +28,12 @@ export interface SyncedDiscordSettings {
   outputVolume: number;
   dmSpamFilter: boolean;
   allowDmsFromServerMembers: boolean;
+  syncStatus?: boolean;
+  syncProfile?: boolean;
+  syncTheme?: boolean;
+  syncServersAndEmojis?: boolean;
+  syncQuests?: boolean;
+  blurImagesByDefault?: boolean;
   lastSyncedAt: number | null;
   lastSyncDirection: SyncDirection;
   lastSyncLog: string;
@@ -105,6 +111,12 @@ function createDefaultSettings(): SyncedDiscordSettings {
     outputVolume: 100,
     dmSpamFilter: true,
     allowDmsFromServerMembers: true,
+    syncStatus: true,
+    syncProfile: true,
+    syncTheme: false,
+    syncServersAndEmojis: true,
+    syncQuests: true,
+    blurImagesByDefault: false,
     lastSyncedAt: null,
     lastSyncDirection: null,
     lastSyncLog: hasToken

@@ -545,6 +545,8 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       isBot,
       isVerifiedBot,
       guildTag: extractGuildTag(u) || existingMember?.guildTag || knownUsersMap.get(uid)?.guildTag,
+      platform: fp?.platform || existingMember?.platform,
+      isOwner: Boolean(guildByDiscordIdMap.get(gid)?.ownerId && guildByDiscordIdMap.get(gid)?.ownerId === uid),
     };
     guildMembersMap.get(gid).set(uid, memberObj);
     return memberObj;
@@ -1023,12 +1025,14 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
         isAlwaysSynced: true,
         serverKind: 'discord',
         discordGuildId: String(g.id),
+        ownerId: g.owner_id || props.owner_id ? String(g.owner_id || props.owner_id) : undefined,
       };
       store.db.guilds.push(localGuild);
       registerGuild(localGuild);
     } else {
       localGuild.name = guildName;
       if (iconUrl) localGuild.iconUrl = iconUrl;
+      if (g.owner_id || props.owner_id) localGuild.ownerId = String(g.owner_id || props.owner_id);
       localGuild.isAlwaysSynced = true;
       registerGuild(localGuild);
     }
@@ -1260,7 +1264,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
         for (const p of list) {
           if (!p || typeof p !== 'object') continue;
           const uid = p.user?.id || p.user_id;
-          if (uid) applyFriendDiscordPresence(uid, p.status, p.activities, false);
+          if (uid) applyFriendDiscordPresence(uid, p.status, p.activities, false, p.client_status);
         }
       };
       ingestPresenceList(d.presences);
@@ -1486,7 +1490,18 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
             : {}),
         });
       } else if (uid) {
-        applyFriendDiscordPresence(uid, d.status, d.activities);
+        applyFriendDiscordPresence(uid, d.status, d.activities, true, d.client_status);
+        const gameAct = Array.isArray(d.activities) ? d.activities.find((a) => a && a.type === 0 && a.name) : null;
+        if (gameAct) {
+          broadcastEvent('discord_game_activity', {
+            userId: String(uid),
+            gameName: String(gameAct.name),
+            platform: String(gameAct.platform || d.client_status?.desktop ? 'desktop' : 'console'),
+            details: gameAct.details ? String(gameAct.details) : '',
+            state: gameAct.state ? String(gameAct.state) : '',
+            updatedAt: Date.now(),
+          });
+        }
       }
       return;
     }
@@ -1497,7 +1512,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
         for (const p of list) {
           if (!p || typeof p !== 'object') continue;
           const uid = p.user?.id || p.user_id;
-          if (uid) applyFriendDiscordPresence(uid, p.status, p.activities, false);
+          if (uid) applyFriendDiscordPresence(uid, p.status, p.activities, false, p.client_status);
         }
       };
       ingestSuppPresenceList(d.merged_presences?.friends);

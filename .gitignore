@@ -15,3 +15,6 @@ downloads/*.tar.gz
 client/android/.gradle/
 client/android/app/build/
 client/ios/App/Pods/
+*.env
+.env*
+*secret*

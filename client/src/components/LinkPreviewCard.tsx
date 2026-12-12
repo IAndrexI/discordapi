@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ExternalLink } from 'lucide-react';
 import { matrix } from '../services/matrix';
+import { mediaPrefs } from '../services/mediaPrefs';
 
 interface LinkPreviewData {
   url: string;
@@ -34,6 +35,11 @@ export function extractUrlsFromText(text: string): string[] {
 export const LinkPreviewCard: React.FC<{ url: string }> = ({ url }) => {
   const [data, setData] = useState<LinkPreviewData | null>(() => previewCache.get(url) || null);
   const [imgFailed, setImgFailed] = useState(false);
+  const [enabled, setEnabled] = useState(() => mediaPrefs.getPrefs().linkPreviews);
+
+  useEffect(() => {
+    return mediaPrefs.subscribe((p) => setEnabled(p.linkPreviews));
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -57,12 +63,12 @@ export const LinkPreviewCard: React.FC<{ url: string }> = ({ url }) => {
     };
   }, [url]);
 
-  if (!data) return null;
+  if (!enabled || !data) return null;
 
   const previewImg = data.image || data.screenshot;
 
   return (
-    <div className="mt-1.5 max-w-md rounded-md border-l-4 border-[var(--discord-blurple)] bg-[var(--bg-secondary)] p-3 shadow-sm">
+    <div className="mt-1.5 max-w-md rounded-md border-l-4 border-[var(--discord-blurple)] bg-[var(--bg-card)] border border-white/[0.08] p-3 shadow-sm">
       <div className="flex items-center gap-1.5 text-xs text-[var(--text-muted)] mb-1">
         {data.favicon && (
           <img
@@ -87,7 +93,7 @@ export const LinkPreviewCard: React.FC<{ url: string }> = ({ url }) => {
         {data.title || data.domain}
       </a>
       {data.description && (
-        <p className="mt-1 text-xs text-[var(--text-secondary)] line-clamp-2 break-words">
+        <p className="mt-1 text-xs text-[var(--text-normal)] line-clamp-2 break-words">
           {data.description}
         </p>
       )}

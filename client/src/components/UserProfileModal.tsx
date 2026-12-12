@@ -10,6 +10,8 @@ import {
   Crown,
   Edit3,
   Globe,
+  ExternalLink,
+  Flame,
 } from 'lucide-react';
 import type { MatrixUser } from '../types';
 import { DiscordGuildTagBadge } from './DiscordMessageFormat';
@@ -23,8 +25,10 @@ import { matrix } from '../services/matrix';
 import { proxmoxRpc, type ProxmoxRpcSnapshot } from '../services/proxmoxRpc';
 import {
   userProfileService,
+  SOCIAL_PLATFORMS,
   type UserProfileCustomizations,
 } from '../services/userProfile';
+import { activityTracker } from '../services/activityTracker';
 
 export interface UserProfileModalProps {
   user: MatrixUser | null;
@@ -455,6 +459,74 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   )}
                 </div>
               )}
+
+            {/* Linked Social Connections (Self + Discord) */}
+            {((isSelf && (ownProfile.connections || []).filter(c => c.showOnProfile).length > 0) ||
+              (matchedRemote && matchedRemote.connectedAccounts.length > 0)) && (
+              <div className="mb-3 p-3.5 rounded-xl bg-[var(--bg-userpanel)] border border-[var(--border-subtle)] space-y-2">
+                <div className="text-[11px] font-bold text-[var(--text-muted)] uppercase tracking-wider">
+                  Linked Social Connections
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {isSelf &&
+                    (ownProfile.connections || [])
+                      .filter(c => c.showOnProfile)
+                      .map(c => {
+                        const plat = SOCIAL_PLATFORMS.find(p => p.id === c.platform);
+                        return (
+                          <a
+                            key={c.id}
+                            href={c.url || '#'}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-channels)] hover:bg-white/10 border border-[var(--border-subtle)] flex items-center justify-between text-[11px] transition-colors"
+                          >
+                            <span className="truncate font-semibold text-[var(--text-header)] flex items-center gap-1.5">
+                              <span
+                                className="w-2 h-2 rounded-full flex-shrink-0"
+                                style={{ backgroundColor: plat?.color || '#5865f2' }}
+                              />
+                              <span className="truncate">{c.username}</span>
+                            </span>
+                            <span className="text-[9px] uppercase font-bold text-[var(--text-muted)] ml-1 flex items-center gap-0.5 flex-shrink-0">
+                              {plat?.name || c.platform}
+                              {c.url && <ExternalLink className="w-2.5 h-2.5" />}
+                            </span>
+                          </a>
+                        );
+                      })}
+                  {matchedRemote?.connectedAccounts.map(acc => (
+                    <div
+                      key={`${acc.type}_${acc.name}`}
+                      className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-channels)] border border-[var(--border-subtle)] flex items-center justify-between text-[11px]"
+                    >
+                      <span className="truncate font-semibold text-[var(--text-header)]">{acc.name}</span>
+                      <span className="text-[9px] uppercase font-bold text-[var(--text-muted)] ml-1">{acc.type}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Game Streaks & Last Activity */}
+            {isSelf && activityTracker.getRecentGames().length > 0 && (
+              <div className="mb-3 p-3.5 rounded-xl bg-[var(--bg-userpanel)] border border-[var(--border-subtle)] space-y-2">
+                <div className="text-[11px] font-bold text-[var(--text-muted)] uppercase tracking-wider flex items-center gap-1">
+                  <Flame className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Game Streaks &amp; Last Activity</span>
+                </div>
+                <div className="space-y-1.5">
+                  {activityTracker.getRecentGames().slice(0, 3).map(g => (
+                    <div key={g.name} className="flex items-center justify-between text-xs px-2.5 py-1.5 rounded bg-[var(--bg-channels)]">
+                      <span className="font-semibold text-[var(--text-header)] truncate">{g.name}</span>
+                      <span className="text-[10px] text-amber-300 font-bold flex-shrink-0">
+                        🔥 {g.streakDays}d streak
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Bio / About Me */}
             {bio && (

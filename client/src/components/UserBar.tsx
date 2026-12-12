@@ -10,17 +10,22 @@ import {
   UserCog,
   Crown,
   Check,
-  Ear,
+  AudioLines,
   Music,
   Camera,
+  Monitor,
+  Smartphone,
+  Globe,
 } from 'lucide-react';
 import { livekit } from '../services/livekit';
 import { matrix } from '../services/matrix';
 import { proxmoxRpc, type ProxmoxRpcSnapshot } from '../services/proxmoxRpc';
 import {
   userProfileService,
+  NAMEPLATE_PRESETS,
   type UserProfileCustomizations,
 } from '../services/userProfile';
+import { desktopBridge } from '../services/desktopBridge';
 import { overlayService, type OverlayConfig } from '../services/overlay';
 
 export interface UserBarProps {
@@ -198,6 +203,12 @@ export const UserBar: React.FC<UserBarProps> = ({
   const effectiveAvatar = profile.avatarUrl.trim() || avatarUrl;
   const presence = profile.presence;
   const decorationClass = userProfileService.getDecorationClass(profile.avatarDecoration);
+  const nameplateStyle =
+    profile.nameplate && profile.nameplate !== 'none'
+      ? NAMEPLATE_PRESETS.find(n => n.id === profile.nameplate)?.gradient
+      : undefined;
+  const isDesktopApp = desktopBridge.isDesktopApp();
+  const isMobileScreen = typeof window !== 'undefined' && window.innerWidth < 768;
 
   const getStatusColor = (status: string) => {
     switch (status) {
@@ -405,6 +416,7 @@ export const UserBar: React.FC<UserBarProps> = ({
         aria-label="Account status"
         aria-expanded={showStatusPicker}
         aria-haspopup="dialog"
+        style={nameplateStyle ? { background: nameplateStyle } : undefined}
         className="flex items-center gap-1.5 p-1 rounded hover:bg-[var(--bg-item-hover)] cursor-pointer flex-1 min-w-0 transition-colors text-left"
         title="Status"
       >
@@ -436,6 +448,15 @@ export const UserBar: React.FC<UserBarProps> = ({
           <div className="flex items-center gap-1 min-w-0">
             <span className="text-[12px] font-semibold text-[var(--text-header)] truncate">
               {username}
+            </span>
+            <span title={isDesktopApp ? 'Desktop App' : isMobileScreen ? 'Mobile' : 'Web Browser'} className="text-[var(--text-muted)] flex-shrink-0">
+              {isDesktopApp ? (
+                <Monitor className="w-2.5 h-2.5" />
+              ) : isMobileScreen ? (
+                <Smartphone className="w-2.5 h-2.5" />
+              ) : (
+                <Globe className="w-2.5 h-2.5" />
+              )}
             </span>
             {isLoopback && (
               <span
@@ -506,7 +527,7 @@ export const UserBar: React.FC<UserBarProps> = ({
               : 'hover:bg-[var(--bg-item-hover)] hover:text-[var(--text-header)]'
           }`}
         >
-          <Ear className="w-3.5 h-3.5" />
+          <AudioLines className="w-3.5 h-3.5" />
         </button>
 
         {/* Camera Preview & Backgrounds */}

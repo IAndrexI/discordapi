@@ -247,6 +247,36 @@ export const BotBuilderModal: React.FC<BotBuilderModalProps> = ({
             </div>
           </form>
 
+          {/* Optional Discord Console / Game Activity Bot & Plugin */}
+          <div className="p-4 rounded-xl bg-gradient-to-r from-[#5865f2]/15 to-emerald-500/10 border border-[#5865f2]/35 space-y-2">
+            <div className="text-xs font-bold text-[var(--text-header)] flex items-center justify-between">
+              <span>🎮 Optional Discord Console &amp; Game Activity Reader (PS5 / Xbox / PC)</span>
+              <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300">Auto-Synced</span>
+            </div>
+            <p className="text-[11px] text-[var(--text-muted)]">
+              Protutech automatically reads your Discord game activity (including PS5/Xbox GTA V, etc.) when connected. Want a standalone Discord bot to relay activity from any server? Download it below:
+            </p>
+            <div className="flex items-center gap-2 flex-wrap pt-1">
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await fetch('/api/activity/discord-webhook').then(r => r.json()).catch(() => ({}));
+                  const secret = res?.secret || 'YOUR_SECRET';
+                  const code = `// Protutech Discord Console/Game Activity Relay Bot\nconst { Client, GatewayIntentBits } = require('discord.js');\nconst client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildPresences] });\nclient.on('presenceUpdate', async (_, np) => {\n  const game = np?.activities?.find(a => a.type === 0);\n  if (!game) return;\n  await fetch('http://127.0.0.1:4175/api/activity/discord-webhook', {\n    method: 'POST',\n    headers: { 'Content-Type': 'application/json' },\n    body: JSON.stringify({ secret: '${secret}', userId: np.userId, username: np.user?.username, gameName: game.name, platform: game.platform || 'console', details: game.details || '', state: game.state || '' })\n  });\n});\nclient.login(process.env.DISCORD_BOT_TOKEN);`;
+                  const blob = new Blob([code], { type: 'application/javascript' });
+                  const a = document.createElement('a');
+                  a.href = URL.createObjectURL(blob);
+                  a.download = 'discord-activity-bot.js';
+                  a.click();
+                  setStatusMsg('Downloaded discord-activity-bot.js! Run with DISCORD_BOT_TOKEN=... node discord-activity-bot.js');
+                }}
+                className="px-3 py-1.5 rounded bg-[#5865f2] hover:bg-[#4752c4] text-white text-xs font-semibold cursor-pointer"
+              >
+                Download Discord Activity Bot (.js)
+              </button>
+            </div>
+          </div>
+
           {/* Active Bots List */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">

@@ -25,6 +25,7 @@ import {
 import { clipsService } from './services/clips';
 import { EmbeddedActivityStage, type ActivityItem } from './components/ActivityModal';
 import { InGameOverlay } from './components/InGameOverlay';
+import { VoiceTranslatorOverlay } from './components/VoiceTranslatorOverlay';
 import type { DiscordHubTab } from './components/DiscordHubModal';
 import { useAutoUpdater } from './hooks/useAutoUpdater';
 import { Plus, Hash, Volume2, X, Sparkles, AlertCircle } from 'lucide-react';
@@ -58,6 +59,7 @@ const SuggestionsModal = lazy(() => import('./components/SuggestionsModal').then
 const BotBuilderModal = lazy(() => import('./components/BotBuilderModal').then(m => ({ default: m.BotBuilderModal })));
 const ActivityTrackerModal = lazy(() => import('./components/ActivityTrackerModal').then(m => ({ default: m.ActivityTrackerModal })));
 const ServerEventsModal = lazy(() => import('./components/ServerEventsModal').then(m => ({ default: m.ServerEventsModal })));
+const InviteModal = lazy(() => import('./components/InviteModal').then(m => ({ default: m.InviteModal })));
 
 import { matrix } from './services/matrix';
 import { livekit } from './services/livekit';
@@ -70,6 +72,8 @@ import { scriptEngine } from './services/scriptEngine';
 import { zoomService } from './services/zoom';
 import { soundboardService } from './services/soundboard';
 import { activityTracker } from './services/activityTracker';
+import { hotkeysService } from './services/hotkeys';
+import { mediaPrefs } from './services/mediaPrefs';
 import type {
   MatrixRoom,
   DiscordGuild,
@@ -1251,6 +1255,73 @@ export const App: React.FC = () => {
   const [isBotBuilderOpen, setIsBotBuilderOpen] = useState(false);
   const [isActivityTrackerOpen, setIsActivityTrackerOpen] = useState(false);
   const [isServerEventsOpen, setIsServerEventsOpen] = useState(false);
+  const [isInviteModalOpen, setIsInviteModalOpen] = useState(false);
+  const [pendingInvite, setPendingInvite] = useState<{ code: string; guildName: string; roomName: string; inviterName: string } | null>(null);
+  const [inviteGuestName, setInviteGuestName] = useState('');
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('invite');
+    if (code) {
+      void fetch(`/api/invites/${encodeURIComponent(code)}`)
+        .then(r => (r.ok ? r.json() : null))
+        .then(d => {
+          if (d?.ok && d.invite) setPendingInvite(d.invite);
+        })
+        .catch(() => {});
+    }
+  }, []);
+
+  const activeVoiceByUserId = React.useMemo(() => {
+    const map = new Map<string, { roomId: string; roomName: string; hasStream?: boolean; hasVideo?: boolean }>();
+    for (const r of rooms) {
+      if (!r.activeCall?.participants?.length) continue;
+      for (const p of r.activeCall.participants) {
+        const info = {
+          roomId: r.id,
+          roomName: r.name,
+          hasStream: Boolean(p.selfStream),
+          hasVideo: Boolean(p.selfVideo),
+        };
+        if (p.userId) {
+          map.set(p.userId, info);
+          map.set(`@dc_${p.userId}:discord.bridge`, info);
+        }
+      }
+    }
+    return map;
+  }, [rooms]);
+
+  useEffect(() => {
+    hotkeysService.syncToElectron();
+    const runAction = (action: string) => {
+      if (action === 'toggleMute') void livekit.setMute(!livekit.isMuted);
+      else if (action === 'toggleDeafen') livekit.setDeafened(!livekit.isDeafened);
+      else if (action === 'toggleBlurImages') mediaPrefs.toggleBlurImagesByDefault();
+      else if (action === 'saveClip') void clipsService.captureInstantClip(activeVoiceRoom || undefined);
+      else if (action === 'toggleOverlay') overlayService.toggleEnabled();
+      else if (action === 'disconnectVoice') handleDisconnectVoice();
+    };
+    const unsubElectron = (window.electronAPI as unknown as { onHotkeyAction?: (cb: (p: { action: string }) => void) => () => void })?.onHotkeyAction?.((p) => {
+      if (p?.action) runAction(p.action);
+    });
+    const onKeyDown = (e: KeyboardEvent) => {
+      const bindings = hotkeysService.getBindings();
+      for (const b of Object.values(bindings)) {
+        if (b.enabled && hotkeysService.matchesKeyboardEvent(e, b.combo)) {
+          e.preventDefault();
+          runAction(b.action);
+          break;
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      unsubElectron?.();
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [activeVoiceRoom]);
 
   useEffect(() => {
     if (activeGuildId && activeGuildId.startsWith('dc_guild_')) {
@@ -1897,6 +1968,7 @@ export const App: React.FC = () => {
                 onOpenDiscordConnect={() => setIsDiscordConnectOpen(true)}
                 onOpenRingModal={activeGuild ? () => setIsRingModalOpen(true) : undefined}
                 onOpenServerEvents={() => setIsServerEventsOpen(true)}
+                onOpenInviteModal={() => setIsInviteModalOpen(true)}
               />
             </div>
 
@@ -2030,6 +2102,8 @@ export const App: React.FC = () => {
               onOpenClipper={() => setIsClipperOpen(true)}
               onOpenAiAgent={() => setIsAiAgentOpen(true)}
               onOpenScripts={() => setIsScriptsOpen(true)}
+              onSelectUser={user => setSelectedProfileUser(user)}
+              onOpenInviteModal={() => setIsInviteModalOpen(true)}
               onMessageInjected={handleInjectedMessage}
               currentUserId={effectiveUserId}
               currentUserName={effectiveDisplayName}
@@ -2044,6 +2118,12 @@ export const App: React.FC = () => {
               onSelectUser={user => setSelectedProfileUser(user)}
               onRingUser={activeGuild ? (user) => void handleRingUser(user) : undefined}
               currentUserId={effectiveUserId}
+              activeVoiceByUserId={activeVoiceByUserId}
+              guildOwnerId={activeGuild?.ownerId}
+              onJoinVoiceById={(rid) => {
+                const r = rooms.find(x => x.id === rid);
+                if (r) void handleJoinVoice(r);
+              }}
             />
           )}
           </>
@@ -2424,6 +2504,18 @@ export const App: React.FC = () => {
           if (currentRoom?.id) void handleSendMessage(text);
         }}
       />
+      <InviteModal
+        isOpen={isInviteModalOpen}
+        onClose={() => setIsInviteModalOpen(false)}
+        guildId={activeGuild?.id || null}
+        guildName={activeGuild?.name || 'Protutech'}
+        roomId={currentRoom?.id || null}
+        roomName={currentRoom?.name || 'general'}
+        inviterName={effectiveDisplayName}
+        onShareToChat={(text) => {
+          if (currentRoom?.id) void handleSendMessage(text);
+        }}
+      />
       </Suspense>
 
       {/* Mobile Bottom Navigation Bar (Android / iOS / Small Screens) */}
@@ -2503,6 +2595,62 @@ export const App: React.FC = () => {
           }
         }}
       />
+
+      {/* Web Guest Invite Join Card (No Install Required) */}
+      {pendingInvite && (
+        <div className="fixed inset-0 z-[10000] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-sm rounded-2xl bg-[var(--bg-channels)] border border-[#5865f2]/50 shadow-2xl p-5 space-y-4">
+            <div>
+              <div className="text-xs font-bold uppercase tracking-wider text-[#9aa4ff]">Web Browser Invite</div>
+              <h3 className="text-base font-bold text-[var(--text-header)] mt-1">
+                {pendingInvite.inviterName} invited you to {pendingInvite.guildName}
+              </h3>
+              <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                Channel: #{pendingInvite.roomName} • No app install required
+              </p>
+            </div>
+            <input
+              type="text"
+              value={inviteGuestName}
+              onChange={e => setInviteGuestName(e.target.value)}
+              placeholder="Enter your display name..."
+              className="w-full px-3 py-2 rounded-lg bg-[var(--bg-message-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-header)] outline-none"
+            />
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingInvite(null)}
+                className="px-3 py-1.5 rounded text-xs text-[var(--text-muted)] hover:text-white cursor-pointer"
+              >
+                Dismiss
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await fetch(`/api/invites/${encodeURIComponent(pendingInvite.code)}/accept`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ guestName: inviteGuestName.trim() || 'Web Guest' }),
+                  });
+                  const d = await res.json().catch(() => null);
+                  if (d?.ok) {
+                    if (d.guildId) setActiveGuildId(d.guildId);
+                    if (d.roomId) selectRoom(d.roomId);
+                  }
+                  setPendingInvite(null);
+                  window.history.replaceState({}, '', window.location.pathname);
+                }}
+                className="px-4 py-1.5 rounded-lg bg-[#5865f2] hover:bg-[#4752c4] text-white text-xs font-bold cursor-pointer"
+              >
+                Join Now
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Optional Private Live Voice-to-Text Translator */}
+      <VoiceTranslatorOverlay />
 
       {/* Optional In-Game Overlay HUD */}
       <InGameOverlay

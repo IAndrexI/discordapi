@@ -465,6 +465,95 @@ function createWindow() {
   registerShortcut('CommandOrControl+Shift+D', 'native-toggle-deafen');
   registerShortcut('Alt+Shift+O', 'native-toggle-overlay');
   registerShortcut('CommandOrControl+Shift+O', 'native-toggle-overlay');
+
+  let customRegisteredAccelerators = [];
+  ipcMain.handle('update-global-hotkeys', (_, bindings) => {
+    for (const acc of customRegisteredAccelerators) {
+      try {
+        globalShortcut.unregister(acc);
+      } catch {
+        // Ignore
+      }
+    }
+    customRegisteredAccelerators = [];
+    if (!bindings || typeof bindings !== 'object') return { ok: true, count: 0 };
+    for (const [action, cfg] of Object.entries(bindings)) {
+      if (!cfg || !cfg.enabled || !cfg.combo) continue;
+      const acc = String(cfg.combo).replace(/Ctrl\+/gi, 'CommandOrControl+');
+      try {
+        const ok = globalShortcut.register(acc, () => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('native-hotkey-action', { action });
+          }
+        });
+        if (ok) customRegisteredAccelerators.push(acc);
+      } catch {
+        // Ignore invalid/occupied accelerator
+      }
+    }
+    return { ok: true, count: customRegisteredAccelerators.length };
+  });
+
+  ipcMain.handle('choose-clips-folder', async () => {
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: 'Choose Clips Save Folder',
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (res.canceled || !res.filePaths?.length) return { ok: false };
+    return { ok: true, folderPath: res.filePaths[0] };
+  });
+
+  ipcMain.handle('save-clip-local', async (_, { folderPath, category, fileName, base64Data }) => {
+    try {
+      const baseDir = folderPath && String(folderPath).trim()
+        ? String(folderPath).trim()
+        : path.join(app.getPath('videos'), 'Protutech Clips');
+      const safeCat = String(category || 'General').replace(/[<>:"/\\|?*]+/g, '_').trim() || 'General';
+      const safeName = path.basename(String(fileName || `clip_${Date.now()}.webm`));
+      const targetDir = path.join(baseDir, safeCat);
+      fs.mkdirSync(targetDir, { recursive: true });
+      const targetPath = path.join(targetDir, safeName);
+      const buf = Buffer.from(String(base64Data || ''), 'base64');
+      fs.writeFileSync(targetPath, buf);
+      return { ok: true, filePath: targetPath, category: safeCat, folderPath: baseDir };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Failed to save clip locally' };
+    }
+  });
+
+  ipcMain.handle('list-local-clips', async (_, { folderPath }) => {
+    try {
+      const baseDir = folderPath && String(folderPath).trim()
+        ? String(folderPath).trim()
+        : path.join(app.getPath('videos'), 'Protutech Clips');
+      if (!fs.existsSync(baseDir)) return { ok: true, folderPath: baseDir, clips: [] };
+      const clips = [];
+      const cats = fs.readdirSync(baseDir, { withFileTypes: true });
+      for (const ent of cats) {
+        if (!ent.isDirectory()) continue;
+        const catDir = path.join(baseDir, ent.name);
+        const files = fs.readdirSync(catDir, { withFileTypes: true });
+        for (const f of files) {
+          if (!f.isFile() || !/\.(webm|mp4|ogg)$/i.test(f.name)) continue;
+          const full = path.join(catDir, f.name);
+          const st = fs.statSync(full);
+          clips.push({
+            id: `local_${Buffer.from(full).toString('base64url').slice(0, 16)}`,
+            fileName: f.name,
+            category: ent.name,
+            filePath: full,
+            sizeBytes: st.size,
+            createdAt: st.mtimeMs,
+            fileUrl: `/api/clips/local-file?path=${encodeURIComponent(full)}`,
+          });
+        }
+      }
+      clips.sort((a, b) => b.createdAt - a.createdAt);
+      return { ok: true, folderPath: baseDir, clips: clips.slice(0, 100) };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Failed to list local clips', clips: [] };
+    }
+  });
 }
 
 function createTray() {
