@@ -37,6 +37,26 @@ for (const file of files) {
   }
 }
 
+// Also sync Android Play Store AAB & APK if built locally
+const androidAab = path.resolve(__dirname, '..', 'android', 'app', 'build', 'outputs', 'bundle', 'release', 'app-release.aab');
+const androidApk = path.resolve(__dirname, '..', 'android', 'app', 'build', 'outputs', 'apk', 'release', 'app-release.apk');
+for (const [srcFile, destName] of [
+  [androidAab, 'ProtutechChat-PlayStore.aab'],
+  [androidApk, 'ProtutechChat-Android.apk'],
+]) {
+  if (fs.existsSync(srcFile)) {
+    const destFile = path.join(downloadsDir, destName);
+    try {
+      fs.copyFileSync(srcFile, destFile);
+      const mb = (fs.statSync(destFile).size / (1024 * 1024)).toFixed(2);
+      console.log(`✅ Synced: ${destName} (${mb} MB) -> ${destFile}`);
+      syncedCount++;
+    } catch (err) {
+      console.error(`❌ Failed to sync ${destName}:`, err.message);
+    }
+  }
+}
+
 // Write version manifest into downloads directory for client auto-updater & website
 const packageJson = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'package.json'), 'utf8'));
 const versionManifest = {
@@ -48,6 +68,8 @@ const versionManifest = {
     storeAppx: '/downloads/ProtutechChat-Store.appx',
     linuxAppImage: '/downloads/ProtutechChat.AppImage',
     linuxDeb: '/downloads/ProtutechChat.deb',
+    androidPlayStoreAab: '/downloads/ProtutechChat-PlayStore.aab',
+    androidApk: '/downloads/ProtutechChat-Android.apk',
   },
   microsoftStoreUrl: 'https://apps.microsoft.com/detail/ProtutechChat',
 };

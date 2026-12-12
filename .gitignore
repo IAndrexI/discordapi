@@ -18,3 +18,13 @@ client/ios/App/Pods/
 *.env
 .env*
 *secret*
+*.jks
+*.keystore
+keystore.properties
+client/android/local.properties
+downloads/*.aab
+downloads/*.apk
+downloads/*.ipa
+downloads/*.dmg
+downloads/*.pkg
+downloads/*.zip

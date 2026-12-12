@@ -1,4 +1,4 @@
-name: Build Mobile Apps (Google Play Store & Apple App Store)
+name: Build Mobile & Store Apps (Play Store, Apple App Store, macOS & Linux)
 
 on:
   workflow_dispatch:
@@ -49,7 +49,66 @@ jobs:
           npm ci --no-audit --no-fund
           npm run build
           npx cap sync ios
-      - name: Build iOS App Store Archive (unsigned CI)
+      - name: Build iOS App Store Archive & Unsigned IPA
         working-directory: client/ios/App
         run: |
-          xcodebuild -workspace App.xcworkspace -scheme App -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO build
+          mkdir -p build
+          xcodebuild archive \
+            -project App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath "$PWD/build/ProtutechChat.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO
+          cd build
+          zip -r ProtutechChat-iOS.xcarchive.zip ProtutechChat.xcarchive
+          mkdir -p Payload
+          cp -R ProtutechChat.xcarchive/Products/Applications/App.app Payload/
+          zip -r ProtutechChat-iOS-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: protutech-ios-appstore
+          path: |
+            client/ios/App/build/ProtutechChat-iOS.xcarchive.zip
+            client/ios/App/build/ProtutechChat-iOS-unsigned.ipa
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build macOS DMG & ZIP
+        working-directory: client
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          npx electron-builder --mac dmg zip --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: protutech-macos-desktop
+          path: |
+            client/dist-electron/*.dmg
+            client/dist-electron/*.zip
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build Linux AppImage, DEB & Tarball
+        working-directory: client
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          npx electron-builder --linux AppImage deb tar.gz --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: protutech-linux-desktop
+          path: |
+            client/dist-electron/*.AppImage
+            client/dist-electron/*.deb
+            client/dist-electron/*.tar.gz

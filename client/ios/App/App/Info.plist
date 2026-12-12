@@ -48,5 +48,15 @@
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>ProtutechChat uses your microphone for low-latency voice calls and voice chat.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>ProtutechChat uses your camera for video calls and camera previews.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>ProtutechChat accesses your photo library to share images, GIFs, and profile avatars.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>ProtutechChat discovers and connects to local voice and self-hosted chat servers.</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 </dict>
 </plist>

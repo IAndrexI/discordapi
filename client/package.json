@@ -78,6 +78,14 @@
     },
     "deb": {
       "artifactName": "ProtutechChat.deb"
+    },
+    "mac": {
+      "icon": "electron/icon.png",
+      "category": "public.app-category.social-networking",
+      "target": [
+        "dmg",
+        "zip"
+      ]
     }
   },
   "dependencies": {
