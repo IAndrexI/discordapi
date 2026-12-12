@@ -1,6 +1,7 @@
 import React from 'react';
 import { PhoneCall } from 'lucide-react';
 import type { MatrixUser } from '../types';
+import { DiscordGuildTagBadge } from './DiscordMessageFormat';
 
 export interface MemberListProps {
   members: MatrixUser[];
@@ -64,7 +65,7 @@ const MemberItem: React.FC<{ user: MatrixUser; isOffline?: boolean; onSelect?: (
   onSelect,
   onRing,
 }) => {
-  const isBot = user.userId.includes('bot') || user.userId.includes('discordbot');
+  const isBot = Boolean(user.isBot) || user.userId.includes('bot') || user.userId.includes('discordbot');
 
   return (
     <button
@@ -106,6 +107,7 @@ const MemberItem: React.FC<{ user: MatrixUser; isOffline?: boolean; onSelect?: (
       <div className="flex flex-col min-w-0 flex-1">
         <div className="flex items-center gap-1.5 min-w-0">
           <span
+            style={!isOffline && user.roleColor ? { color: user.roleColor } : undefined}
             className={`text-sm font-medium truncate ${
               isOffline
                 ? 'text-[var(--text-muted)]'
@@ -114,6 +116,7 @@ const MemberItem: React.FC<{ user: MatrixUser; isOffline?: boolean; onSelect?: (
           >
             {user.displayName}
           </span>
+          <DiscordGuildTagBadge guildTag={user.guildTag} compact />
           {isBot && (
             <span className="bg-[var(--discord-blurple)] text-white text-[10px] font-semibold px-1 py-0.2 rounded-[3px] uppercase leading-tight flex-shrink-0">
               APP

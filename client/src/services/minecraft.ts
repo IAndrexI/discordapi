@@ -137,12 +137,19 @@ class MinecraftService {
 
     let responseMsg = '';
 
-    // Try executing through backend bridge if proxy is reachable
+    const srv = this.servers.find(s => s.id === serverId);
+    // Try executing through real backend RCON bridge
     try {
       const res = await fetch('/api/minecraft/rcon', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ server_id: serverId, command: cleanCmd }),
+        body: JSON.stringify({
+          server_id: serverId,
+          host: srv?.host,
+          rconPort: srv?.rconPort || 25575,
+          rconPassword: srv?.rconPassword || '',
+          command: cleanCmd,
+        }),
       });
       if (res.ok) {
         const data = await res.json();
@@ -164,6 +171,62 @@ class MinecraftService {
     this.logs.set(serverId, logList);
     this.notify();
     return responseMsg;
+  }
+
+  public async pingServer(serverId: string): Promise<void> {
+    const srv = this.servers.find(s => s.id === serverId);
+    if (!srv) return;
+    try {
+      const res = await fetch('/api/minecraft/ping', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ host: srv.host, gamePort: srv.gamePort || 25565 }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const prevPlayers = new Set(srv.players || []);
+        const nextPlayers: string[] = Array.isArray(data.players) ? data.players : [];
+        srv.status = data.online ? 'online' : 'offline';
+        if (typeof data.playerCount === 'number') srv.playerCount = data.playerCount;
+        if (typeof data.maxPlayers === 'number') srv.maxPlayers = data.maxPlayers;
+        if (data.version) srv.version = data.version;
+        if (data.motd) srv.motd = data.motd;
+        if (data.latencyMs) srv.latencyMs = data.latencyMs;
+        srv.players = nextPlayers;
+
+        const logList = this.logs.get(serverId) || [];
+        for (const p of nextPlayers) {
+          if (!prevPlayers.has(p)) {
+            logList.push({
+              id: `join_${Date.now()}_${p}`,
+              timestamp: Date.now(),
+              level: 'info',
+              message: `🟢 ${p} joined the Minecraft server`,
+            });
+          }
+        }
+        for (const p of prevPlayers) {
+          if (!nextPlayers.includes(p)) {
+            logList.push({
+              id: `leave_${Date.now()}_${p}`,
+              timestamp: Date.now(),
+              level: 'warn',
+              message: `🔴 ${p} left the Minecraft server`,
+            });
+          }
+        }
+        this.logs.set(serverId, logList.slice(-200));
+        this.saveState();
+      }
+    } catch {
+      // Ignore ping errors
+    }
+  }
+
+  public async sendInGameChat(serverId: string, sender: string, message: string): Promise<void> {
+    const srv = this.servers.find(s => s.id === serverId);
+    if (!srv || !message.trim()) return;
+    await this.executeCommand(serverId, `say [Protutech] ${sender}: ${message.trim()}`);
   }
 
   private simulateResponse(cmd: string): string {

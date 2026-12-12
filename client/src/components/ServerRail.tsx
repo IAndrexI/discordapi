@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Plus, Compass, Folder, FolderOpen, FolderPlus, Trash2, Edit3, Palette } from 'lucide-react';
+import { Plus, Compass, Folder, FolderOpen, FolderPlus, Trash2, Edit3, Palette, Pin, PinOff, LayoutGrid } from 'lucide-react';
 import type { DiscordGuild, EngineMode } from '../types';
 import { appIconService, DEFAULT_APP_ICON_FALLBACK } from '../services/appIcon';
 
@@ -26,7 +26,28 @@ interface ServerFolder {
 }
 
 const FOLDERS_STORAGE_KEY = 'protutech_server_folders_v1';
+const PINNED_SERVERS_KEY = 'protutech_pinned_servers_v1';
+const MAX_PINNED_SERVERS = 20;
 const FOLDER_COLORS = ['#5865F2', '#06b6d4', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6'];
+
+function loadPinnedServers(): string[] | null {
+  try {
+    const raw = localStorage.getItem(PINNED_SERVERS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.slice(0, MAX_PINNED_SERVERS) : null;
+  } catch {
+    return null;
+  }
+}
+
+function savePinnedServers(ids: string[]): void {
+  try {
+    localStorage.setItem(PINNED_SERVERS_KEY, JSON.stringify(ids.slice(0, MAX_PINNED_SERVERS)));
+  } catch {
+    // Ignore
+  }
+}
 
 function loadFolders(): ServerFolder[] {
   try {
@@ -87,6 +108,8 @@ export const ServerRail: React.FC<ServerRailProps> = ({
   const [dropTargetId, setDropTargetId] = useState<string | null>(null);
   const [showBridgeDrawer, setShowBridgeDrawer] = useState(false);
   const [bridgeSearch, setBridgeSearch] = useState('');
+  const [pinnedIds, setPinnedIds] = useState<string[] | null>(() => loadPinnedServers());
+  const [pinLimitNotice, setPinLimitNotice] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
@@ -128,6 +151,44 @@ export const ServerRail: React.FC<ServerRailProps> = ({
   const guildById = new Map(visibleGuilds.map(g => [g.id, g]));
   const folderedGuildIds = new Set(folders.flatMap(f => f.guildIds));
   const standaloneGuilds = visibleGuilds.filter(g => !folderedGuildIds.has(g.id));
+
+  // Auto-initialize pinned servers (up to 10 by default, prioritizing Polar Ice Caps & live streams)
+  const effectivePinnedIds = React.useMemo(() => {
+    if (pinnedIds !== null) return pinnedIds;
+    const bridged = visibleGuilds.filter(isDiscordBridgedGuild);
+    const priority = bridged.filter(
+      g =>
+        /polar\s*ice/i.test(g.name) ||
+        g.channels.some(c => c.activeCall?.participants?.some(p => p.selfStream))
+    );
+    const others = bridged.filter(g => !priority.some(p => p.id === g.id));
+    return [...priority, ...others].slice(0, 10).map(g => g.id);
+  }, [pinnedIds, visibleGuilds]);
+
+  const togglePinServer = (guildId: string) => {
+    const current = effectivePinnedIds;
+    if (current.includes(guildId)) {
+      const next = current.filter(id => id !== guildId);
+      setPinnedIds(next);
+      savePinnedServers(next);
+      setPinLimitNotice(null);
+    } else {
+      if (current.length >= MAX_PINNED_SERVERS) {
+        setPinLimitNotice(`Max ${MAX_PINNED_SERVERS} pinned servers reached. Unpin one first.`);
+        setTimeout(() => setPinLimitNotice(null), 3000);
+        return;
+      }
+      const next = [...current, guildId];
+      setPinnedIds(next);
+      savePinnedServers(next);
+      setPinLimitNotice(null);
+      void fetch('/api/discord/subscribe-guild', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ guildId }),
+      }).catch(() => {});
+    }
+  };
 
   const createFolderWithGuilds = (guildIds: string[], defaultName = 'Server Folder') => {
     const unique = [...new Set(guildIds)];
@@ -203,6 +264,8 @@ export const ServerRail: React.FC<ServerRailProps> = ({
     const isActive = activeGuildId === guild.id;
     const initials = getServerInitials(guild);
     const isDropTarget = dropTargetId === guild.id && draggedGuildId !== guild.id;
+    const hasLiveStream = guild.channels.some(c => c.activeCall?.participants?.some(p => p.selfStream));
+    const hasActiveVoice = !hasLiveStream && guild.channels.some(c => (c.activeCall?.participants?.length || 0) > 0);
 
     return (
       <div
@@ -278,6 +341,14 @@ export const ServerRail: React.FC<ServerRailProps> = ({
             <span>{initials || 'S'}</span>
           )}
         </button>
+        {(hasLiveStream || hasActiveVoice) && (
+          <span
+            title={hasLiveStream ? 'Live Screen Share Active' : 'Voice Call Active'}
+            className={`absolute -bottom-0.5 right-1.5 w-3 h-3 rounded-full ring-2 ring-[var(--bg-servers)] ${
+              hasLiveStream ? 'bg-rose-500 animate-pulse' : 'bg-emerald-500'
+            }`}
+          />
+        )}
       </div>
     );
   };
@@ -330,41 +401,34 @@ export const ServerRail: React.FC<ServerRailProps> = ({
       {/* Divider */}
       <div className="w-8 h-[2px] bg-[var(--border-subtle)] rounded-full mb-2 flex-shrink-0" />
 
-      {/* Server Icons & Folders List (Separated: Built-in Protutech vs Discord Bridge 1:1) */}
+      {/* Server Icons & Folders List (Clean: Built-in + Pinned up to 20 + All Servers Drawer) */}
       <div className="w-full flex flex-col items-center gap-2">
         {(() => {
           const builtInGuilds = standaloneGuilds.filter(g => !isDiscordBridgedGuild(g));
-          const bridgedGuilds = standaloneGuilds.filter(g => isDiscordBridgedGuild(g));
+          const allBridged = standaloneGuilds.filter(isDiscordBridgedGuild);
+          const pinnedSet = new Set(effectivePinnedIds);
+          const pinnedBridged = allBridged.filter(g => pinnedSet.has(g.id) || g.id === activeGuildId);
           return (
             <>
-              {builtInGuilds.length > 0 && (
-                <>
-                  <div
-                    title="Built-in Protutech Servers"
-                    className="text-[8px] font-extrabold uppercase tracking-wider text-cyan-400/90 px-1.5 py-0.5 rounded bg-cyan-500/10 border border-cyan-500/25 select-none"
-                  >
-                    Built-In
-                  </div>
-                  {builtInGuilds.map(guild => renderGuildButton(guild))}
-                </>
-              )}
-              {bridgedGuilds.length > 0 && (
+              {builtInGuilds.map(guild => renderGuildButton(guild))}
+              {allBridged.length > 0 && (
                 <>
                   {builtInGuilds.length > 0 && (
                     <div className="w-8 h-[2px] bg-[var(--border-subtle)] rounded-full my-0.5 flex-shrink-0" />
                   )}
+                  {pinnedBridged.map(guild => renderGuildButton(guild))}
                   <button
                     type="button"
                     onClick={() => {
                       setBridgeSearch('');
                       setShowBridgeDrawer(v => !v);
                     }}
-                    title={`Click to browse & search all ${bridgedGuilds.length} Discord servers`}
-                    className="text-[8px] font-extrabold uppercase tracking-wider text-[#9aa4ff] px-1.5 py-0.5 rounded bg-[#5865F2]/15 hover:bg-[#5865F2] hover:text-white border border-[#5865F2]/35 select-none text-center leading-tight cursor-pointer transition-colors"
+                    title={`Browse & Pin Discord Servers (${effectivePinnedIds.length}/${MAX_PINNED_SERVERS} pinned • ${allBridged.length} total)`}
+                    className="w-11 h-11 rounded-[22px] hover:rounded-[14px] bg-[var(--bg-card)] hover:bg-[#5865f2] text-[var(--text-normal)] hover:text-white flex flex-col items-center justify-center transition-all duration-200 cursor-pointer flex-shrink-0"
                   >
-                    Bridge ({bridgedGuilds.length})
+                    <LayoutGrid className="w-4 h-4" />
+                    <span className="text-[9px] font-bold leading-none mt-0.5">{allBridged.length}</span>
                   </button>
-                  {bridgedGuilds.map(guild => renderGuildButton(guild))}
                 </>
               )}
             </>
@@ -527,8 +591,14 @@ export const ServerRail: React.FC<ServerRailProps> = ({
               onClick={e => e.stopPropagation()}
             >
               <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
-                <div className="text-sm font-bold text-[var(--text-header)]">
-                  All Discord Servers ({guilds.filter(isDiscordBridgedGuild).length})
+                <div>
+                  <div className="text-sm font-bold text-[var(--text-header)]">
+                    All Discord Servers ({guilds.filter(isDiscordBridgedGuild).length})
+                  </div>
+                  <div className="text-[11px] text-[var(--text-muted)]">
+                    Pinned to Sidebar: {effectivePinnedIds.length}/{MAX_PINNED_SERVERS}
+                    {pinLimitNotice && <span className="ml-2 text-amber-400 font-semibold">{pinLimitNotice}</span>}
+                  </div>
                 </div>
                 <div className="flex items-center gap-2">
                   {onResyncAllServers && (
@@ -564,35 +634,62 @@ export const ServerRail: React.FC<ServerRailProps> = ({
                 {guilds
                   .filter(isDiscordBridgedGuild)
                   .filter(g => !bridgeSearch.trim() || g.name.toLowerCase().includes(bridgeSearch.trim().toLowerCase()))
-                  .map(g => (
-                    <button
-                      key={g.id}
-                      type="button"
-                      onClick={() => {
-                        onSelectGuild(g.id);
-                        setShowBridgeDrawer(false);
-                      }}
-                      className={`flex items-center gap-2.5 p-2 rounded-lg border text-left transition-colors cursor-pointer ${
-                        activeGuildId === g.id
-                          ? 'bg-[var(--discord-blurple)]/20 border-[var(--discord-blurple)] text-white'
-                          : 'bg-[var(--bg-userpanel)] border-[var(--border-subtle)] hover:bg-[var(--bg-item-hover)] text-[var(--text-normal)]'
-                      }`}
-                    >
-                      {g.iconUrl ? (
-                        <img src={g.iconUrl} alt={g.name} className="w-8 h-8 rounded-full object-cover flex-shrink-0" />
-                      ) : (
-                        <div className="w-8 h-8 rounded-full bg-[var(--discord-blurple)] text-white text-xs font-bold flex items-center justify-center flex-shrink-0">
-                          {getServerInitials(g)}
-                        </div>
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs font-semibold truncate">{g.name}</div>
-                        <div className="text-[10px] text-[var(--text-muted)]">
-                          {g.channels.length} channels
-                        </div>
+                  .map(g => {
+                    const isPinned = effectivePinnedIds.includes(g.id);
+                    const hasStream = g.channels.some(c => c.activeCall?.participants?.some(p => p.selfStream));
+                    return (
+                      <div
+                        key={g.id}
+                        className={`flex items-center gap-2 p-2 rounded-lg border transition-colors ${
+                          activeGuildId === g.id
+                            ? 'bg-[var(--discord-blurple)]/20 border-[var(--discord-blurple)] text-white'
+                            : 'bg-[var(--bg-userpanel)] border-[var(--border-subtle)] hover:bg-[var(--bg-item-hover)] text-[var(--text-normal)]'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSelectGuild(g.id);
+                            setShowBridgeDrawer(false);
+                          }}
+                          className="flex items-center gap-2.5 flex-1 min-w-0 text-left cursor-pointer"
+                        >
+                          {g.iconUrl ? (
+                            <img src={g.iconUrl} alt={g.name} className="w-8 h-8 rounded-full object-cover flex-shrink-0" />
+                          ) : (
+                            <div className="w-8 h-8 rounded-full bg-[var(--discord-blurple)] text-white text-xs font-bold flex items-center justify-center flex-shrink-0">
+                              {getServerInitials(g)}
+                            </div>
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-semibold truncate flex items-center gap-1.5">
+                              <span className="truncate">{g.name}</span>
+                              {hasStream && (
+                                <span className="px-1 py-0.2 rounded bg-rose-500/20 text-rose-400 text-[9px] font-bold uppercase flex-shrink-0">
+                                  LIVE
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10px] text-[var(--text-muted)]">
+                              {g.channels.length} channels
+                            </div>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => togglePinServer(g.id)}
+                          title={isPinned ? 'Unpin from sidebar' : 'Pin to sidebar (max 20)'}
+                          className={`p-1.5 rounded-md transition-colors cursor-pointer flex-shrink-0 ${
+                            isPinned
+                              ? 'bg-[#5865f2] text-white hover:bg-[#4752c4]'
+                              : 'bg-white/[0.06] text-[var(--text-muted)] hover:text-white hover:bg-white/[0.12]'
+                          }`}
+                        >
+                          {isPinned ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
+                        </button>
                       </div>
-                    </button>
-                  ))}
+                    );
+                  })}
               </div>
             </div>
           </div>,
@@ -612,6 +709,28 @@ export const ServerRail: React.FC<ServerRailProps> = ({
           >
             {contextMenu.kind === 'guild' ? (
               <>
+                {isDiscordBridgedGuild(guildById.get(contextMenu.id) || { id: '', name: '', channels: [] }) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      togglePinServer(contextMenu.id);
+                      setContextMenu(null);
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-lg hover:bg-[var(--discord-blurple)] flex items-center gap-2 text-left cursor-pointer"
+                  >
+                    {effectivePinnedIds.includes(contextMenu.id) ? (
+                      <>
+                        <PinOff className="w-3.5 h-3.5" />
+                        <span>Unpin from Sidebar</span>
+                      </>
+                    ) : (
+                      <>
+                        <Pin className="w-3.5 h-3.5" />
+                        <span>Pin to Sidebar ({effectivePinnedIds.length}/{MAX_PINNED_SERVERS})</span>
+                      </>
+                    )}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {

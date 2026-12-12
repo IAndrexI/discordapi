@@ -45,6 +45,14 @@ import type { MatrixMessage, MatrixRoom } from '../types';
 import { EmojiPicker } from './EmojiPicker';
 import { LinkPreviewCard, extractUrlsFromText } from './LinkPreviewCard';
 import {
+  DiscordRichText,
+  DiscordEmbedCard,
+  DiscordComponentRows,
+  DiscordGuildTagBadge,
+  DiscordInteractionHeader,
+  formatDiscordTimestamp,
+} from './DiscordMessageFormat';
+import {
   DiscordStreamPreviewCard,
   DiscordStreamViewerModal,
   type DiscordStreamTarget,
@@ -221,14 +229,15 @@ const MessageRow = React.memo<MessageRowProps>(
 
     const renderSourceBadges = (compact = false) => (
       <>
-        {msg.source === 'discord' && (
+        {msg.isBot && (
           <span
-            className={`px-1 py-0.2 rounded-[3px] text-[10px] font-semibold uppercase tracking-wide bg-[var(--discord-blurple)] text-white leading-tight ${
+            className={`px-1 py-[1px] rounded-[3px] text-[10px] font-semibold uppercase tracking-wide bg-[#5865f2] text-white leading-tight inline-flex items-center gap-0.5 ${
               compact ? 'mr-1' : ''
             }`}
-            title="External Bridge"
+            title={msg.isVerifiedBot ? 'Verified App / Bot' : 'App / Bot'}
           >
-            Bridge
+            {msg.isVerifiedBot && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+            <span>APP</span>
           </span>
         )}
         {isMinecraftBridge && (
@@ -389,54 +398,10 @@ const MessageRow = React.memo<MessageRowProps>(
         );
       }
 
-      const renderRichBody = (rawText: string) => {
-        if (!rawText) return rawText;
-        const tokenRegex = /(<a?:[a-zA-Z0-9_]+:\d+>|https?:\/\/[^\s<>"{}|\\^`[\]]+)/g;
-        if (!tokenRegex.test(rawText)) return rawText;
-        const parts = rawText.split(/(<a?:[a-zA-Z0-9_]+:\d+>|https?:\/\/[^\s<>"{}|\\^`[\]]+)/g);
-        return parts.map((part, idx) => {
-          const m = part.match(/^<(a?):([a-zA-Z0-9_]+):(\d+)>$/);
-          if (m) {
-            const animated = m[1] === 'a';
-            const name = m[2];
-            const id = m[3];
-            const url = `https://cdn.discordapp.com/emojis/${id}.${animated ? 'gif' : 'webp'}?size=48`;
-            return (
-              <img
-                key={`${id}_${idx}`}
-                src={url}
-                alt={`:${name}:`}
-                title={`:${name}:`}
-                className="inline-block w-5 h-5 align-text-bottom mx-0.5 object-contain"
-              />
-            );
-          }
-          if (/^https?:\/\//i.test(part)) {
-            const cleanUrl = part.replace(/[.,!?;:)\]]+$/, '');
-            const trailing = part.slice(cleanUrl.length);
-            return (
-              <React.Fragment key={`url_${idx}`}>
-                <a
-                  href={cleanUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={(e) => e.stopPropagation()}
-                  className="text-[#00a8fc] hover:underline break-all"
-                >
-                  {cleanUrl}
-                </a>
-                {trailing}
-              </React.Fragment>
-            );
-          }
-          return <React.Fragment key={`t_${idx}`}>{part}</React.Fragment>;
-        });
-      };
-
       if (isCompactMode) {
         return (
-          <span className="text-[var(--text-normal)] text-[14px] leading-[1.375rem] break-words select-text whitespace-pre-wrap">
-            {renderRichBody(msg.body)}
+          <span className="text-[var(--text-normal)] text-[14px] leading-[1.375rem] break-words select-text">
+            {msg.body && <DiscordRichText text={msg.body} className="inline" />}
             {msg.isEdited && (
               <span className="ml-1.5 text-[10px] text-[var(--text-muted)]">(edited)</span>
             )}
@@ -451,8 +416,8 @@ const MessageRow = React.memo<MessageRowProps>(
       }
 
       return (
-        <div className="text-[var(--text-normal)] text-[15px] leading-[1.375rem] break-words select-text whitespace-pre-wrap">
-          {renderRichBody(msg.body)}
+        <div className="text-[var(--text-normal)] text-[15px] leading-[1.375rem] break-words select-text">
+          {msg.body && <DiscordRichText text={msg.body} />}
           {isSameSender && !msg.replyTo && msg.isEdited && (
             <span className="ml-1.5 text-[10px] text-[var(--text-muted)]">(edited)</span>
           )}
@@ -608,6 +573,18 @@ const MessageRow = React.memo<MessageRowProps>(
               {msg.body || 'Download Attachment'}
             </a>
           </div>
+        )}
+
+        {Array.isArray(msg.embeds) &&
+          msg.embeds.map((emb, idx) => <DiscordEmbedCard key={`emb_${idx}`} embed={emb} />)}
+
+        {Array.isArray(msg.components) && msg.components.length > 0 && (
+          <DiscordComponentRows
+            rows={msg.components}
+            channelId={msg.discordChannelId || roomId}
+            guildId={msg.discordGuildId}
+            messageId={msg.id}
+          />
         )}
 
         {extractUrlsFromText(msg.body || '')
@@ -825,6 +802,8 @@ const MessageRow = React.memo<MessageRowProps>(
 
         {/* Main Message Body */}
         <div className="flex-1 min-w-0">
+          {msg.interaction && <DiscordInteractionHeader interaction={msg.interaction} />}
+
           {msg.replyTo && (
             <div className="flex items-center gap-1.5 text-xs text-[var(--text-muted)] mb-1">
               <CornerUpRight className="w-3.5 h-3.5 text-[var(--text-muted)] flex-shrink-0" />
@@ -835,14 +814,18 @@ const MessageRow = React.memo<MessageRowProps>(
             </div>
           )}
 
-          {(!isSameSender || msg.replyTo) && (
+          {(!isSameSender || msg.replyTo || msg.interaction) && (
             <div className="flex items-baseline gap-2 mb-0.5 flex-wrap">
-              <span className="font-medium text-[var(--text-header)] text-[15px] hover:underline cursor-pointer">
+              <span
+                style={msg.senderRoleColor ? { color: msg.senderRoleColor } : undefined}
+                className="font-medium text-[var(--text-header)] text-[15px] hover:underline cursor-pointer"
+              >
                 {msg.senderName}
               </span>
+              <DiscordGuildTagBadge guildTag={msg.senderGuildTag} />
               {renderSourceBadges(false)}
               <span className="text-[11px] text-[var(--text-muted)] font-normal tabular-nums">
-                {formatTimestamp(msg.timestamp)}
+                {formatDiscordTimestamp(msg.timestamp)}
               </span>
               {msg.isEdited && (
                 <span className="text-[10px] text-[var(--text-muted)]">(edited)</span>

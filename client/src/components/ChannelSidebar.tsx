@@ -25,6 +25,8 @@ import {
   Lock,
   Key,
   BellOff,
+  Calendar,
+  MonitorPlay,
 } from 'lucide-react';
 import type { MatrixRoom, DiscordGuild, MatrixUser, VoiceParticipant } from '../types';
 import { voiceProxy } from '../services/voiceProxy';
@@ -80,6 +82,7 @@ export interface ChannelSidebarProps {
   onOpenServerSettings?: (guild: DiscordGuild) => void;
   onOpenDiscordConnect?: () => void;
   onOpenRingModal?: () => void;
+  onOpenServerEvents?: () => void;
 }
 
 const VOICE_LOUNGE_ROOM: MatrixRoom = {
@@ -109,6 +112,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
   onOpenServerSettings,
   onOpenDiscordConnect,
   onOpenRingModal,
+  onOpenServerEvents,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [dmScope, setDmScope] = useState<'all' | 'discord' | 'builtin'>('all');
@@ -786,6 +790,62 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
         ) : (
           // GUILD CHANNELS VIEW
           <>
+            {/* Discord Server Events & Live Streams Banner */}
+            {onOpenServerEvents && (
+              <button
+                type="button"
+                onClick={onOpenServerEvents}
+                className="w-full flex items-center justify-between px-2 py-1.5 mb-2 rounded-md text-[13px] font-medium text-[var(--text-muted)] hover:text-[var(--text-header)] hover:bg-[var(--bg-item-hover)] transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2">
+                  <Calendar className="w-4 h-4 text-[var(--text-muted)]" />
+                  <span>Events</span>
+                </span>
+                <span className="text-[10px] px-1.5 py-0.2 rounded bg-[#5865f2]/20 text-[#9aa4ff] font-semibold">
+                  New
+                </span>
+              </button>
+            )}
+
+            {(() => {
+              const liveStreams = allVoiceChannels.flatMap(vc =>
+                (vc.activeCall?.participants || [])
+                  .filter(p => p.selfStream)
+                  .map(p => ({ vc, p }))
+              );
+              if (liveStreams.length === 0) return null;
+              return (
+                <div className="mb-3 p-2 rounded-lg bg-rose-500/10 border border-rose-500/30 space-y-1.5">
+                  <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-rose-400">
+                    <MonitorPlay className="w-3.5 h-3.5 animate-pulse" />
+                    <span>Live Streams ({liveStreams.length})</span>
+                  </div>
+                  {liveStreams.map(({ vc, p }) => (
+                    <button
+                      key={`${vc.id}_${p.userId}`}
+                      type="button"
+                      onClick={() =>
+                        setActiveStreamTarget({
+                          channelId: vc.discordChannelId || vc.id,
+                          guildId: vc.discordGuildId || activeGuild?.id,
+                          userId: p.userId,
+                          username: p.username,
+                          streamKey: p.streamKey,
+                          channelName: vc.name,
+                        })
+                      }
+                      className="w-full flex items-center justify-between gap-2 px-2 py-1 rounded bg-rose-500/15 hover:bg-rose-500/30 text-white text-xs cursor-pointer transition-colors"
+                    >
+                      <span className="truncate font-medium">{p.username}</span>
+                      <span className="px-1.5 py-0.2 rounded bg-rose-500 text-white text-[9px] font-bold uppercase flex-shrink-0">
+                        Watch
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              );
+            })()}
+
             {/* Text Channels Category */}
             <div>
               <div className="flex items-center justify-between px-1 mb-1">

@@ -1034,6 +1034,7 @@ export class MatrixClientService {
         pronouns?: string;
         createdAt?: number | null;
         badges: string[];
+        guildTag?: { tag: string; guildId?: string; badgeUrl?: string };
         connectedAccounts: Array<{ type: string; name: string; verified: boolean }>;
         mutualGuilds: Array<{ id: string; name: string; iconUrl?: string; nick?: string }>;
         mutualFriendsCount: number;
@@ -2607,6 +2608,8 @@ export class MatrixClientService {
             roomId?: string;
             eventId?: string;
             body?: string;
+            embeds?: MatrixMessage['embeds'];
+            components?: MatrixMessage['components'];
           };
           if (!payload.roomId || !payload.eventId || payload.body === undefined) return;
           const list = this.messagesCache.get(payload.roomId);
@@ -2614,6 +2617,8 @@ export class MatrixClientService {
             const target = list.find((m) => m.id === payload.eventId);
             if (target) {
               target.body = payload.body;
+              if (payload.embeds !== undefined) target.embeds = payload.embeds;
+              if (payload.components !== undefined) target.components = payload.components;
               target.isEdited = true;
               this.persistMessagesCache();
             }

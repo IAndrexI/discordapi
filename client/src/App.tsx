@@ -54,6 +54,10 @@ const TeamSpeakLayout = lazy(() => import('./components/TeamSpeakLayout').then(m
 const WebcamBackgroundModal = lazy(() => import('./components/WebcamBackgroundModal').then(m => ({ default: m.WebcamBackgroundModal })));
 const GameHubModal = lazy(() => import('./components/GameHubModal').then(m => ({ default: m.GameHubModal })));
 const FoodHubModal = lazy(() => import('./components/FoodHubModal').then(m => ({ default: m.FoodHubModal })));
+const SuggestionsModal = lazy(() => import('./components/SuggestionsModal').then(m => ({ default: m.SuggestionsModal })));
+const BotBuilderModal = lazy(() => import('./components/BotBuilderModal').then(m => ({ default: m.BotBuilderModal })));
+const ActivityTrackerModal = lazy(() => import('./components/ActivityTrackerModal').then(m => ({ default: m.ActivityTrackerModal })));
+const ServerEventsModal = lazy(() => import('./components/ServerEventsModal').then(m => ({ default: m.ServerEventsModal })));
 
 import { matrix } from './services/matrix';
 import { livekit } from './services/livekit';
@@ -65,6 +69,7 @@ import { vencord } from './services/vencord';
 import { scriptEngine } from './services/scriptEngine';
 import { zoomService } from './services/zoom';
 import { soundboardService } from './services/soundboard';
+import { activityTracker } from './services/activityTracker';
 import type {
   MatrixRoom,
   DiscordGuild,
@@ -1242,6 +1247,32 @@ export const App: React.FC = () => {
   const [dockedStreamTarget, setDockedStreamTarget] = useState<DiscordStreamTarget | null>(null);
   const [isGameHubOpen, setIsGameHubOpen] = useState(false);
   const [isFoodHubOpen, setIsFoodHubOpen] = useState(false);
+  const [isSuggestionsOpen, setIsSuggestionsOpen] = useState(false);
+  const [isBotBuilderOpen, setIsBotBuilderOpen] = useState(false);
+  const [isActivityTrackerOpen, setIsActivityTrackerOpen] = useState(false);
+  const [isServerEventsOpen, setIsServerEventsOpen] = useState(false);
+
+  useEffect(() => {
+    if (activeGuildId && activeGuildId.startsWith('dc_guild_')) {
+      void fetch('/api/discord/subscribe-guild', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ guildId: activeGuildId }),
+      }).catch(() => {});
+    }
+  }, [activeGuildId]);
+
+  useEffect(() => {
+    const iv = window.setInterval(() => {
+      activityTracker.tick({
+        inCall: Boolean(activeVoiceRoom),
+        isStreaming: voiceParticipants.some(p => p.hasScreenShare),
+        inGame: Boolean(activeActivity),
+        seconds: 5,
+      });
+    }, 5000);
+    return () => window.clearInterval(iv);
+  }, [activeVoiceRoom, activeActivity]);
   const [mobileView, setMobileView] = useState<'nav' | 'chat' | 'members'>('chat');
   const [activeGuildMembers, setActiveGuildMembers] = useState<MatrixUser[]>([]);
 
@@ -1726,6 +1757,10 @@ export const App: React.FC = () => {
         onOpenMusicApps={() => setIsMusicAppsOpen(true)}
         onOpenGameHub={() => setIsGameHubOpen(true)}
         onOpenFoodHub={() => setIsFoodHubOpen(true)}
+        onOpenSuggestions={() => setIsSuggestionsOpen(true)}
+        onOpenBotBuilder={() => setIsBotBuilderOpen(true)}
+        onOpenActivityTracker={() => setIsActivityTrackerOpen(true)}
+        onOpenServerEvents={() => setIsServerEventsOpen(true)}
         onOpenDiscordConnect={() => setIsDiscordConnectOpen(true)}
       />
 
@@ -1861,6 +1896,7 @@ export const App: React.FC = () => {
                 onOpenServerSettings={g => setEditingGuild(g)}
                 onOpenDiscordConnect={() => setIsDiscordConnectOpen(true)}
                 onOpenRingModal={activeGuild ? () => setIsRingModalOpen(true) : undefined}
+                onOpenServerEvents={() => setIsServerEventsOpen(true)}
               />
             </div>
 
@@ -2357,6 +2393,33 @@ export const App: React.FC = () => {
       <FoodHubModal
         isOpen={isFoodHubOpen}
         onClose={() => setIsFoodHubOpen(false)}
+        onShareToChat={(text) => {
+          if (currentRoom?.id) void handleSendMessage(text);
+        }}
+      />
+      <SuggestionsModal
+        isOpen={isSuggestionsOpen}
+        onClose={() => setIsSuggestionsOpen(false)}
+        currentUserName={effectiveDisplayName}
+      />
+      <BotBuilderModal
+        isOpen={isBotBuilderOpen}
+        onClose={() => setIsBotBuilderOpen(false)}
+        activeRoomId={currentRoom?.id || null}
+      />
+      <ActivityTrackerModal
+        isOpen={isActivityTrackerOpen}
+        onClose={() => setIsActivityTrackerOpen(false)}
+        onShareToChat={(text) => {
+          if (currentRoom?.id) void handleSendMessage(text);
+        }}
+      />
+      <ServerEventsModal
+        isOpen={isServerEventsOpen}
+        onClose={() => setIsServerEventsOpen(false)}
+        guildId={activeGuild?.id || null}
+        guildName={activeGuild?.name || 'Protutech'}
+        currentUserName={effectiveDisplayName}
         onShareToChat={(text) => {
           if (currentRoom?.id) void handleSendMessage(text);
         }}

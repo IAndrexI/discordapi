@@ -19,6 +19,10 @@ import {
   Camera,
   Gamepad2,
   UtensilsCrossed,
+  Lightbulb,
+  Bot,
+  Award,
+  Calendar,
 } from 'lucide-react';
 import type { EngineMode } from '../types';
 import pkg from '../../package.json';
@@ -101,6 +105,10 @@ export interface TitleBarProps {
   onOpenGameHub?: () => void;
   onOpenFoodHub?: () => void;
   onOpenDiscordConnect?: () => void;
+  onOpenSuggestions?: () => void;
+  onOpenBotBuilder?: () => void;
+  onOpenActivityTracker?: () => void;
+  onOpenServerEvents?: () => void;
 }
 
 export const TitleBar: React.FC<TitleBarProps> = ({
@@ -128,6 +136,10 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   onOpenGameHub,
   onOpenFoodHub,
   onOpenDiscordConnect,
+  onOpenSuggestions,
+  onOpenBotBuilder,
+  onOpenActivityTracker,
+  onOpenServerEvents,
 }) => {
   const isDesktop = desktopBridge.isDesktopApp();
   const runtimeKind = desktopBridge.getRuntimeKind();
@@ -426,6 +438,58 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                 className="absolute right-0 top-[26px] w-56 bg-[var(--bg-popout)] text-[var(--text-normal)] border border-[var(--border-subtle)] rounded-lg shadow-2xl py-1.5 px-1.5 z-[9999] max-h-[calc(100vh/var(--app-zoom,1)-44px)] overflow-y-auto text-xs animate-fadeIn"
                 role="menu"
               >
+                {onOpenServerEvents && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => runMenuAction(onOpenServerEvents)}
+                    className="w-full flex items-center justify-between px-2.5 py-1.5 rounded hover:bg-[var(--discord-blurple)] hover:text-white transition-colors cursor-pointer text-left"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Calendar className="w-3.5 h-3.5 text-[#5865f2]" />
+                      <span>Server Events</span>
+                    </span>
+                  </button>
+                )}
+                {onOpenActivityTracker && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => runMenuAction(onOpenActivityTracker)}
+                    className="w-full flex items-center justify-between px-2.5 py-1.5 rounded hover:bg-[var(--discord-blurple)] hover:text-white transition-colors cursor-pointer text-left"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Award className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Activity &amp; Badges</span>
+                    </span>
+                  </button>
+                )}
+                {onOpenSuggestions && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => runMenuAction(onOpenSuggestions)}
+                    className="w-full flex items-center justify-between px-2.5 py-1.5 rounded hover:bg-[var(--discord-blurple)] hover:text-white transition-colors cursor-pointer text-left"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Lightbulb className="w-3.5 h-3.5 text-yellow-400" />
+                      <span>Suggestions Inbox</span>
+                    </span>
+                  </button>
+                )}
+                {onOpenBotBuilder && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => runMenuAction(onOpenBotBuilder)}
+                    className="w-full flex items-center justify-between px-2.5 py-1.5 rounded hover:bg-[var(--discord-blurple)] hover:text-white transition-colors cursor-pointer text-left"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Bot className="w-3.5 h-3.5 text-indigo-400" />
+                      <span>Custom Bots &amp; APIs</span>
+                    </span>
+                  </button>
+                )}
                 {onOpenDiscordConnect && (
                   <button
                     type="button"

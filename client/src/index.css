@@ -1,38 +1,38 @@
 @import "tailwindcss";
 
 :root {
-  --bg-frame: #080c16;
-  --bg-servers: #0a0f1d;
-  --bg-channels: #101626;
-  --bg-chat: #141c2f;
-  --bg-userpanel: #0d1322;
-  --bg-card: #121a2d;
-  --bg-message-input: #1b253d;
-  --bg-popout: #0c1221;
-  --bg-item-hover: rgba(56, 189, 248, 0.10);
-  --bg-item-active: rgba(0, 242, 254, 0.16);
-  --bg-message-hover: rgba(148, 163, 184, 0.05);
-  --border-subtle: rgba(148, 163, 184, 0.12);
-  --border-accent: rgba(0, 242, 254, 0.28);
+  --bg-frame: #1e1f22;
+  --bg-servers: #1e1f22;
+  --bg-channels: #2b2d31;
+  --bg-chat: #313338;
+  --bg-userpanel: #232428;
+  --bg-card: #2b2d31;
+  --bg-message-input: #383a40;
+  --bg-popout: #111214;
+  --bg-item-hover: rgba(78, 80, 88, 0.30);
+  --bg-item-active: rgba(78, 80, 88, 0.60);
+  --bg-message-hover: rgba(2, 2, 2, 0.06);
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --border-accent: rgba(88, 101, 242, 0.35);
 
-  --text-header: #f8fafc;
-  --text-normal: #e2e8f0;
-  --text-muted: #94a3b8;
-  --text-link: #38bdf8;
+  --text-header: #f2f3f5;
+  --text-normal: #dbdee1;
+  --text-muted: #949ba4;
+  --text-link: #00a8fc;
 
-  --accent-cyan: #00f2fe;
-  --accent-violet: #7f00ff;
-  --discord-blurple: #0284c7;
-  --discord-blurple-hover: #0369a1;
-  --status-online: #10b981;
-  --status-idle: #f59e0b;
-  --status-dnd: #ef4444;
-  --status-offline: #64748b;
+  --accent-cyan: #5865f2;
+  --accent-violet: #5865f2;
+  --discord-blurple: #5865f2;
+  --discord-blurple-hover: #4752c4;
+  --status-online: #23a55a;
+  --status-idle: #f0b232;
+  --status-dnd: #f23f43;
+  --status-offline: #80848e;
 
-  --voice-connected: #10b981;
-  --voice-rtc: #10b981;
+  --voice-connected: #23a55a;
+  --voice-rtc: #23a55a;
 
-  font-family: 'Inter', 'gg sans', 'Noto Sans', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  font-family: 'gg sans', 'Noto Sans', 'Helvetica Neue', Helvetica, Arial, sans-serif;
   color-scheme: dark;
 }
 

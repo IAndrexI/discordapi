@@ -12,6 +12,7 @@ import {
   Globe,
 } from 'lucide-react';
 import type { MatrixUser } from '../types';
+import { DiscordGuildTagBadge } from './DiscordMessageFormat';
 import {
   steamService,
   POPULAR_STEAM_GAMES,
@@ -59,6 +60,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     pronouns?: string;
     createdAt?: number | null;
     badges: string[];
+    guildTag?: { tag: string; guildId?: string; badgeUrl?: string };
     connectedAccounts: Array<{ type: string; name: string; verified: boolean }>;
     mutualGuilds: Array<{ id: string; name: string; iconUrl?: string; nick?: string }>;
     mutualFriendsCount: number;
@@ -316,6 +318,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center justify-end gap-1.5 pt-2">
+                <DiscordGuildTagBadge guildTag={matchedRemote?.guildTag || user.guildTag} />
                 {isDiscordBridged && (
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--discord-blurple)]/20 text-[var(--text-link)] border border-[var(--discord-blurple)]/40 flex items-center gap-1">
                     <Globe className="w-3 h-3" />

@@ -1,6 +1,7 @@
 'use strict';
 
 const http = require('node:http');
+const net = require('node:net');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -2181,6 +2182,18 @@ function createRequestHandler(dataDir) {
             })
           : [];
         const liveP = discordBridge.getFriendPresence?.(targetId);
+        const pg = u.primary_guild || u.clan;
+        const guildTag =
+          pg && pg.tag && pg.identity_enabled !== false
+            ? {
+                tag: String(pg.tag).slice(0, 8),
+                guildId: pg.identity_guild_id ? String(pg.identity_guild_id) : undefined,
+                badgeUrl:
+                  pg.identity_guild_id && pg.badge
+                    ? `/api/discord/media?url=${encodeURIComponent(`https://cdn.discordapp.com/clan-badges/${pg.identity_guild_id}/${pg.badge}.png?size=32`)}`
+                    : undefined,
+              }
+            : undefined;
         sendJson(res, 200, {
           ok: true,
           profile: {
@@ -2194,6 +2207,7 @@ function createRequestHandler(dataDir) {
             pronouns: up.pronouns || '',
             createdAt,
             badges,
+            guildTag,
             connectedAccounts,
             mutualGuilds,
             mutualFriendsCount: typeof d.mutual_friends_count === 'number' ? d.mutual_friends_count : 0,
@@ -2459,6 +2473,9 @@ function createRequestHandler(dataDir) {
       if (method === 'GET') {
         const limit = Math.max(1, Math.min(300, Number(parsedUrl.searchParams.get('limit') || 100)));
         if (targetRoom?.discordChannelId && activeDcToken) {
+          if (targetRoom.discordGuildId && typeof discordBridge.subscribeGuildForLiveEvents === 'function') {
+            discordBridge.subscribeGuildForLiveEvents(targetRoom.discordGuildId, targetRoom.discordChannelId);
+          }
           const remote = await discordBridge.api(
             `/channels/${encodeURIComponent(targetRoom.discordChannelId)}/messages?limit=${Math.min(100, limit)}`,
             { token: activeDcToken }
@@ -2467,7 +2484,7 @@ function createRequestHandler(dataDir) {
             const normalized = remote.data
               .slice()
               .reverse()
-              .map((m) => discordBridge.normalizeDiscordMessage(m, roomId));
+              .map((m) => discordBridge.normalizeDiscordMessage(m, roomId, targetRoom?.discordGuildId));
             db.messages[roomId] = normalized;
             if (normalized.length > 0 && targetRoom) {
               const newestTs = normalized[normalized.length - 1]?.timestamp || 0;
@@ -2498,7 +2515,7 @@ function createRequestHandler(dataDir) {
             { method: 'POST', token: activeDcToken, body: payload }
           );
           if (remote.ok && remote.data) {
-            const normalized = discordBridge.normalizeDiscordMessage(remote.data, roomId);
+            const normalized = discordBridge.normalizeDiscordMessage(remote.data, roomId, targetRoom?.discordGuildId);
             const list = db.messages[roomId] || [];
             if (!list.some((m) => m.id === normalized.id)) {
               list.push(normalized);
@@ -2511,6 +2528,23 @@ function createRequestHandler(dataDir) {
           }
         }
         const msg = appendMessageToRoom(roomId, body);
+        // Trigger any matching Custom Bots asynchronously
+        if (Array.isArray(db.customBots) && db.customBots.length > 0 && typeof body.body === 'string') {
+          const text = body.body.trim();
+          for (const bot of db.customBots) {
+            if (!bot || !bot.enabled || !bot.trigger) continue;
+            const trig = String(bot.trigger).trim();
+            let matchedQuery = null;
+            if (bot.triggerType === 'keyword') {
+              if (text.toLowerCase().includes(trig.toLowerCase())) matchedQuery = text;
+            } else if (text.toLowerCase() === trig.toLowerCase() || text.toLowerCase().startsWith(trig.toLowerCase() + ' ')) {
+              matchedQuery = text.slice(trig.length).trim();
+            }
+            if (matchedQuery !== null) {
+              void executeCustomBot(bot, { roomId, query: matchedQuery, triggeredBy: msg.senderName || 'User' });
+            }
+          }
+        }
         sendJson(res, 201, { ok: true, event_id: msg.id, message: msg });
         return;
       }
@@ -5169,6 +5203,554 @@ startQr();
       db.soundboard = (db.soundboard || []).filter((c) => c.id !== clipId);
       store.save();
       sendJson(res, 200, { ok: true, id: clipId });
+      return;
+    }
+
+    // ---------------------------------------------------------
+    // 9c. Discord Guild Live Subscription & Component Interactions
+    // ---------------------------------------------------------
+    if (pathname === '/api/discord/subscribe-guild' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const gid = String(body.guildId || '').replace(/^dc_guild_/, '').trim();
+      const chId = body.channelId ? String(body.channelId).trim() : undefined;
+      if (gid && typeof discordBridge.subscribeGuildForLiveEvents === 'function') {
+        discordBridge.subscribeGuildForLiveEvents(gid, chId);
+      }
+      sendJson(res, 200, { ok: true, guildId: gid });
+      return;
+    }
+
+    if (pathname === '/api/discord/interactions' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const result = await discordBridge.sendComponentInteraction({
+        channelId: body.channelId,
+        guildId: body.guildId,
+        messageId: body.messageId,
+        customId: body.customId,
+        componentType: body.componentType || 2,
+      });
+      sendJson(res, result.ok ? 200 : 400, result);
+      return;
+    }
+
+    // ---------------------------------------------------------
+    // 9d. Suggestions Inbox with Anti-Troll Filter
+    // ---------------------------------------------------------
+    if (!Array.isArray(db.suggestions)) db.suggestions = [];
+
+    const validateSuggestion = (titleRaw, descRaw, existingList) => {
+      const title = String(titleRaw || '').trim();
+      const desc = String(descRaw || '').trim();
+      const combined = `${title} ${desc}`.trim();
+      if (title.length < 5) {
+        return { valid: false, reason: 'Title is too short (minimum 5 characters). Please describe your suggestion clearly.' };
+      }
+      if (combined.length < 12) {
+        return { valid: false, reason: 'Suggestion is too short (minimum 12 characters total). Add a bit more detail.' };
+      }
+      const words = combined.split(/\s+/).filter((w) => /[a-zA-Z0-9]{2,}/.test(w));
+      if (words.length < 3) {
+        return { valid: false, reason: 'Please write at least 3 real words so reviewers can understand your request.' };
+      }
+      if (/(.)\1{4,}/i.test(combined)) {
+        return { valid: false, reason: 'Rejected by anti-spam filter: repeated character spam detected.' };
+      }
+      if (/(asdf|qwer|zxcv|hjkl|jkl;|uiop){1,}/i.test(combined)) {
+        return { valid: false, reason: 'Rejected by anti-troll filter: keyboard-smash gibberish detected.' };
+      }
+      const lettersOnly = combined.replace(/[^a-zA-Z]/g, '');
+      const upperCount = (combined.match(/[A-Z]/g) || []).length;
+      if (lettersOnly.length >= 10 && upperCount / lettersOnly.length > 0.75) {
+        return { valid: false, reason: 'Rejected by anti-spam filter: excessive ALL-CAPS shouting.' };
+      }
+      const nonAlpha = combined.replace(/[a-zA-Z0-9\s.,!?'"()-]/g, '').length;
+      if (combined.length >= 12 && nonAlpha / combined.length > 0.4) {
+        return { valid: false, reason: 'Rejected by anti-spam filter: excessive symbol spam.' };
+      }
+      const trollPatterns = [
+        /\b(skibidi|ligma|deez\s*nuts|gyatt|rizzler|amogus|sus\s*baka|ur\s*mom|your\s*mom)\b/i,
+        /\b(delete\s+this\s+app|trash\s+app|kys|kill\s+yourself|free\s+nitro|free\s+robux)\b/i,
+        /^(test|testing|test123|first|hello|hi|lol|lmao|bruh|idk|none|nothing|aaa+)$/i,
+      ];
+      for (const pat of trollPatterns) {
+        if (pat.test(title) || pat.test(combined)) {
+          return { valid: false, reason: 'Rejected by anti-troll filter: troll, meme bait, or low-effort test submission.' };
+        }
+      }
+      const newWords = new Set(words.map((w) => w.toLowerCase()));
+      for (const ex of existingList) {
+        const exWords = new Set(
+          `${ex.title || ''} ${ex.description || ''}`
+            .toLowerCase()
+            .split(/\s+/)
+            .filter((w) => w.length >= 3)
+        );
+        if (exWords.size === 0) continue;
+        let overlap = 0;
+        for (const w of newWords) if (exWords.has(w)) overlap += 1;
+        const union = new Set([...newWords, ...exWords]).size;
+        if (union > 0 && overlap / union >= 0.75) {
+          return { valid: false, reason: `Duplicate suggestion detected: very similar to "${ex.title}". Upvote that one instead!` };
+        }
+      }
+      return { valid: true };
+    };
+
+    if (pathname === '/api/suggestions' && method === 'GET') {
+      sendJson(res, 200, { suggestions: db.suggestions });
+      return;
+    }
+
+    if (pathname === '/api/suggestions' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const title = String(body.title || '').trim().slice(0, 120);
+      const description = String(body.description || '').trim().slice(0, 1000);
+      const category = String(body.category || 'Feature').trim().slice(0, 40);
+      const author = String(body.author || 'andrex').trim().slice(0, 60);
+      const check = validateSuggestion(title, description, db.suggestions);
+      if (!check.valid) {
+        sendJson(res, 400, { ok: false, error: check.reason, rejected: true });
+        return;
+      }
+      const item = {
+        id: `sug_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+        title,
+        description,
+        category,
+        author,
+        status: 'Under Review',
+        votes: [author],
+        createdAt: Date.now(),
+      };
+      db.suggestions.unshift(item);
+      store.save();
+      sendJson(res, 201, { ok: true, suggestion: item });
+      return;
+    }
+
+    const sugVoteMatch = pathname.match(/^\/api\/suggestions\/([^/]+)\/vote$/);
+    if (sugVoteMatch && method === 'POST') {
+      const id = decodeURIComponent(sugVoteMatch[1]);
+      const body = await readJsonBody(req);
+      const voter = String(body.voter || 'andrex').trim();
+      const target = db.suggestions.find((s) => s.id === id);
+      if (!target) {
+        sendJson(res, 404, { error: 'Suggestion not found' });
+        return;
+      }
+      if (!Array.isArray(target.votes)) target.votes = [];
+      if (target.votes.includes(voter)) {
+        target.votes = target.votes.filter((v) => v !== voter);
+      } else {
+        target.votes.push(voter);
+      }
+      store.save();
+      sendJson(res, 200, { ok: true, suggestion: target });
+      return;
+    }
+
+    const sugDelMatch = pathname.match(/^\/api\/suggestions\/([^/]+)$/);
+    if (sugDelMatch && method === 'DELETE') {
+      const id = decodeURIComponent(sugDelMatch[1]);
+      db.suggestions = db.suggestions.filter((s) => s.id !== id);
+      store.save();
+      sendJson(res, 200, { ok: true, id });
+      return;
+    }
+
+    // ---------------------------------------------------------
+    // 9e. Real Minecraft Live Bridge (TCP SLP Ping + Source RCON)
+    // ---------------------------------------------------------
+    const writeVarInt = (val) => {
+      const bytes = [];
+      let v = val >>> 0;
+      do {
+        let temp = v & 0x7f;
+        v >>>= 7;
+        if (v !== 0) temp |= 0x80;
+        bytes.push(temp);
+      } while (v !== 0);
+      return Buffer.from(bytes);
+    };
+
+    const pingMinecraftServer = (host, port = 25565) =>
+      new Promise((resolve) => {
+        const started = Date.now();
+        const socket = net.createConnection({ host: String(host), port: Number(port) || 25565 });
+        let settled = false;
+        let chunks = Buffer.alloc(0);
+        const finish = (payload) => {
+          if (settled) return;
+          settled = true;
+          try {
+            socket.destroy();
+          } catch {
+            // Ignore
+          }
+          resolve(payload);
+        };
+        socket.setTimeout(4000);
+        socket.on('timeout', () => finish({ online: false, error: 'Connection timed out' }));
+        socket.on('error', (err) => finish({ online: false, error: err?.message || 'Unreachable' }));
+        socket.on('connect', () => {
+          const hostBuf = Buffer.from(String(host), 'utf8');
+          const portBuf = Buffer.alloc(2);
+          portBuf.writeUInt16BE(Number(port) || 25565, 0);
+          const handshakeData = Buffer.concat([
+            writeVarInt(0x00),
+            writeVarInt(765),
+            writeVarInt(hostBuf.length),
+            hostBuf,
+            portBuf,
+            writeVarInt(1),
+          ]);
+          const handshakePacket = Buffer.concat([writeVarInt(handshakeData.length), handshakeData]);
+          const statusReq = Buffer.from([0x01, 0x00]);
+          socket.write(Buffer.concat([handshakePacket, statusReq]));
+        });
+        socket.on('data', (data) => {
+          chunks = Buffer.concat([chunks, data]);
+          const text = chunks.toString('utf8');
+          const jsonStart = text.indexOf('{');
+          const jsonEnd = text.lastIndexOf('}');
+          if (jsonStart !== -1 && jsonEnd > jsonStart) {
+            try {
+              const parsed = JSON.parse(text.slice(jsonStart, jsonEnd + 1));
+              const motd =
+                typeof parsed.description === 'string'
+                  ? parsed.description
+                  : parsed.description?.text || 'Minecraft Server';
+              const players = Array.isArray(parsed.players?.sample)
+                ? parsed.players.sample.map((p) => String(p.name || '')).filter(Boolean)
+                : [];
+              finish({
+                online: true,
+                latencyMs: Math.max(1, Date.now() - started),
+                version: parsed.version?.name || 'Unknown',
+                motd: String(motd).replace(/§[0-9a-fk-or]/gi, ''),
+                playerCount: Number(parsed.players?.online || 0),
+                maxPlayers: Number(parsed.players?.max || 20),
+                players,
+              });
+            } catch {
+              // Wait for more chunks
+            }
+          }
+        });
+      });
+
+    const sendMinecraftRcon = (host, port = 25575, password = '', command = 'list') =>
+      new Promise((resolve) => {
+        const socket = net.createConnection({ host: String(host), port: Number(port) || 25575 });
+        let settled = false;
+        let authed = false;
+        let buffer = Buffer.alloc(0);
+        const buildPacket = (id, type, body) => {
+          const bodyBuf = Buffer.from(String(body || ''), 'utf8');
+          const len = 4 + 4 + bodyBuf.length + 2;
+          const buf = Buffer.alloc(4 + len);
+          buf.writeInt32LE(len, 0);
+          buf.writeInt32LE(id, 4);
+          buf.writeInt32LE(type, 8);
+          bodyBuf.copy(buf, 12);
+          buf.writeUInt16LE(0, 12 + bodyBuf.length);
+          return buf;
+        };
+        const finish = (payload) => {
+          if (settled) return;
+          settled = true;
+          try {
+            socket.destroy();
+          } catch {
+            // Ignore
+          }
+          resolve(payload);
+        };
+        socket.setTimeout(5000);
+        socket.on('timeout', () => finish({ ok: false, error: 'RCON timed out' }));
+        socket.on('error', (err) => finish({ ok: false, error: err?.message || 'RCON connection failed' }));
+        socket.on('connect', () => {
+          socket.write(buildPacket(1, 3, password));
+        });
+        socket.on('data', (chunk) => {
+          buffer = Buffer.concat([buffer, chunk]);
+          while (buffer.length >= 14) {
+            const len = buffer.readInt32LE(0);
+            if (buffer.length < 4 + len) break;
+            const reqId = buffer.readInt32LE(4);
+            const respType = buffer.readInt32LE(8);
+            const respBody = buffer.slice(12, 4 + len - 2).toString('utf8');
+            buffer = buffer.slice(4 + len);
+            if (!authed && respType === 2) {
+              if (reqId === -1) {
+                finish({ ok: false, error: 'RCON authentication failed (wrong password)' });
+                return;
+              }
+              authed = true;
+              socket.write(buildPacket(2, 2, command));
+            } else if (authed && reqId === 2) {
+              finish({ ok: true, response: respBody || 'Command executed.' });
+              return;
+            }
+          }
+        });
+      });
+
+    if (pathname === '/api/minecraft/ping' && method === 'POST') {
+      const body = await readJsonBody(req);
+      if (!body.host) {
+        sendJson(res, 400, { online: false, error: 'Missing host' });
+        return;
+      }
+      const status = await pingMinecraftServer(body.host, body.gamePort || 25565);
+      sendJson(res, 200, status);
+      return;
+    }
+
+    if (pathname === '/api/minecraft/rcon' && method === 'POST') {
+      const body = await readJsonBody(req);
+      if (!body.host) {
+        sendJson(res, 400, { ok: false, error: 'Missing host' });
+        return;
+      }
+      const cmd =
+        body.action === 'chat' && body.message
+          ? `say [Protutech] ${String(body.sender || 'User')}: ${String(body.message).replace(/[\r\n]+/g, ' ')}`
+          : String(body.command || 'list');
+      const result = await sendMinecraftRcon(body.host, body.rconPort || 25575, body.rconPassword || '', cmd);
+      sendJson(res, result.ok ? 200 : 502, result);
+      return;
+    }
+
+    // ---------------------------------------------------------
+    // 9f. Custom Bot & External API Linking Studio
+    // ---------------------------------------------------------
+    if (!Array.isArray(db.customBots)) db.customBots = [];
+
+    const resolveJsonPath = (obj, pathStr) => {
+      return String(pathStr || '')
+        .split('.')
+        .reduce((acc, part) => (acc && acc[part] !== undefined ? acc[part] : undefined), obj);
+    };
+
+    const executeCustomBot = async (bot, { roomId, query = '', triggeredBy = 'User' }) => {
+      try {
+        const sub = (str) =>
+          String(str || '')
+            .replace(/\{\{query\}\}/g, encodeURIComponent(query))
+            .replace(/\{\{raw_query\}\}/g, query)
+            .replace(/\{\{user\}\}/g, triggeredBy)
+            .replace(/\{\{channel\}\}/g, roomId || '');
+        const url = sub(bot.apiUrl);
+        let headers = { Accept: 'application/json' };
+        if (bot.headersJson) {
+          try {
+            headers = { ...headers, ...JSON.parse(bot.headersJson) };
+          } catch {
+            // Ignore invalid custom headers
+          }
+        }
+        const fetchOpts = {
+          method: String(bot.method || 'GET').toUpperCase(),
+          headers,
+          signal: AbortSignal.timeout(8000),
+        };
+        if (fetchOpts.method !== 'GET' && fetchOpts.method !== 'HEAD' && bot.bodyTemplate) {
+          fetchOpts.body = sub(bot.bodyTemplate);
+          if (!headers['Content-Type']) headers['Content-Type'] = 'application/json';
+        }
+        const resp = await fetch(url, fetchOpts);
+        const text = await resp.text();
+        let data = null;
+        try {
+          data = JSON.parse(text);
+        } catch {
+          data = { text };
+        }
+        let rendered = String(bot.responseTemplate || '{{text}}').replace(/\{\{([^}]+)\}\}/g, (_, key) => {
+          const k = key.trim();
+          if (k === 'text') return typeof data === 'string' ? data : text.slice(0, 600);
+          if (k === 'query') return query;
+          if (k === 'user') return triggeredBy;
+          const val = resolveJsonPath(data, k);
+          return val !== undefined ? String(val) : '';
+        });
+        if (!rendered.trim()) rendered = text.slice(0, 600) || `HTTP ${resp.status}`;
+        if (roomId) {
+          const botMsg = appendMessageToRoom(roomId, {
+            sender: `@bot_${bot.id}:local.protutech`,
+            senderName: bot.name,
+            senderRoleColor: bot.accentColor || '#5865f2',
+            isBot: true,
+            isVerifiedBot: true,
+            body: '',
+            embeds: [
+              {
+                title: `${bot.name} • API Response`,
+                description: rendered.slice(0, 1800),
+                color: bot.accentColor || '#5865f2',
+                footer: { text: `${fetchOpts.method} ${url.slice(0, 60)} • Triggered by ${triggeredBy}` },
+              },
+            ],
+            webhookMeta: { bridge: 'webhook' },
+          });
+          return { ok: true, rendered, message: botMsg };
+        }
+        return { ok: true, rendered };
+      } catch (err) {
+        return { ok: false, error: err?.message || 'Bot execution failed' };
+      }
+    };
+
+    if (pathname === '/api/bots' && method === 'GET') {
+      sendJson(res, 200, { bots: db.customBots });
+      return;
+    }
+
+    if (pathname === '/api/bots' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const id = body.id ? String(body.id) : `bot_${Date.now().toString(36)}`;
+      const botRecord = {
+        id,
+        name: String(body.name || 'Custom Bot').trim().slice(0, 60),
+        accentColor: String(body.accentColor || '#5865f2').trim(),
+        trigger: String(body.trigger || '!api').trim().slice(0, 40),
+        triggerType: body.triggerType === 'keyword' ? 'keyword' : 'prefix',
+        apiUrl: String(body.apiUrl || '').trim(),
+        method: String(body.method || 'GET').toUpperCase(),
+        headersJson: body.headersJson ? String(body.headersJson) : '',
+        bodyTemplate: body.bodyTemplate ? String(body.bodyTemplate) : '',
+        responseTemplate: String(body.responseTemplate || '{{text}}'),
+        enabled: body.enabled !== false,
+        createdAt: Date.now(),
+      };
+      db.customBots = db.customBots.filter((b) => b.id !== id);
+      db.customBots.unshift(botRecord);
+      store.save();
+      sendJson(res, 201, { ok: true, bot: botRecord });
+      return;
+    }
+
+    const botTriggerMatch = pathname.match(/^\/api\/bots\/([^/]+)\/trigger$/);
+    if (botTriggerMatch && method === 'POST') {
+      const id = decodeURIComponent(botTriggerMatch[1]);
+      const bot = db.customBots.find((b) => b.id === id);
+      if (!bot) {
+        sendJson(res, 404, { ok: false, error: 'Bot not found' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const out = await executeCustomBot(bot, {
+        roomId: body.roomId,
+        query: body.query || '',
+        triggeredBy: body.triggeredBy || 'andrex',
+      });
+      sendJson(res, out.ok ? 200 : 500, out);
+      return;
+    }
+
+    const botDelMatch = pathname.match(/^\/api\/bots\/([^/]+)$/);
+    if (botDelMatch && method === 'DELETE') {
+      const id = decodeURIComponent(botDelMatch[1]);
+      db.customBots = db.customBots.filter((b) => b.id !== id);
+      store.save();
+      sendJson(res, 200, { ok: true, id });
+      return;
+    }
+
+    // ---------------------------------------------------------
+    // 9g. Discord Server Events API
+    // ---------------------------------------------------------
+    if (!db.events || typeof db.events !== 'object') db.events = {};
+
+    if (pathname === '/api/discord/events' && method === 'GET') {
+      const guildId = String(parsedUrl.searchParams.get('guildId') || 'global');
+      const localEvents = Array.isArray(db.events[guildId]) ? db.events[guildId] : [];
+      let remoteEvents = [];
+      const discordGuildId = guildId.startsWith('dc_guild_') ? guildId.replace(/^dc_guild_/, '') : '';
+      const activeDcToken = discordToken || discordBridge.getToken();
+      if (discordGuildId && activeDcToken) {
+        const resRemote = await discordBridge.api(
+          `/guilds/${encodeURIComponent(discordGuildId)}/scheduled-events?with_user_count=true`,
+          { token: activeDcToken }
+        );
+        if (resRemote.ok && Array.isArray(resRemote.data)) {
+          remoteEvents = resRemote.data.map((ev) => ({
+            id: `dc_ev_${ev.id}`,
+            guildId,
+            title: String(ev.name || 'Scheduled Event'),
+            description: String(ev.description || ''),
+            startTime: ev.scheduled_start_time ? Date.parse(ev.scheduled_start_time) : Date.now(),
+            location: ev.entity_metadata?.location || (ev.channel_id ? 'Voice Channel' : 'Discord Event'),
+            interestedUsers: [],
+            interestedCount: Number(ev.user_count || 1),
+            source: 'discord',
+          }));
+        }
+      }
+      sendJson(res, 200, { events: [...remoteEvents, ...localEvents] });
+      return;
+    }
+
+    if (pathname === '/api/discord/events' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const guildId = String(body.guildId || 'global');
+      if (!Array.isArray(db.events[guildId])) db.events[guildId] = [];
+      const ev = {
+        id: `ev_${Date.now().toString(36)}`,
+        guildId,
+        title: String(body.title || 'Community Event').trim().slice(0, 100),
+        description: String(body.description || '').trim().slice(0, 600),
+        startTime: Number(body.startTime || Date.now() + 3600000),
+        location: String(body.location || 'Voice Lounge').trim().slice(0, 100),
+        creator: String(body.creator || 'andrex'),
+        interestedUsers: [String(body.creator || 'andrex')],
+        interestedCount: 1,
+        source: 'local',
+      };
+      db.events[guildId].unshift(ev);
+      store.save();
+      broadcastEvent('events_updated', { guildId });
+      sendJson(res, 201, { ok: true, event: ev });
+      return;
+    }
+
+    const evRsvpMatch = pathname.match(/^\/api\/discord\/events\/([^/]+)\/rsvp$/);
+    if (evRsvpMatch && method === 'POST') {
+      const id = decodeURIComponent(evRsvpMatch[1]);
+      const body = await readJsonBody(req);
+      const user = String(body.user || 'andrex');
+      let updated = null;
+      for (const list of Object.values(db.events)) {
+        if (!Array.isArray(list)) continue;
+        const ev = list.find((e) => e.id === id);
+        if (ev) {
+          if (!Array.isArray(ev.interestedUsers)) ev.interestedUsers = [];
+          if (ev.interestedUsers.includes(user)) {
+            ev.interestedUsers = ev.interestedUsers.filter((u) => u !== user);
+          } else {
+            ev.interestedUsers.push(user);
+          }
+          ev.interestedCount = ev.interestedUsers.length;
+          updated = ev;
+          break;
+        }
+      }
+      if (updated) store.save();
+      sendJson(res, updated ? 200 : 404, updated ? { ok: true, event: updated } : { error: 'Event not found' });
+      return;
+    }
+
+    const evDelMatch = pathname.match(/^\/api\/discord\/events\/([^/]+)$/);
+    if (evDelMatch && method === 'DELETE') {
+      const id = decodeURIComponent(evDelMatch[1]);
+      for (const gid of Object.keys(db.events)) {
+        if (Array.isArray(db.events[gid])) {
+          db.events[gid] = db.events[gid].filter((e) => e.id !== id);
+        }
+      }
+      store.save();
+      sendJson(res, 200, { ok: true, id });
       return;
     }
 

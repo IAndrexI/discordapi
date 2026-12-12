@@ -28,6 +28,12 @@ export interface MatrixUser {
   badges?: string[];
   isDiscordBridged?: boolean;
   hasProtutechApp?: boolean;
+  roleColor?: string;
+  roleName?: string;
+  rolePosition?: number;
+  isBot?: boolean;
+  isVerifiedBot?: boolean;
+  guildTag?: DiscordGuildTag;
 }
 
 export interface GameInvite {
@@ -49,6 +55,12 @@ export interface MinecraftServerConfig {
   status?: 'online' | 'offline';
   playerCount?: number;
   maxPlayers?: number;
+  gamePort?: number;
+  players?: string[];
+  motd?: string;
+  version?: string;
+  latencyMs?: number;
+  bridgeRoomId?: string;
 }
 
 export interface MinecraftLogEntry {
@@ -56,6 +68,51 @@ export interface MinecraftLogEntry {
   timestamp: number;
   level: 'info' | 'warn' | 'error';
   message: string;
+}
+
+export interface DiscordEmbed {
+  title?: string;
+  description?: string;
+  url?: string;
+  color?: string;
+  timestamp?: string;
+  author?: { name: string; iconUrl?: string; url?: string };
+  footer?: { text: string; iconUrl?: string };
+  thumbnail?: string;
+  image?: string;
+  fields?: Array<{ name: string; value: string; inline?: boolean }>;
+}
+
+export interface DiscordComponentButton {
+  type: number;
+  style?: number;
+  label?: string;
+  customId?: string;
+  url?: string;
+  disabled?: boolean;
+  emoji?: { name?: string; id?: string; animated?: boolean };
+  placeholder?: string;
+  options?: Array<{ label: string; value: string; description?: string }>;
+}
+
+export interface DiscordActionRow {
+  type: number;
+  components: DiscordComponentButton[];
+}
+
+export interface DiscordGuildTag {
+  tag: string;
+  guildId?: string;
+  badgeUrl?: string;
+}
+
+export interface DiscordInteractionMeta {
+  id?: string;
+  name: string;
+  userName: string;
+  userAvatar?: string;
+  userRoleColor?: string;
+  userGuildTag?: DiscordGuildTag;
 }
 
 export interface MatrixMessage {
@@ -90,6 +147,16 @@ export interface MatrixMessage {
     options: Array<{ id: string; text: string; votes: string[] }>;
     allowMultiple?: boolean;
   };
+  discordMessageId?: string;
+  discordGuildId?: string;
+  discordChannelId?: string;
+  senderRoleColor?: string;
+  isBot?: boolean;
+  isVerifiedBot?: boolean;
+  senderGuildTag?: DiscordGuildTag;
+  embeds?: DiscordEmbed[];
+  components?: DiscordActionRow[];
+  interaction?: DiscordInteractionMeta;
 }
 
 export interface MatrixRoom {
