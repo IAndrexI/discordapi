@@ -2067,7 +2067,7 @@ function createRequestHandler(dataDir) {
           sendJson(res, 403, { error: 'Host not allowed.' });
           return;
         }
-        // Resolve Tenor / Giphy HTML pages into direct playable MP4 / GIF URLs
+        // Resolve Tenor / Giphy HTML pages into direct playable GIF / MP4 URLs
         if (/(^|\.)tenor\.com$/i.test(uObj.hostname) && uObj.pathname.startsWith('/view/')) {
           const pageRes = await fetch(targetUrl, {
             headers: { 'User-Agent': 'Mozilla/5.0 ProtutechChat/1.0' },
@@ -2075,10 +2075,13 @@ function createRequestHandler(dataDir) {
           });
           if (pageRes.ok) {
             const html = await pageRes.text();
-            const mp4Match = html.match(/https:\/\/media\.tenor\.com\/[^"'\s]+\.mp4/i);
-            const gifMatch = html.match(/https:\/\/media\.tenor\.com\/[^"'\s]+\.gif/i);
-            if (mp4Match) targetUrl = mp4Match[0];
+            const gifMatch = html.match(/https:\/\/(?:media\d*|c)\.tenor\.com\/[^"'\s<>]+\.gif/i);
+            const mp4Match = html.match(/https:\/\/(?:media\d*|c)\.tenor\.com\/[^"'\s<>]+\.mp4/i);
+            const ogMatch = html.match(/<meta\s+property=["']og:image["']\s+content=["']([^"']+)["']/i);
+            if (parsedUrl.searchParams.get('prefer') === 'mp4' && mp4Match) targetUrl = mp4Match[0];
             else if (gifMatch) targetUrl = gifMatch[0];
+            else if (ogMatch) targetUrl = ogMatch[1];
+            else if (mp4Match) targetUrl = mp4Match[0];
           }
         } else if (/(^|\.)giphy\.com$/i.test(uObj.hostname) && uObj.pathname.startsWith('/gifs/')) {
           const idMatch = uObj.pathname.match(/-([a-zA-Z0-9]+)$/);
@@ -2152,7 +2155,7 @@ function createRequestHandler(dataDir) {
           ? `https://cdn.discordapp.com/banners/${targetId}/${bannerHash}.${String(bannerHash).startsWith('a_') ? 'gif' : 'png'}?size=600`
           : undefined;
         const avatarUrl = u.avatar
-          ? `https://cdn.discordapp.com/avatars/${targetId}/${u.avatar}.png?size=256`
+          ? `https://cdn.discordapp.com/avatars/${targetId}/${u.avatar}.${String(u.avatar).startsWith('a_') ? 'gif' : 'png'}?size=256`
           : undefined;
         const accentHex =
           typeof up.accent_color === 'number'
@@ -4150,7 +4153,65 @@ startQr();
     }
 
     if (pathname === '/api/gifs/search' && method === 'GET') {
-      const q = String(urlObj.searchParams.get('q') || '').trim().toLowerCase();
+      const q = String(parsedUrl.searchParams.get('q') || '').trim();
+      const qLower = q.toLowerCase();
+      const activeDcToken = discordToken || discordBridge.getToken();
+
+      // 1. Try Discord live Tenor GIF API if connected
+      if (activeDcToken) {
+        try {
+          const ep = q
+            ? `/gifs/search?q=${encodeURIComponent(q)}&media_format=gif&provider=tenor&locale=en-US`
+            : '/gifs/trending?media_format=gif&provider=tenor&locale=en-US';
+          const dcGifs = await discordBridge.api(ep, { token: activeDcToken });
+          if (dcGifs.ok && Array.isArray(dcGifs.data) && dcGifs.data.length > 0) {
+            const gifs = dcGifs.data.slice(0, 24).map((g, idx) => ({
+              id: String(g.id || `dc_gif_${idx}`),
+              title: String(g.title || q || 'GIF'),
+              url: String(g.url || g.gif_src || g.src || ''),
+              previewUrl: String(g.gif_src || g.src || g.url || ''),
+            })).filter((g) => g.url);
+            if (gifs.length > 0) {
+              sendJson(res, 200, { gifs, source: 'discord' });
+              return;
+            }
+          }
+        } catch {
+          // Fall through to public Tenor
+        }
+      }
+
+      // 2. Try Tenor public API
+      try {
+        const tenorUrl = q
+          ? `https://g.tenor.com/v1/search?q=${encodeURIComponent(q)}&key=LIVDSRZULELA&limit=24&media_filter=minimal`
+          : 'https://g.tenor.com/v1/trending?key=LIVDSRZULELA&limit=24&media_filter=minimal';
+        const tRes = await fetch(tenorUrl, { signal: AbortSignal.timeout(4000) });
+        if (tRes.ok) {
+          const tData = await tRes.json().catch(() => null);
+          if (Array.isArray(tData?.results) && tData.results.length > 0) {
+            const gifs = tData.results.map((r) => {
+              const m = r.media?.[0] || {};
+              const fullUrl = m.gif?.url || m.tinygif?.url || r.itemurl || '';
+              const previewUrl = m.tinygif?.url || m.gif?.url || fullUrl;
+              return {
+                id: String(r.id || Math.random()),
+                title: String(r.content_description || r.title || q || 'GIF'),
+                url: fullUrl,
+                previewUrl,
+              };
+            }).filter((g) => g.url);
+            if (gifs.length > 0) {
+              sendJson(res, 200, { gifs, source: 'tenor' });
+              return;
+            }
+          }
+        }
+      } catch {
+        // Fall through to curated catalog
+      }
+
+      // 3. Offline curated Giphy fallback
       const catalog = [
         { id: 'gif_gg', title: 'GG Victory', tags: ['gg', 'win', 'gaming', 'victory'], url: 'https://media.giphy.com/media/111ebonMs90YLu/giphy.gif' },
         { id: 'gif_hype', title: 'Hype Dance', tags: ['hype', 'dance', 'party', 'excited'], url: 'https://media.giphy.com/media/l0MYt5jPR6QX5pnqM/giphy.gif' },
@@ -4165,10 +4226,10 @@ startQr();
         { id: 'gif_wave', title: 'Hello Wave', tags: ['hi', 'hello', 'wave', 'welcome'], url: 'https://media.giphy.com/media/3og0ISeflb7vrNzy2A/giphy.gif' },
         { id: 'gif_sleep', title: 'AFK Sleep', tags: ['afk', 'sleep', 'tired', 'gn'], url: 'https://media.giphy.com/media/mkhMTALnrYRLnuoe5P/giphy.gif' },
       ];
-      const filtered = q
-        ? catalog.filter((g) => g.title.toLowerCase().includes(q) || g.tags.some((t) => t.includes(q)))
+      const filtered = qLower
+        ? catalog.filter((g) => g.title.toLowerCase().includes(qLower) || g.tags.some((t) => t.includes(qLower)))
         : catalog;
-      sendJson(res, 200, { gifs: filtered.length > 0 ? filtered : catalog });
+      sendJson(res, 200, { gifs: filtered.length > 0 ? filtered : catalog, source: 'fallback' });
       return;
     }
 

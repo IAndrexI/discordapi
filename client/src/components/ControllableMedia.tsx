@@ -85,10 +85,21 @@ export const ControllableGif: React.FC<{
   alt?: string;
   isVideo?: boolean;
   autoPlayGifs: boolean;
-}> = ({ src, alt = 'GIF', isVideo = false, autoPlayGifs }) => {
+  blurByDefault?: boolean;
+}> = ({ src, alt = 'GIF', isVideo = false, autoPlayGifs, blurByDefault = false }) => {
   const [playing, setPlaying] = useState(autoPlayGifs);
+  const [videoFailed, setVideoFailed] = useState(false);
+  const [blurred, setBlurred] = useState(blurByDefault);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [frozenFrame, setFrozenFrame] = useState<string | null>(null);
+
+  useEffect(() => {
+    setBlurred(blurByDefault);
+  }, [blurByDefault]);
+
+  useEffect(() => {
+    setVideoFailed(false);
+  }, [src]);
 
   useEffect(() => {
     setPlaying(autoPlayGifs);
@@ -125,13 +136,18 @@ export const ControllableGif: React.FC<{
     img.src = src;
   }, [src, isVideo, playing, frozenFrame]);
 
+  const useVideoTag = isVideo && !videoFailed;
+
   return (
     <div
-      onClick={() => setPlaying((p) => !p)}
+      onClick={() => {
+        if (blurred) setBlurred(false);
+        else setPlaying((p) => !p);
+      }}
       className="mt-1.5 max-w-md rounded-md overflow-hidden border border-[var(--border-subtle)] bg-black relative inline-block cursor-pointer group"
-      title={playing ? 'Click to pause GIF' : 'Click to play GIF'}
+      title={blurred ? 'Click to reveal' : playing ? 'Click to pause GIF' : 'Click to play GIF'}
     >
-      {isVideo ? (
+      {useVideoTag ? (
         <video
           ref={videoRef}
           src={src}
@@ -139,13 +155,14 @@ export const ControllableGif: React.FC<{
           loop
           muted
           playsInline
-          className="w-full max-h-[340px] object-contain"
+          onError={() => setVideoFailed(true)}
+          className={`w-full max-h-[340px] object-contain ${blurred ? 'blur-xl scale-105 brightness-75' : ''}`}
         />
       ) : (
         <img
           src={playing ? src : frozenFrame || src}
           alt={alt}
-          className="max-h-[320px] object-cover"
+          className={`max-h-[320px] object-cover ${blurred ? 'blur-xl scale-105 brightness-75' : ''}`}
         />
       )}
       <div

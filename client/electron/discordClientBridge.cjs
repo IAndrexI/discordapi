@@ -47,7 +47,7 @@ function detectMediaTypeFromUrl(url, contentType = '') {
 function normalizeDiscordMessage(raw, roomId, lookupCtx = null) {
   const author = raw.author || {};
   const avatarUrl = author.avatar
-    ? `https://cdn.discordapp.com/avatars/${author.id}/${author.avatar}.png?size=64`
+    ? `https://cdn.discordapp.com/avatars/${author.id}/${author.avatar}.${String(author.avatar).startsWith('a_') ? 'gif' : 'png'}?size=64`
     : undefined;
 
   let body = String(raw.content || '');
@@ -137,7 +137,7 @@ function normalizeDiscordMessage(raw, roomId, lookupCtx = null) {
       const found = urlMatch[0];
       if (/^https?:\/\/(tenor\.com\/view\/|giphy\.com\/gifs\/)/i.test(found)) {
         mediaUrl = toClientMediaUrl(found);
-        mediaType = 'video';
+        mediaType = 'image';
         if (body.trim() === found) body = '';
       } else {
         const detected = detectMediaTypeFromUrl(found);

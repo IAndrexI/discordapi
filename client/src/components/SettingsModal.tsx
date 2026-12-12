@@ -783,8 +783,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setProfileAvatarError('Please select a valid image file (PNG, JPG, GIF, WebP).');
       return;
     }
-    if (file.size > 4 * 1024 * 1024) {
-      setProfileAvatarError('Avatar image must be under 4 MB.');
+    if (file.size > 10 * 1024 * 1024) {
+      setProfileAvatarError('Avatar image must be under 10 MB.');
       return;
     }
 

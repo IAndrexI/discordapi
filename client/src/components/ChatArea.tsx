@@ -445,11 +445,31 @@ const MessageRow = React.memo<MessageRowProps>(
     const resolvedMediaUrl = msg.mediaUrl
       ? matrix.mxcToHttp(msg.mediaUrl) || msg.mediaUrl
       : undefined;
+    let decodedMediaUrl = resolvedMediaUrl || '';
+    try {
+      decodedMediaUrl = decodeURIComponent(decodedMediaUrl);
+    } catch {
+      // Keep raw
+    }
     const isGifvVideo = Boolean(
       msg.mediaType === 'video' &&
-        msg.mediaUrl &&
-        /(tenor\.com|giphy\.com|\.gif)/i.test(decodeURIComponent(msg.mediaUrl))
+        resolvedMediaUrl &&
+        /(tenor\.com|giphy\.com|\.gif)/i.test(decodedMediaUrl)
     );
+    const isGifImage = Boolean(
+      msg.mediaType === 'image' &&
+        resolvedMediaUrl &&
+        /(\.gif(\?|$|&)|tenor\.com|giphy\.com)/i.test(decodedMediaUrl)
+    );
+    const inlineGifMatch = !resolvedMediaUrl
+      ? (msg.body || '').match(/https?:\/\/[^\s<>"]+\.gif(?:\?[^\s<>"]*)?|https?:\/\/(?:www\.)?(?:tenor\.com\/view\/|giphy\.com\/gifs\/)[^\s<>"]+/i)
+      : null;
+    const inlineGifUrl = inlineGifMatch ? inlineGifMatch[0] : null;
+    const inlineGifSrc = inlineGifUrl
+      ? /(?:tenor\.com\/view\/|giphy\.com\/gifs\/)/i.test(inlineGifUrl)
+        ? `/api/discord/media?url=${encodeURIComponent(inlineGifUrl)}`
+        : inlineGifUrl
+      : null;
     const directGameUriMatch = (msg.body || '').match(
       /(?:steam|com\.epicgames\.launcher|roblox|minecraft|battlenet|xbox|riotclient):\/\/[^\s<>")]+/i
     );
@@ -482,7 +502,7 @@ const MessageRow = React.memo<MessageRowProps>(
 
         {msg.mediaType === 'video' && resolvedMediaUrl && (
           isGifvVideo ? (
-            <ControllableGif src={resolvedMediaUrl} isVideo autoPlayGifs={autoPlayGifs} />
+            <ControllableGif src={resolvedMediaUrl} isVideo autoPlayGifs={autoPlayGifs} blurByDefault={blurImagesByDefault} />
           ) : (
             <div className="mt-1.5 max-w-lg rounded-md overflow-hidden border border-[var(--border-subtle)] bg-black">
               <video
@@ -495,9 +515,13 @@ const MessageRow = React.memo<MessageRowProps>(
           )
         )}
 
+        {inlineGifSrc && (
+          <ControllableGif src={inlineGifSrc} alt="GIF" autoPlayGifs={autoPlayGifs} blurByDefault={blurImagesByDefault} />
+        )}
+
         {msg.mediaType === 'image' && resolvedMediaUrl && (
-          /\.gif(\?|$)/i.test(resolvedMediaUrl) && !autoPlayGifs ? (
-            <ControllableGif src={resolvedMediaUrl} alt={msg.body || 'GIF'} autoPlayGifs={autoPlayGifs} />
+          isGifImage ? (
+            <ControllableGif src={resolvedMediaUrl} alt={msg.body || 'GIF'} autoPlayGifs={autoPlayGifs} blurByDefault={blurImagesByDefault} />
           ) : (
             <BlurrableImage
               src={resolvedMediaUrl}

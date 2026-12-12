@@ -33,6 +33,7 @@ interface GifItem {
   id: string;
   title: string;
   url: string;
+  previewUrl?: string;
 }
 
 const BUILTIN_CUSTOM_EMOJIS: CustomDiscordEmoji[] = [
@@ -281,7 +282,7 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({
                 }}
                 className="group relative h-24 rounded-lg overflow-hidden bg-black/40 border border-[var(--border-subtle)] hover:border-[var(--discord-blurple)] cursor-pointer"
               >
-                <img src={gif.url} alt={gif.title} className="w-full h-full object-cover" loading="lazy" />
+                <img src={gif.previewUrl || gif.url} alt={gif.title} className="w-full h-full object-cover" loading="lazy" />
                 <span className="absolute inset-x-0 bottom-0 bg-black/70 px-1.5 py-0.5 text-[10px] text-white font-semibold truncate">
                   {gif.title}
                 </span>
