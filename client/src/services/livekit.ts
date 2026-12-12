@@ -245,6 +245,24 @@ class LiveKitVoiceService {
   private localScreenTrack: MediaStreamTrack | null = null;
   private syntheticScreenTimer: number | null = null;
   private activeScreenQuality: ScreenShareQuality = '1080p60';
+  private ultraLowLatencyMode: boolean =
+    typeof localStorage !== 'undefined'
+      ? localStorage.getItem('protutech_ultra_low_latency_voice') !== 'false'
+      : true;
+
+  public isUltraLowLatencyMode(): boolean {
+    return this.ultraLowLatencyMode;
+  }
+
+  public setUltraLowLatencyMode(enabled: boolean): void {
+    this.ultraLowLatencyMode = enabled;
+    if (typeof localStorage !== 'undefined') {
+      try {
+        localStorage.setItem('protutech_ultra_low_latency_voice', enabled ? 'true' : 'false');
+      } catch {}
+    }
+    this.notify();
+  }
   private activeScreenSourceName: string = 'Primary Display';
 
   // Cross-tab BroadcastChannel presence sync
@@ -1834,10 +1852,10 @@ class LiveKitVoiceService {
         adaptiveStream: true,
         dynacast: true,
         audioCaptureDefaults: {
-          autoGainControl: true,
+          autoGainControl: !this.ultraLowLatencyMode,
           echoCancellation: true,
           noiseSuppression: false,
-          latency: 0.01,
+          latency: this.ultraLowLatencyMode ? 0.005 : 0.02,
           ...(this.selectedInputDeviceId && this.selectedInputDeviceId !== 'default'
             ? { deviceId: this.selectedInputDeviceId }
             : {}),
@@ -1846,7 +1864,7 @@ class LiveKitVoiceService {
           resolution: VideoPresets.h720.resolution,
         },
         publishDefaults: {
-          dtx: true,
+          dtx: !this.ultraLowLatencyMode,
           red: true,
           audioPreset: this.isStudioAudio
             ? AudioPresets.musicHighQualityStereo

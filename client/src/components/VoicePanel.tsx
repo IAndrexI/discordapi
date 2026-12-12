@@ -568,6 +568,21 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({
         onStartShare={handleStartScreenShareFromPicker}
       />
 
+      {/* Ultra-Low Latency Voice Mode Pill */}
+      <button
+        type="button"
+        onClick={() => livekit.setUltraLowLatencyMode(!livekit.isUltraLowLatencyMode())}
+        className={`w-full px-2.5 py-1 rounded text-[11px] font-bold flex items-center justify-between cursor-pointer border transition-colors ${
+          livekit.isUltraLowLatencyMode()
+            ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+            : 'bg-[var(--bg-card)] border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-white'
+        }`}
+        title="Toggle 5ms Ultra-Low Latency Voice (DTX off + RED + 0ms jitter buffer)"
+      >
+        <span>⚡ Ultra-Low Latency Voice</span>
+        <span>{livekit.isUltraLowLatencyMode() ? 'ON (5ms)' : 'Standard'}</span>
+      </button>
+
       {/* Media Controls Grid: Video (+Preview), Screen (+Picker), Sounds, Browse */}
       <div className="grid grid-cols-2 gap-1.5">
         <div className="flex items-center gap-1 min-w-0">

@@ -838,20 +838,22 @@ function ensureUblockBrowserSession() {
   ublockInitialized = true;
   // Extensions and request blockers disabled so screen shares & WebRTC never get blocked
   try {
-    const discordSession = session.fromPartition('persist:discord-login');
-    discordSession.setPermissionRequestHandler((_, permission, callback) => {
-      const allowed = [
-        'media',
-        'mediaKeySystem',
-        'display-capture',
-        'screen',
-        'fullscreen',
-        'notifications',
-        'audioCapture',
-        'videoCapture',
-      ];
-      callback(allowed.includes(permission));
-    });
+    for (const part of ['persist:discord-login', 'persist:social-media']) {
+      const sess = session.fromPartition(part);
+      sess.setPermissionRequestHandler((_, permission, callback) => {
+        const allowed = [
+          'media',
+          'mediaKeySystem',
+          'display-capture',
+          'screen',
+          'fullscreen',
+          'notifications',
+          'audioCapture',
+          'videoCapture',
+        ];
+        callback(allowed.includes(permission));
+      });
+    }
   } catch {
     // Ignore session setup errors
   }

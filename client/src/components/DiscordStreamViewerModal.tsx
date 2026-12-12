@@ -336,3 +336,110 @@ export const DiscordStreamViewerModal: React.FC<{
     </div>
   );
 };
+
+/**
+ * Seamless Inline Docked Discord Screen Share Player (renders directly above chat in Bridged Mode)
+ */
+export const InlineDiscordStreamPlayer: React.FC<{
+  target: DiscordStreamTarget;
+  onExpand: (target: DiscordStreamTarget) => void;
+  onClose: () => void;
+}> = ({ target, onExpand, onClose }) => {
+  const isElectron = typeof window !== 'undefined' && Boolean(window.electronAPI?.isElectron);
+  const [viewMode, setViewMode] = useState<'preview' | 'live'>('preview');
+  const [previewSrc, setPreviewSrc] = useState<string>('');
+  const [tall, setTall] = useState(false);
+  const watchUrl = target.channelId
+    ? `https://discord.com/channels/${encodeURIComponent(target.guildId || '@me')}/${encodeURIComponent(target.channelId)}`
+    : 'https://discord.com/channels/@me';
+
+  useEffect(() => {
+    if (viewMode === 'live') return;
+    let active = true;
+    const base = resolveApiBase();
+    const tick = async () => {
+      try {
+        const res = await fetch(buildPreviewEndpoint(target), { cache: 'no-store' });
+        if (!res.ok || !active) return;
+        const data = (await res.json()) as { ok?: boolean; previewUrl?: string };
+        if (active && data.ok && data.previewUrl) {
+          setPreviewSrc(data.previewUrl.startsWith('http') ? data.previewUrl : `${base}${data.previewUrl}`);
+        }
+      } catch {}
+    };
+    void tick();
+    const id = window.setInterval(() => void tick(), 1200);
+    return () => {
+      active = false;
+      window.clearInterval(id);
+    };
+  }, [target, viewMode]);
+
+  return (
+    <div className="bg-[#0b0d12] border-b border-rose-500/40 flex flex-col flex-shrink-0">
+      <div className="px-3 py-1.5 bg-[#12151e] flex items-center justify-between gap-2 text-xs">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9px] font-extrabold uppercase flex items-center gap-1">
+            <Radio className="w-2.5 h-2.5 animate-pulse" />
+            <span>LIVE</span>
+          </span>
+          <span className="font-bold text-white truncate">{target.username}&apos;s Screen</span>
+        </div>
+        <div className="flex items-center gap-1 flex-shrink-0">
+          {isElectron && (
+            <button
+              type="button"
+              onClick={() => setViewMode(m => (m === 'live' ? 'preview' : 'live'))}
+              className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                viewMode === 'live' ? 'bg-rose-600 text-white' : 'bg-white/10 text-[var(--text-normal)] hover:text-white'
+              }`}
+            >
+              {viewMode === 'live' ? '60 FPS' : 'Switch 60 FPS'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setTall(t => !t)}
+            className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[10px] font-semibold text-white cursor-pointer"
+          >
+            {tall ? 'Compact' : 'Tall'}
+          </button>
+          <button
+            type="button"
+            onClick={() => onExpand(target)}
+            title="Expand to Fullscreen Modal"
+            className="p-1 rounded bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            title="Close Inline Stream"
+            className="p-1 rounded hover:bg-rose-600 text-[var(--text-muted)] hover:text-white cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+      <div className={`w-full bg-black flex items-center justify-center overflow-hidden ${tall ? 'h-[360px]' : 'h-[220px]'}`}>
+        {viewMode === 'live' && isElectron ? (
+          React.createElement('webview', {
+            key: watchUrl,
+            src: watchUrl,
+            partition: 'persist:discord-login',
+            allowpopups: 'true',
+            style: { width: '100%', height: '100%', border: 'none' },
+          })
+        ) : previewSrc ? (
+          <img src={previewSrc} alt={`${target.username}'s Screen`} className="w-full h-full object-contain" />
+        ) : (
+          <div className="text-xs text-[var(--text-muted)] flex items-center gap-2">
+            <Monitor className="w-4 h-4 text-rose-400 animate-pulse" />
+            <span>Loading live screen share...</span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,17 @@
+{
+  "name": "ProtutechChat",
+  "short_name": "Protutech",
+  "description": "Ultra-low latency voice, video, screen share, and community chat platform",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#090d16",
+  "theme_color": "#5865F2",
+  "icons": [
+    {
+      "src": "./icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

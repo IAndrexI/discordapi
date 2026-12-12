@@ -1,0 +1,55 @@
+name: Build Mobile Apps (Google Play Store & Apple App Store)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'mobile-v*'
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+      - name: Build Web & Sync Android
+        working-directory: client
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          npx cap sync android
+      - name: Build Play Store AAB & APK
+        working-directory: client/android
+        run: |
+          chmod +x gradlew
+          ./gradlew bundleRelease assembleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: protutech-android-playstore
+          path: |
+            client/android/app/build/outputs/bundle/release/*.aab
+            client/android/app/build/outputs/apk/release/*.apk
+
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build Web & Sync iOS
+        working-directory: client
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          npx cap sync ios
+      - name: Build iOS App Store Archive (unsigned CI)
+        working-directory: client/ios/App
+        run: |
+          xcodebuild -workspace App.xcworkspace -scheme App -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO build

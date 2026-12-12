@@ -12,6 +12,7 @@ import { ServerRingModal, IncomingServerRingBanner, type ServerRingEvent } from 
 import {
   DiscordStreamPreviewCard,
   DiscordStreamViewerModal,
+  InlineDiscordStreamPlayer,
   type DiscordStreamTarget,
 } from './components/DiscordStreamViewerModal';
 import type { SettingsTab } from './components/SettingsModal';
@@ -51,6 +52,7 @@ const LargeFileShareModal = lazy(() => import('./components/LargeFileShareModal'
 const SoundboardPopover = lazy(() => import('./components/SoundboardPopover').then(m => ({ default: m.SoundboardPopover })));
 const TeamSpeakLayout = lazy(() => import('./components/TeamSpeakLayout').then(m => ({ default: m.TeamSpeakLayout })));
 const WebcamBackgroundModal = lazy(() => import('./components/WebcamBackgroundModal').then(m => ({ default: m.WebcamBackgroundModal })));
+const GameHubModal = lazy(() => import('./components/GameHubModal').then(m => ({ default: m.GameHubModal })));
 
 import { matrix } from './services/matrix';
 import { livekit } from './services/livekit';
@@ -1236,6 +1238,9 @@ export const App: React.FC = () => {
   const [isRingModalOpen, setIsRingModalOpen] = useState(false);
   const [ringToast, setRingToast] = useState<string | null>(null);
   const [activeStreamTarget, setActiveStreamTarget] = useState<DiscordStreamTarget | null>(null);
+  const [dockedStreamTarget, setDockedStreamTarget] = useState<DiscordStreamTarget | null>(null);
+  const [isGameHubOpen, setIsGameHubOpen] = useState(false);
+  const [mobileView, setMobileView] = useState<'nav' | 'chat' | 'members'>('chat');
   const [activeGuildMembers, setActiveGuildMembers] = useState<MatrixUser[]>([]);
 
   useEffect(() => {
@@ -1898,11 +1903,18 @@ export const App: React.FC = () => {
                     <DiscordStreamPreviewCard
                       key={`priority_${target.userId}`}
                       target={target}
-                      onOpenViewer={setActiveStreamTarget}
+                      onOpenViewer={(t) => setDockedStreamTarget(t)}
                     />
                   ))}
                 </div>
               </div>
+            )}
+            {dockedStreamTarget && (
+              <InlineDiscordStreamPlayer
+                target={dockedStreamTarget}
+                onExpand={(t) => setActiveStreamTarget(t)}
+                onClose={() => setDockedStreamTarget(null)}
+              />
             )}
             {(isCoBrowseOpen || isCurrentRoomVoice || activeActivity) && (
               <div
@@ -2328,7 +2340,56 @@ export const App: React.FC = () => {
         target={activeStreamTarget}
         onClose={() => setActiveStreamTarget(null)}
       />
+      <GameHubModal
+        isOpen={isGameHubOpen}
+        onClose={() => setIsGameHubOpen(false)}
+        onShareToChat={(text) => {
+          if (currentRoom?.id) void handleSendMessage(text);
+        }}
+      />
       </Suspense>
+
+      {/* Mobile Bottom Navigation Bar (Android / iOS / Small Screens) */}
+      <nav
+        aria-label="Mobile Navigation"
+        className="md:hidden h-12 bg-[var(--bg-servers)] border-t border-[var(--border-subtle)] flex items-center justify-around px-2 flex-shrink-0 z-30"
+      >
+        <button
+          type="button"
+          onClick={() => setMobileView('nav')}
+          className={`px-3 py-1 rounded-md text-xs font-bold ${mobileView === 'nav' ? 'bg-[var(--discord-blurple)] text-white' : 'text-[var(--text-muted)]'}`}
+        >
+          Servers
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobileView('chat')}
+          className={`px-3 py-1 rounded-md text-xs font-bold ${mobileView === 'chat' ? 'bg-[var(--discord-blurple)] text-white' : 'text-[var(--text-muted)]'}`}
+        >
+          Chat
+        </button>
+        <button
+          type="button"
+          onClick={() => setIsGameHubOpen(true)}
+          className="px-3 py-1 rounded-md text-xs font-bold text-emerald-400"
+        >
+          Games
+        </button>
+        <button
+          type="button"
+          onClick={() => setIsCoBrowseOpen(v => !v)}
+          className="px-3 py-1 rounded-md text-xs font-bold text-sky-400"
+        >
+          Social
+        </button>
+        <button
+          type="button"
+          onClick={() => openSettingsTab('themes')}
+          className="px-3 py-1 rounded-md text-xs font-bold text-[var(--text-muted)]"
+        >
+          Settings
+        </button>
+      </nav>
 
       <IncomingServerRingBanner
         currentUserId={effectiveUserId}

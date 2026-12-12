@@ -12,3 +12,6 @@ downloads/*.AppImage
 downloads/*.deb
 downloads/*.tar.gz
 .vite/
+client/android/.gradle/
+client/android/app/build/
+client/ios/App/Pods/

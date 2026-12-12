@@ -50,11 +50,15 @@ const COBROWSE_CHANNEL_NAME = 'protutech_cobrowse_sync';
 const GOOGLE_HOME_URL = 'https://www.google.com/webhp?igu=1';
 
 const BOOKMARKS = [
-  { label: 'Google', url: GOOGLE_HOME_URL },
+  { label: 'TikTok', url: 'https://www.tiktok.com' },
   { label: 'YouTube', url: 'https://www.youtube.com' },
-  { label: 'Wikipedia', url: 'https://en.wikipedia.org' },
   { label: 'Twitch', url: 'https://www.twitch.tv' },
-  { label: 'GitHub', url: 'https://github.com' },
+  { label: 'Kick', url: 'https://kick.com' },
+  { label: 'Instagram', url: 'https://www.instagram.com' },
+  { label: 'X', url: 'https://x.com' },
+  { label: 'Reddit', url: 'https://www.reddit.com' },
+  { label: 'Spotify', url: 'https://open.spotify.com' },
+  { label: 'Google', url: GOOGLE_HOME_URL },
 ];
 
 function resolveBackendBaseUrl(): string {
@@ -515,7 +519,7 @@ export const SharedBrowserStage: React.FC<SharedBrowserStageProps> = ({
         )}
       </div>
 
-      {/* Full-Bleed Browser Viewport */}
+      {/* Full-Bleed Browser Viewport (Native GPU Webview in Desktop for 60 FPS TikTok/YouTube/Social) */}
       <div className="flex-1 bg-white relative overflow-hidden">
         {directVideo ? (
           <div className="w-full h-full bg-black flex items-center justify-center">
@@ -528,6 +532,14 @@ export const SharedBrowserStage: React.FC<SharedBrowserStageProps> = ({
               className="w-full h-full max-h-full object-contain"
             />
           </div>
+        ) : typeof window !== 'undefined' && window.electronAPI?.isElectron ? (
+          React.createElement('webview', {
+            key: `${activeTab.id}-${frameKey}`,
+            src: activeUrl,
+            partition: 'persist:social-media',
+            allowpopups: 'true',
+            style: { width: '100%', height: '100%', border: 'none', backgroundColor: '#ffffff' },
+          })
         ) : (
           <iframe
             key={`${activeTab.id}-${frameKey}-${useProxyBypass ? 'p' : 'd'}`}

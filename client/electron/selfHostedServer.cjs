@@ -3501,6 +3501,177 @@ startQr();
       return;
     }
 
+    // Game Discovery Hub: Steam, Roblox, Epic Games & Upcoming/Demos (10-min cache)
+    if (pathname === '/api/games/steam' && method === 'GET') {
+      const q = String(parsedUrl.searchParams.get('q') || '').trim();
+      const tab = String(parsedUrl.searchParams.get('tab') || 'featured').toLowerCase();
+      const cacheKey = `steam:${tab}:${q.toLowerCase()}`;
+      if (!global.__gameHubCache) global.__gameHubCache = new Map();
+      const cached = global.__gameHubCache.get(cacheKey);
+      if (cached && Date.now() - cached.ts < 10 * 60 * 1000) {
+        return sendJson(res, 200, cached.data);
+      }
+      const items = [];
+      try {
+        if (q || tab === 'demos') {
+          const term = q || 'demo';
+          const resp = await fetch(
+            `https://store.steampowered.com/api/storesearch/?term=${encodeURIComponent(term)}&l=english&cc=US`,
+            { signal: AbortSignal.timeout(7000) }
+          );
+          const data = await resp.json().catch(() => ({}));
+          for (const g of data.items || []) {
+            items.push({
+              id: String(g.id),
+              name: String(g.name || 'Steam Game'),
+              image: g.tiny_image || `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${g.id}/header.jpg`,
+              price: g.price ? `$${(g.price.final / 100).toFixed(2)}` : 'Free / Demo',
+              discountPercent: g.price?.discount_percent || 0,
+              isDemo: tab === 'demos' || /demo/i.test(String(g.name || '')),
+              storeUrl: `https://store.steampowered.com/app/${g.id}`,
+              launchUrl: `steam://run/${g.id}`,
+              platform: 'steam',
+            });
+          }
+        } else {
+          const resp = await fetch('https://store.steampowered.com/api/featuredcategories?cc=US&l=english', {
+            signal: AbortSignal.timeout(7000),
+          });
+          const data = await resp.json().catch(() => ({}));
+          const bucket =
+            tab === 'upcoming'
+              ? data.coming_soon?.items
+              : tab === 'top'
+                ? data.top_sellers?.items
+                : data.specials?.items || data.top_sellers?.items;
+          for (const g of (bucket || []).slice(0, 24)) {
+            items.push({
+              id: String(g.id),
+              name: String(g.name || 'Steam Game'),
+              image: g.large_capsule_image || g.header_image || `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${g.id}/header.jpg`,
+              price: g.final_price === 0 ? 'Free' : g.final_price ? `$${(g.final_price / 100).toFixed(2)}` : 'TBA',
+              discountPercent: Number(g.discount_percent || 0),
+              isDemo: false,
+              storeUrl: `https://store.steampowered.com/app/${g.id}`,
+              launchUrl: `steam://run/${g.id}`,
+              platform: 'steam',
+            });
+          }
+        }
+      } catch {
+        // Fallback to empty items
+      }
+      const payload = { ok: true, items };
+      global.__gameHubCache.set(cacheKey, { ts: Date.now(), data: payload });
+      return sendJson(res, 200, payload);
+    }
+
+    if (pathname === '/api/games/roblox' && method === 'GET') {
+      const q = String(parsedUrl.searchParams.get('q') || '').trim() || 'popular';
+      const cacheKey = `roblox:${q.toLowerCase()}`;
+      if (!global.__gameHubCache) global.__gameHubCache = new Map();
+      const cached = global.__gameHubCache.get(cacheKey);
+      if (cached && Date.now() - cached.ts < 10 * 60 * 1000) {
+        return sendJson(res, 200, cached.data);
+      }
+      const items = [];
+      try {
+        const resp = await fetch(
+          `https://apis.roblox.com/search-api/omni-search?searchQuery=${encodeURIComponent(q)}&sessionId=protutech`,
+          { signal: AbortSignal.timeout(7000) }
+        );
+        const data = await resp.json().catch(() => ({}));
+        for (const grp of data.searchResults || []) {
+          for (const c of grp.contents || []) {
+            if (!c.rootPlaceId && !c.universeId) continue;
+            const placeId = String(c.rootPlaceId || c.universeId);
+            items.push({
+              id: placeId,
+              name: String(c.name || 'Roblox Experience'),
+              creator: String(c.creatorName || 'Roblox'),
+              playing: Number(c.playerCount || 0),
+              image: `https://www.roblox.com/asset-thumbnail/image?assetId=${placeId}&width=420&height=236&format=png`,
+              price: 'Free',
+              storeUrl: `https://www.roblox.com/games/${placeId}`,
+              launchUrl: `roblox://placeId=${placeId}`,
+              platform: 'roblox',
+            });
+            if (items.length >= 24) break;
+          }
+          if (items.length >= 24) break;
+        }
+      } catch {
+        // Fallback below
+      }
+      if (items.length === 0) {
+        const fallback = [
+          { id: '2753915549', name: 'Blox Fruits', creator: 'Gamer Robot Inc', playing: 420000 },
+          { id: '4924922222', name: 'Brookhaven RP', creator: 'Wolfpaq', playing: 380000 },
+          { id: '17625359962', name: 'RIVALS', creator: 'Nosniy Games', playing: 190000 },
+          { id: '13772394625', name: 'Blade Ball', creator: 'Wiggity', playing: 95000 },
+          { id: '142823291', name: 'Murder Mystery 2', creator: 'Nikilis', playing: 110000 },
+          { id: '920587237', name: 'Adopt Me!', creator: 'Uplift Games', playing: 120000 },
+        ];
+        for (const f of fallback) {
+          items.push({
+            ...f,
+            image: `https://www.roblox.com/asset-thumbnail/image?assetId=${f.id}&width=420&height=236&format=png`,
+            price: 'Free',
+            storeUrl: `https://www.roblox.com/games/${f.id}`,
+            launchUrl: `roblox://placeId=${f.id}`,
+            platform: 'roblox',
+          });
+        }
+      }
+      const payload = { ok: true, items };
+      global.__gameHubCache.set(cacheKey, { ts: Date.now(), data: payload });
+      return sendJson(res, 200, payload);
+    }
+
+    if (pathname === '/api/games/epic' && method === 'GET') {
+      const q = String(parsedUrl.searchParams.get('q') || '').trim().toLowerCase();
+      const cacheKey = `epic:${q}`;
+      if (!global.__gameHubCache) global.__gameHubCache = new Map();
+      const cached = global.__gameHubCache.get(cacheKey);
+      if (cached && Date.now() - cached.ts < 10 * 60 * 1000) {
+        return sendJson(res, 200, cached.data);
+      }
+      const items = [];
+      try {
+        const resp = await fetch(
+          'https://store-site-backend-static.ak.epicgames.com/freeGamesPromotions?locale=en-US&country=US&allowCountries=US',
+          { signal: AbortSignal.timeout(7000) }
+        );
+        const data = await resp.json().catch(() => ({}));
+        const elements = data?.data?.Catalog?.searchStore?.elements || [];
+        for (const el of elements) {
+          const title = String(el.title || '');
+          if (q && !title.toLowerCase().includes(q)) continue;
+          const slug = el.catalogNs?.mappings?.[0]?.pageSlug || el.productSlug || el.urlSlug || '';
+          const img =
+            (el.keyImages || []).find((k) => k.type === 'OfferImageWide' || k.type === 'Thumbnail')?.url ||
+            el.keyImages?.[0]?.url ||
+            '';
+          const discPrice = el.price?.totalPrice?.discountPrice;
+          items.push({
+            id: String(el.id || title),
+            name: title,
+            image: img,
+            price: discPrice === 0 ? 'Free' : el.price?.totalPrice?.fmtPrice?.discountPrice || 'Store',
+            storeUrl: slug ? `https://store.epicgames.com/en-US/p/${slug}` : 'https://store.epicgames.com',
+            launchUrl: slug ? `com.epicgames.launcher://store/p/${slug}` : 'com.epicgames.launcher://store',
+            platform: 'epic',
+          });
+          if (items.length >= 24) break;
+        }
+      } catch {
+        // Ignore Epic API errors
+      }
+      const payload = { ok: true, items };
+      global.__gameHubCache.set(cacheKey, { ts: Date.now(), data: payload });
+      return sendJson(res, 200, payload);
+    }
+
     // Fetch OpenGraph / Twitter / screenshot preview metadata for a URL
     if (pathname === '/api/link-preview' && method === 'GET') {
       const targetUrl = String(parsedUrl.searchParams.get('url') || '').trim();

@@ -164,8 +164,15 @@ export function useAutoUpdater() {
         names.forEach(name => void caches.delete(name));
       });
     }
-    window.location.reload();
-  }, []);
+    try {
+      if (newVersion) localStorage.setItem('protutech_ota_version', newVersion);
+      const url = new URL(window.location.href);
+      url.searchParams.set('_v', newVersion || String(Date.now()));
+      window.location.replace(url.toString());
+    } catch {
+      window.location.reload();
+    }
+  }, [newVersion]);
 
   useEffect(() => {
     const onPrefChange = (e: Event) => {
