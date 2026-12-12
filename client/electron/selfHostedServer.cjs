@@ -2166,22 +2166,43 @@ function createRequestHandler(dataDir) {
             ]
           : undefined;
       const avatarDecorationUrl = u.avatar_decoration_data?.asset
-        ? `/api/discord/media?url=${encodeURIComponent(
-            `https://cdn.discordapp.com/avatar-decoration-presets/${u.avatar_decoration_data.asset}.png?size=160&passthrough=true`
-          )}`
+        ? `https://cdn.discordapp.com/avatar-decoration-presets/${u.avatar_decoration_data.asset}.png?size=160&passthrough=true`
         : undefined;
       const nameplateUrl = u.collectibles?.nameplate?.asset
-        ? `/api/discord/media?url=${encodeURIComponent(
-            `https://cdn.discordapp.com/assets/collectibles/${u.collectibles.nameplate.asset}static.png`
-          )}`
+        ? `https://cdn.discordapp.com/assets/collectibles/${u.collectibles.nameplate.asset}static.png`
         : undefined;
+      const nameplateVideoUrl = u.collectibles?.nameplate?.asset
+        ? `https://cdn.discordapp.com/assets/collectibles/${u.collectibles.nameplate.asset}asset.webm`
+        : undefined;
+      const displayNameStyle = u.display_name_styles
+        ? {
+            fontId: Number(u.display_name_styles.font_id || 0),
+            effectId: Number(u.display_name_styles.effect_id || 0),
+            colors: Array.isArray(u.display_name_styles.colors)
+              ? u.display_name_styles.colors.map(
+                  (c) => `#${(Number(c) & 0xffffff).toString(16).padStart(6, '0')}`
+                )
+              : [],
+          }
+        : undefined;
+      const profileEffect = up.profile_effect?.id
+        ? {
+            id: String(up.profile_effect.id),
+            skuId: up.profile_effect.sku_id ? String(up.profile_effect.sku_id) : undefined,
+          }
+        : undefined;
+      const widgets = Array.isArray(d.widgets)
+        ? d.widgets
+        : Array.isArray(up.widgets)
+          ? up.widgets
+          : [];
       const badgeItems = Array.isArray(d.badges)
         ? d.badges
             .map((b) => ({
               id: String(b.id || ''),
               description: String(b.description || b.id || ''),
               iconUrl: b.icon
-                ? `/api/discord/media?url=${encodeURIComponent(`https://cdn.discordapp.com/badge-icons/${b.icon}.png`)}`
+                ? `https://cdn.discordapp.com/badge-icons/${b.icon}.png`
                 : undefined,
               link: b.link ? String(b.link) : undefined,
             }))
@@ -2222,7 +2243,7 @@ function createRequestHandler(dataDir) {
               guildId: pg.identity_guild_id ? String(pg.identity_guild_id) : undefined,
               badgeUrl:
                 pg.identity_guild_id && pg.badge
-                  ? `/api/discord/media?url=${encodeURIComponent(`https://cdn.discordapp.com/clan-badges/${pg.identity_guild_id}/${pg.badge}.png?size=32`)}`
+                  ? `https://cdn.discordapp.com/clan-badges/${pg.identity_guild_id}/${pg.badge}.png?size=32`
                   : undefined,
             }
           : undefined;
@@ -2236,6 +2257,10 @@ function createRequestHandler(dataDir) {
         themeColors,
         avatarDecorationUrl,
         nameplateUrl,
+        nameplateVideoUrl,
+        displayNameStyle,
+        profileEffect,
+        widgets,
         bio: up.bio || u.bio || '',
         pronouns: up.pronouns || '',
         createdAt,
@@ -2265,6 +2290,9 @@ function createRequestHandler(dataDir) {
         themeColors: prof.themeColors || existing.themeColors,
         avatarDecorationUrl: prof.avatarDecorationUrl || existing.avatarDecorationUrl,
         nameplateUrl: prof.nameplateUrl || existing.nameplateUrl,
+        nameplateVideoUrl: prof.nameplateVideoUrl || existing.nameplateVideoUrl,
+        displayNameStyle: prof.displayNameStyle || existing.displayNameStyle,
+        profileEffectMeta: prof.profileEffect || existing.profileEffectMeta,
         bio: prof.bio ?? existing.bio,
         pronouns: prof.pronouns ?? existing.pronouns,
         discordId: prof.id,

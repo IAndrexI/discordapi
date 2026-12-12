@@ -25,8 +25,10 @@ import { proxmoxRpc, type ProxmoxRpcSnapshot } from '../services/proxmoxRpc';
 import {
   userProfileService,
   NAMEPLATE_PRESETS,
+  normalizeDiscordAssetUrl,
   type UserProfileCustomizations,
 } from '../services/userProfile';
+import { DiscordStatusIcon } from './UserProfileModal';
 import { desktopBridge } from '../services/desktopBridge';
 import { overlayService, type OverlayConfig } from '../services/overlay';
 
@@ -116,7 +118,10 @@ export const UserBar: React.FC<UserBarProps> = ({
         customStatusEmoji?: string;
       }>).detail;
       applyDiscordStatus(detail);
-      if (!userProfileService.getProfile().mirroredFromDiscordAt) {
+      if (
+        !userProfileService.getProfile().mirroredFromDiscordAt ||
+        !userProfileService.getProfile().nameplateVideoUrl
+      ) {
         void userProfileService.mirrorFromDiscord(false);
       }
     };
@@ -212,26 +217,11 @@ export const UserBar: React.FC<UserBarProps> = ({
   const effectiveAvatar = profile.avatarUrl.trim() || avatarUrl;
   const presence = profile.presence;
   const decorationClass = userProfileService.getDecorationClass(profile.avatarDecoration);
-  const nameplateStyle =
-    profile.nameplate && profile.nameplate !== 'none'
-      ? NAMEPLATE_PRESETS.find(n => n.id === profile.nameplate)?.gradient
-      : undefined;
+  const normalizedNameplateUrl = normalizeDiscordAssetUrl(profile.nameplateUrl);
+  const normalizedNameplateVideoUrl = normalizeDiscordAssetUrl(profile.nameplateVideoUrl);
+  const normalizedDecorationUrl = normalizeDiscordAssetUrl(profile.avatarDecorationUrl);
   const isDesktopApp = desktopBridge.isDesktopApp();
   const isMobileScreen = typeof window !== 'undefined' && window.innerWidth < 768;
-
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'online':
-        return 'bg-[var(--status-online)]';
-      case 'idle':
-        return 'bg-[var(--status-idle)]';
-      case 'dnd':
-        return 'bg-[var(--status-dnd)]';
-      case 'offline':
-      default:
-        return 'bg-[var(--status-offline)]';
-    }
-  };
 
   const statusSubtitle =
     presence === 'dnd' ? 'Busy' : presence === 'offline' ? 'Invisible' : presence;
@@ -479,16 +469,28 @@ export const UserBar: React.FC<UserBarProps> = ({
         aria-expanded={showStatusPicker}
         aria-haspopup="dialog"
         style={
-          profile.nameplateUrl
-            ? { backgroundImage: `url("${profile.nameplateUrl}")`, backgroundSize: 'cover', backgroundPosition: 'center' }
-            : nameplateStyle
-              ? { background: nameplateStyle }
+          normalizedNameplateUrl && !normalizedNameplateVideoUrl
+            ? { backgroundImage: `url("${normalizedNameplateUrl}")`, backgroundSize: 'cover', backgroundPosition: 'center' }
+            : !normalizedNameplateVideoUrl && profile.nameplate && profile.nameplate !== 'none'
+              ? { background: NAMEPLATE_PRESETS.find(n => n.id === profile.nameplate)?.gradient }
               : undefined
         }
-        className="flex items-center gap-1.5 p-1 rounded hover:bg-[var(--bg-item-hover)] cursor-pointer flex-1 min-w-0 transition-colors text-left"
+        className="flex items-center gap-1.5 p-1 rounded hover:bg-[var(--bg-item-hover)] cursor-pointer flex-1 min-w-0 transition-colors text-left relative overflow-hidden"
         title="Status"
       >
-        <div className="relative flex-shrink-0">
+        {normalizedNameplateVideoUrl && (
+          <video
+            src={normalizedNameplateVideoUrl}
+            poster={normalizedNameplateUrl}
+            autoPlay
+            loop
+            muted
+            playsInline
+            aria-hidden="true"
+            className="absolute inset-0 w-full h-full object-cover opacity-55 pointer-events-none"
+          />
+        )}
+        <div className="relative flex-shrink-0 z-10">
           <div className={`rounded-full ${decorationClass}`}>
             {effectiveAvatar ? (
               <img
@@ -502,9 +504,9 @@ export const UserBar: React.FC<UserBarProps> = ({
               </div>
             )}
           </div>
-          {profile.avatarDecorationUrl && (
+          {normalizedDecorationUrl && (
             <img
-              src={profile.avatarDecorationUrl}
+              src={normalizedDecorationUrl}
               alt=""
               aria-hidden="true"
               className="absolute -inset-1 w-9 h-9 pointer-events-none select-none object-contain"
@@ -513,14 +515,12 @@ export const UserBar: React.FC<UserBarProps> = ({
           {profile.avatarDecoration === 'discord_crown' && (
             <Crown className="w-3 h-3 text-[var(--status-idle)] absolute -top-1.5 -right-0.5" />
           )}
-          <span
-            className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full ${getStatusColor(
-              presence
-            )} ring-2 ring-[var(--bg-userpanel)]`}
-          />
+          <span className="absolute -bottom-0.5 -right-0.5 z-10">
+            <DiscordStatusIcon presence={presence} size="sm" />
+          </span>
         </div>
 
-        <div className="flex flex-col min-w-0 leading-tight">
+        <div className="flex flex-col min-w-0 leading-tight relative z-10">
           <div className="flex items-center gap-1 min-w-0">
             <span className="text-[12px] font-semibold text-[var(--text-header)] truncate">
               {username}

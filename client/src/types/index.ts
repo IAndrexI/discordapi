@@ -5,6 +5,17 @@ export interface DiscordBadgeItem {
   link?: string;
 }
 
+export interface DiscordDisplayNameStyle {
+  fontId?: number;
+  effectId?: number;
+  colors?: string[];
+}
+
+export interface DiscordProfileEffectMeta {
+  id: string;
+  skuId?: string;
+}
+
 export interface MatrixUser {
   userId: string;
   username?: string;
@@ -36,6 +47,9 @@ export interface MatrixUser {
   avatarDecoration?: 'none' | 'cyber_ring' | 'neon_pulse' | 'plasma_aura' | 'discord_crown';
   avatarDecorationUrl?: string;
   nameplateUrl?: string;
+  nameplateVideoUrl?: string;
+  displayNameStyle?: DiscordDisplayNameStyle;
+  profileEffectMeta?: DiscordProfileEffectMeta;
   badges?: string[];
   badgeItems?: DiscordBadgeItem[];
   isDiscordBridged?: boolean;

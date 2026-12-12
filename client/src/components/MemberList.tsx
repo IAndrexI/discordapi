@@ -2,6 +2,7 @@ import React from 'react';
 import { PhoneCall, Crown, Monitor, Smartphone, Globe, Volume2, Video } from 'lucide-react';
 import type { MatrixUser } from '../types';
 import { DiscordGuildTagBadge } from './DiscordMessageFormat';
+import { normalizeDiscordAssetUrl } from '../services/userProfile';
 
 export interface ActiveVoiceInfo {
   roomId: string;
@@ -148,7 +149,7 @@ const MemberItem: React.FC<{
         )}
         {user.avatarDecorationUrl && (
           <img
-            src={user.avatarDecorationUrl}
+            src={normalizeDiscordAssetUrl(user.avatarDecorationUrl)}
             alt=""
             aria-hidden="true"
             className="absolute -inset-1 w-10 h-10 pointer-events-none select-none object-contain"

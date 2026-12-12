@@ -1,5 +1,116 @@
 import { matrix } from './matrix';
-import type { DiscordBadgeItem, DiscordGuildTag } from '../types';
+import type {
+  DiscordBadgeItem,
+  DiscordDisplayNameStyle,
+  DiscordGuildTag,
+  DiscordProfileEffectMeta,
+} from '../types';
+
+export function normalizeDiscordAssetUrl(url?: string): string | undefined {
+  if (!url || typeof url !== 'string') return undefined;
+  const trimmed = url.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith('/api/discord/media?')) {
+    const qIdx = trimmed.indexOf('url=');
+    if (qIdx >= 0) {
+      try {
+        const raw = trimmed.slice(qIdx + 4).split('&')[0];
+        const decoded = decodeURIComponent(raw);
+        if (
+          decoded.startsWith('https://cdn.discordapp.com/') ||
+          decoded.startsWith('https://media.discordapp.net/')
+        ) {
+          return decoded;
+        }
+      } catch {
+        return trimmed;
+      }
+    }
+  }
+  return trimmed;
+}
+
+export interface ProfileBoardWidget {
+  id: string;
+  gameName: string;
+  subtitle?: string;
+  imageUrl?: string;
+  stats: Array<{ label: string; value: string }>;
+}
+
+const BOARD_WIDGETS_KEY = 'protutech_profile_widgets_v1';
+
+export const SUGGESTED_BOARD_GAMES: Array<Omit<ProfileBoardWidget, 'id'>> = [
+  {
+    gameName: 'Arknights: Endfield',
+    subtitle: 'Server: -',
+    stats: [
+      { label: 'Authority Level', value: '—' },
+      { label: 'Operators', value: '—' },
+      { label: 'Path of Glory', value: '—' },
+    ],
+  },
+  {
+    gameName: 'Where Winds Meet',
+    subtitle: 'Jianghu Explorer',
+    stats: [
+      { label: 'Martial Mastery', value: '—' },
+      { label: 'Regions', value: '—' },
+    ],
+  },
+  {
+    gameName: 'Counter-Strike 2',
+    subtitle: 'Premier / Competitive',
+    stats: [
+      { label: 'Premier Rating', value: '—' },
+      { label: 'Hours Played', value: '—' },
+    ],
+  },
+  {
+    gameName: 'HELLDIVERS 2',
+    subtitle: 'Galactic War',
+    stats: [
+      { label: 'Rank', value: '—' },
+      { label: 'Missions', value: '—' },
+    ],
+  },
+];
+
+export function getBoardWidgets(): ProfileBoardWidget[] {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(BOARD_WIDGETS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveBoardWidgets(widgets: ProfileBoardWidget[]): ProfileBoardWidget[] {
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(BOARD_WIDGETS_KEY, JSON.stringify(widgets));
+    } catch {
+      // ignore
+    }
+  }
+  return widgets;
+}
+
+export function addBoardWidget(widget: Omit<ProfileBoardWidget, 'id'>): ProfileBoardWidget[] {
+  const current = getBoardWidgets();
+  const next: ProfileBoardWidget[] = [
+    ...current,
+    { ...widget, id: `w_${Date.now()}_${Math.random().toString(36).slice(2, 6)}` },
+  ];
+  return saveBoardWidgets(next);
+}
+
+export function removeBoardWidget(id: string): ProfileBoardWidget[] {
+  return saveBoardWidgets(getBoardWidgets().filter(w => w.id !== id));
+}
 
 export type AvatarDecorationId =
   | 'none'
@@ -124,6 +235,9 @@ export interface UserProfileCustomizations {
   avatarDecorationUrl?: string;
   nameplate?: NameplateId;
   nameplateUrl?: string;
+  nameplateVideoUrl?: string;
+  displayNameStyle?: DiscordDisplayNameStyle;
+  profileEffectMeta?: DiscordProfileEffectMeta;
   profileEffect?: ProfileEffectId;
   nitroEnabled?: boolean;
   badges: string[];
@@ -252,6 +366,15 @@ class UserProfileService {
         return {
           ...defaults,
           ...parsed,
+          avatarDecorationUrl: normalizeDiscordAssetUrl(parsed.avatarDecorationUrl),
+          nameplateUrl: normalizeDiscordAssetUrl(parsed.nameplateUrl),
+          nameplateVideoUrl: normalizeDiscordAssetUrl(parsed.nameplateVideoUrl),
+          guildTag: parsed.guildTag
+            ? { ...parsed.guildTag, badgeUrl: normalizeDiscordAssetUrl(parsed.guildTag.badgeUrl) }
+            : undefined,
+          badgeItems: Array.isArray(parsed.badgeItems)
+            ? parsed.badgeItems.map(b => ({ ...b, iconUrl: normalizeDiscordAssetUrl(b.iconUrl) }))
+            : [],
           presence: presenceValid ? parsed.presence! : defaults.presence,
           avatarDecoration: decorationValid ? parsed.avatarDecoration! : defaults.avatarDecoration,
           badges: Array.isArray(parsed.badges) ? parsed.badges : defaults.badges,
@@ -424,14 +547,22 @@ class UserProfileService {
           bannerColor: prof.accentColor || prof.themeColors?.[0] || '#04214e',
           accentColor: prof.accentColor || prof.themeColors?.[0] || '#04214e',
           themeColors: prof.themeColors,
-          avatarDecorationUrl: prof.avatarDecorationUrl || '',
-          nameplateUrl: prof.nameplateUrl || '',
+          avatarDecorationUrl: normalizeDiscordAssetUrl(prof.avatarDecorationUrl) || '',
+          nameplateUrl: normalizeDiscordAssetUrl(prof.nameplateUrl) || '',
+          nameplateVideoUrl: normalizeDiscordAssetUrl(prof.nameplateVideoUrl) || '',
+          displayNameStyle: prof.displayNameStyle,
+          profileEffectMeta: prof.profileEffect,
           nameplate: 'none',
           bio: prof.bio || '',
           pronouns: prof.pronouns || '',
-          guildTag: prof.guildTag,
+          guildTag: prof.guildTag
+            ? { ...prof.guildTag, badgeUrl: normalizeDiscordAssetUrl(prof.guildTag.badgeUrl) }
+            : undefined,
           badges: prof.badges || [],
-          badgeItems: prof.badgeItems || [],
+          badgeItems: (prof.badgeItems || []).map(b => ({
+            ...b,
+            iconUrl: normalizeDiscordAssetUrl(b.iconUrl),
+          })),
           connections: [...syncedConns, ...manualConns],
           discordId: prof.id,
           createdAt: prof.createdAt ?? null,

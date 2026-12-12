@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { ExternalLink, Check, Copy } from 'lucide-react';
+import { normalizeDiscordAssetUrl } from '../services/userProfile';
 import type {
   DiscordActionRow,
   DiscordEmbed,
@@ -84,7 +85,8 @@ function renderInlineTokens(
   text: string,
   keyPrefix: string,
   isEmojiOnly = false,
-  onMentionClick?: (userId: string, displayName: string) => void
+  onMentionClick?: (userId: string, displayName: string) => void,
+  depth = 0
 ): React.ReactNode[] {
   if (!text) return [];
   const tokenRegex =
@@ -218,27 +220,52 @@ function renderInlineTokens(
 
     // Bold **text**
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
-      return <strong key={k} className="font-bold text-[var(--text-header)]">{part.slice(2, -2)}</strong>;
+      const inner = part.slice(2, -2);
+      return (
+        <strong key={k} className="font-bold text-[var(--text-header)]">
+          {depth < 3 ? renderInlineTokens(inner, `${k}_b`, isEmojiOnly, onMentionClick, depth + 1) : inner}
+        </strong>
+      );
     }
 
     // Underline __text__
     if (part.startsWith('__') && part.endsWith('__') && part.length > 4) {
-      return <u key={k}>{part.slice(2, -2)}</u>;
+      const inner = part.slice(2, -2);
+      return (
+        <u key={k}>
+          {depth < 3 ? renderInlineTokens(inner, `${k}_u`, isEmojiOnly, onMentionClick, depth + 1) : inner}
+        </u>
+      );
     }
 
     // Strikethrough ~~text~~
     if (part.startsWith('~~') && part.endsWith('~~') && part.length > 4) {
-      return <s key={k} className="opacity-75">{part.slice(2, -2)}</s>;
+      const inner = part.slice(2, -2);
+      return (
+        <s key={k} className="opacity-75">
+          {depth < 3 ? renderInlineTokens(inner, `${k}_s`, isEmojiOnly, onMentionClick, depth + 1) : inner}
+        </s>
+      );
     }
 
     // Spoiler ||text||
     if (part.startsWith('||') && part.endsWith('||') && part.length > 4) {
-      return <SpoilerSpan key={k}>{part.slice(2, -2)}</SpoilerSpan>;
+      const inner = part.slice(2, -2);
+      return (
+        <SpoilerSpan key={k}>
+          {depth < 3 ? renderInlineTokens(inner, `${k}_sp`, isEmojiOnly, onMentionClick, depth + 1) : inner}
+        </SpoilerSpan>
+      );
     }
 
     // Italic *text*
     if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
-      return <em key={k}>{part.slice(1, -1)}</em>;
+      const inner = part.slice(1, -1);
+      return (
+        <em key={k}>
+          {depth < 3 ? renderInlineTokens(inner, `${k}_i`, isEmojiOnly, onMentionClick, depth + 1) : inner}
+        </em>
+      );
     }
 
     // Markdown link [label](url)
@@ -548,7 +575,11 @@ export const DiscordGuildTagBadge: React.FC<{
       }`}
     >
       {guildTag.badgeUrl && (
-        <img src={guildTag.badgeUrl} alt="" className="w-3 h-3 rounded-sm object-contain flex-shrink-0" />
+        <img
+          src={normalizeDiscordAssetUrl(guildTag.badgeUrl)}
+          alt=""
+          className="w-3 h-3 rounded-sm object-contain flex-shrink-0"
+        />
       )}
       <span>{guildTag.tag}</span>
     </span>

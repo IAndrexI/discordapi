@@ -18,6 +18,10 @@ export interface DiscordFullProfile {
   themeColors?: [string, string];
   avatarDecorationUrl?: string;
   nameplateUrl?: string;
+  nameplateVideoUrl?: string;
+  displayNameStyle?: { fontId?: number; effectId?: number; colors?: string[] };
+  profileEffect?: { id: string; skuId?: string };
+  widgets?: unknown[];
   bio?: string;
   pronouns?: string;
   createdAt?: number | null;

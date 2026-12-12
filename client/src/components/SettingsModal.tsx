@@ -1486,12 +1486,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               {/* Live Profile Card Preview */}
               <div
-                className="rounded-xl overflow-hidden border shadow-xl bg-[var(--bg-userpanel)]"
+                className="rounded-xl overflow-hidden border shadow-xl bg-[#0c0d10]"
                 style={
                   profileDraft.themeColors && profileDraft.themeColors.length >= 2
                     ? {
                         borderColor: `${profileDraft.themeColors[0]}cc`,
-                        background: `linear-gradient(180deg, ${profileDraft.themeColors[0]}ee 0%, ${profileDraft.themeColors[1]}f2 100%)`,
+                        background:
+                          'linear-gradient(180deg, rgba(12,13,16,0.98) 0%, rgba(19,20,25,0.96) 55%, rgba(34,36,42,0.92) 100%)',
                       }
                     : { borderColor: profileDraft.accentColor || 'var(--discord-blurple)' }
                 }

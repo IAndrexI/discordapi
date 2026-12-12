@@ -23,7 +23,7 @@ function extractGuildTag(userObj) {
   const gid = pg.identity_guild_id ? String(pg.identity_guild_id) : undefined;
   const badgeUrl =
     gid && pg.badge
-      ? toClientMediaUrl(`https://cdn.discordapp.com/clan-badges/${gid}/${pg.badge}.png?size=32`)
+      ? `https://cdn.discordapp.com/clan-badges/${gid}/${pg.badge}.png?size=32`
       : undefined;
   return {
     tag: String(pg.tag).slice(0, 8),
