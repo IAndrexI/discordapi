@@ -1786,7 +1786,7 @@ const ChatInputBar = React.memo<ChatInputBarProps>(
 
 ChatInputBar.displayName = 'ChatInputBar';
 
-export const ChatArea: React.FC<ChatAreaProps> = ({
+export const ChatArea: React.FC<ChatAreaProps> = React.memo(({
   room,
   messages,
   onSendMessage,
@@ -1818,6 +1818,10 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   const [inviteSearch, setInviteSearch] = useState('');
   const [invitedRoomIds, setInvitedRoomIds] = useState<Record<string, boolean>>({});
   const [activeStreamTarget, setActiveStreamTarget] = useState<DiscordStreamTarget | null>(null);
+  const [visibleMessageLimit, setVisibleMessageLimit] = useState(80);
+  useEffect(() => {
+    setVisibleMessageLimit(80);
+  }, [room.id]);
 
   useEffect(() => {
     setSlowmodeRemaining(0);
@@ -2562,8 +2566,20 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             </p>
           </div>
         ) : (
-          displayedMessages.map((msg, index) => {
-            const prevMsg = displayedMessages[index - 1];
+          <>
+            {displayedMessages.length > visibleMessageLimit && (
+              <div className="flex justify-center py-2">
+                <button
+                  type="button"
+                  onClick={() => setVisibleMessageLimit(v => v + 80)}
+                  className="px-3 py-1 rounded-full bg-[var(--bg-channels)] hover:bg-[var(--discord-blurple)] text-xs font-semibold text-[var(--text-normal)] hover:text-white border border-[var(--border-subtle)] transition-colors cursor-pointer"
+                >
+                  Show earlier messages ({displayedMessages.length - visibleMessageLimit} more)
+                </button>
+              </div>
+            )}
+            {displayedMessages.slice(-visibleMessageLimit).map((msg, index, sliced) => {
+            const prevMsg = sliced[index - 1];
             const isSameSender = Boolean(
               prevMsg &&
                 prevMsg.sender === msg.sender &&
@@ -2593,7 +2609,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 onAddReaction={onAddReaction}
               />
             );
-          })
+          })}
+          </>
         )}
         <div ref={messagesEndRef} />
       </div>
@@ -2743,4 +2760,4 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       />
     </div>
   );
-};
+});

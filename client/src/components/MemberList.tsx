@@ -9,7 +9,7 @@ export interface MemberListProps {
   currentUserId?: string;
 }
 
-export const MemberList: React.FC<MemberListProps> = ({ members, onSelectUser, onRingUser, currentUserId }) => {
+export const MemberList: React.FC<MemberListProps> = React.memo(({ members, onSelectUser, onRingUser, currentUserId }) => {
   const onlineMembers = members.filter(m => m.presence !== 'offline');
   const offlineMembers = members.filter(m => m.presence === 'offline');
 
@@ -56,7 +56,7 @@ export const MemberList: React.FC<MemberListProps> = ({ members, onSelectUser, o
       )}
     </aside>
   );
-};
+});
 
 const MemberItem: React.FC<{ user: MatrixUser; isOffline?: boolean; onSelect?: () => void; onRing?: () => void }> = ({
   user,

@@ -4,6 +4,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const zlib = require('node:zlib');
 const {
   createAccountService,
   handleAccountRoutes,
@@ -859,6 +860,7 @@ function createDatabaseStore(dataDir) {
       if (!Array.isArray(db.files)) db.files = [];
       if (!Array.isArray(db.soundboard)) db.soundboard = [];
       if (!db.media || typeof db.media !== 'object') db.media = {};
+      if (!db.guildMembers || typeof db.guildMembers !== 'object') db.guildMembers = {};
 
       // Migration cleanup: permanently remove legacy Bridged Lounge, Protutech HQ, and seed bots/people
       const LEGACY_USER_IDS = new Set([
@@ -900,33 +902,85 @@ function createDatabaseStore(dataDir) {
             r.name !== 'Nova (Bridge)' &&
             r.name !== 'Minecraft SMP Bridge'
         )
-        .map((r) => ({
-          ...r,
-          members: Array.isArray(r.members)
+        .map((r) => {
+          let members = Array.isArray(r.members)
             ? r.members.filter((m) => !LEGACY_USER_IDS.has(m.userId))
-            : [],
-        }));
+            : [];
+          if (r.discordGuildId && !r.isDirect && !r.isGroupChat) {
+            const gid = String(r.discordGuildId);
+            if (members.length > 1 && (!Array.isArray(db.guildMembers[gid]) || db.guildMembers[gid].length === 0)) {
+              db.guildMembers[gid] = members;
+            }
+            members = [];
+          }
+          return { ...r, members };
+        });
       if (db.rooms.length === 0) db.rooms = defaults.rooms;
     } catch {
       db = defaults;
     }
   }
+  if (!db.guildMembers || typeof db.guildMembers !== 'object') db.guildMembers = {};
 
-  function save() {
+  let saveTimer = null;
+  let isWriting = false;
+  let pendingWrite = false;
+
+  function saveSync() {
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
     try {
       const tmpPath = `${dbPath}.tmp`;
-      fs.writeFileSync(tmpPath, JSON.stringify(db, null, 2), 'utf8');
+      fs.writeFileSync(tmpPath, JSON.stringify(db), 'utf8');
       fs.renameSync(tmpPath, dbPath);
     } catch {
       try {
-        fs.writeFileSync(dbPath, JSON.stringify(db, null, 2), 'utf8');
+        fs.writeFileSync(dbPath, JSON.stringify(db), 'utf8');
       } catch {
         // Ignore transient write failures
       }
     }
   }
 
-  save();
+  async function flushAsync() {
+    if (isWriting) {
+      pendingWrite = true;
+      return;
+    }
+    isWriting = true;
+    try {
+      const tmpPath = `${dbPath}.tmp`;
+      await fs.promises.writeFile(tmpPath, JSON.stringify(db), 'utf8');
+      await fs.promises.rename(tmpPath, dbPath);
+    } catch {
+      try {
+        await fs.promises.writeFile(dbPath, JSON.stringify(db), 'utf8');
+      } catch {
+        // Ignore transient write failures
+      }
+    } finally {
+      isWriting = false;
+      if (pendingWrite) {
+        pendingWrite = false;
+        save();
+      }
+    }
+  }
+
+  function save() {
+    if (saveTimer) return;
+    saveTimer = setTimeout(() => {
+      saveTimer = null;
+      void flushAsync();
+    }, 1200);
+  }
+
+  saveSync();
+  if (typeof process !== 'undefined' && process.on) {
+    process.on('beforeExit', saveSync);
+  }
 
   return {
     resolvedDir,
@@ -938,6 +992,7 @@ function createDatabaseStore(dataDir) {
       return db;
     },
     save,
+    saveSync,
   };
 }
 
@@ -1600,7 +1655,7 @@ function createRequestHandler(dataDir) {
           ? modeParam
           : db.mode || 'hybrid';
 
-      const allGuilds = hydrateGuildsWithRooms(db);
+      const allGuilds = (db.guilds || []).map((g) => ({ ...g, channels: [] }));
       const filteredGuilds =
         activeMode === 'proprietary'
           ? allGuilds.filter((g) => g.serverKind !== 'discord' && !g.isAlwaysSynced)
@@ -1610,7 +1665,7 @@ function createRequestHandler(dataDir) {
           ? db.rooms.filter((r) => r.syncSource !== 'discord' || r.isDirect || r.isGroupChat)
           : db.rooms;
 
-      sendJson(res, 200, {
+      const payloadJson = JSON.stringify({
         mode: activeMode,
         rooms: filteredRooms,
         guilds: filteredGuilds,
@@ -1619,6 +1674,23 @@ function createRequestHandler(dataDir) {
         webhooks: db.webhooks,
         cobrowse: db.cobrowse,
       });
+      const acceptEnc = String(req.headers['accept-encoding'] || '');
+      if (acceptEnc.includes('gzip')) {
+        const gz = zlib.gzipSync(Buffer.from(payloadJson, 'utf8'), { level: 1 });
+        res.writeHead(200, {
+          ...CORS_HEADERS,
+          'Content-Type': 'application/json; charset=utf-8',
+          'Content-Encoding': 'gzip',
+          'Content-Length': gz.length,
+        });
+        res.end(gz);
+        return;
+      }
+      res.writeHead(200, {
+        ...CORS_HEADERS,
+        'Content-Type': 'application/json; charset=utf-8',
+      });
+      res.end(payloadJson);
       return;
     }
 
@@ -3528,6 +3600,36 @@ startQr();
         global.__linkPreviewCache.delete(firstKey);
       }
       return sendJson(res, 200, result);
+    }
+
+    // On-demand guild member list (normalized storage, zero duplication across channels)
+    const guildMembersMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/members$/);
+    if (guildMembersMatch && method === 'GET') {
+      const rawGuildId = decodeURIComponent(guildMembersMatch[1]);
+      const localGuild = (db.guilds || []).find(
+        (g) => g.id === rawGuildId || g.discordGuildId === rawGuildId || g.id === `dc_guild_${rawGuildId}`
+      );
+      const discordGuildId = localGuild?.discordGuildId || rawGuildId.replace(/^dc_guild_/, '');
+      let members =
+        (db.guildMembers && Array.isArray(db.guildMembers[String(discordGuildId)])
+          ? db.guildMembers[String(discordGuildId)]
+          : null) || [];
+      if (members.length === 0) {
+        const seen = new Map();
+        for (const r of db.rooms || []) {
+          if (r.guildId === (localGuild?.id || rawGuildId) || r.discordGuildId === discordGuildId) {
+            for (const m of r.members || []) {
+              if (m?.userId && !seen.has(m.userId)) seen.set(m.userId, m);
+            }
+          }
+        }
+        members = Array.from(seen.values());
+      }
+      if (members.length === 0 && db.users['@andrex:local.protutech']) {
+        members = [db.users['@andrex:local.protutech']];
+      }
+      sendJson(res, 200, { ok: true, guildId: localGuild?.id || rawGuildId, members });
+      return;
     }
 
     // Return all cloned custom Discord server emojis (1:1 bridge)

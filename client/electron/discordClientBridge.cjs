@@ -313,11 +313,10 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
     if (!map || map.size === 0) return;
     const selfUser = store.db.users['@andrex:local.protutech'];
     const memberList = [selfUser, ...Array.from(map.values())].filter(Boolean).slice(0, 500);
-    for (const r of store.db.rooms || []) {
-      if (String(r.discordGuildId || '') === gid) {
-        r.members = memberList;
-      }
+    if (!store.db.guildMembers || typeof store.db.guildMembers !== 'object') {
+      store.db.guildMembers = {};
     }
+    store.db.guildMembers[gid] = memberList;
   }
 
   function subscribeGuildMemberList(discordGuildId, discordChannelId) {
@@ -359,7 +358,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
         }
         applyGuildMembersToRooms(gid);
         store.save();
-        broadcastEvent('rooms_updated', { source: 'sync_guild_members', guildId: gid });
+        broadcastEvent('guild_members_delta', { guildId: `dc_guild_${gid}`, discordGuildId: gid, count: guildMembersMap.get(gid)?.size || 0 });
       }
     } catch {
       // Some servers restrict REST /members; OP 14 GW subscription still populates guildMembersMap
@@ -630,9 +629,9 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
   }
 
   function syncRoomActiveCall(channelId, ringing = false) {
-    if (!channelId) return;
+    if (!channelId) return null;
     const room = findRoomByDiscordChannelId(channelId);
-    if (!room) return;
+    if (!room) return null;
     const participants = Array.from((voiceStatesByChannel.get(String(channelId)) || new Map()).values());
     if (participants.length > 0) {
       room.activeCall = {
@@ -643,6 +642,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
     } else {
       delete room.activeCall;
     }
+    return { roomId: room.id, channelId: String(channelId), activeCall: room.activeCall || null };
   }
 
   function applyVoiceStateEntry(vs, usersMap) {
@@ -1253,20 +1253,19 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       if (chId) {
         if (d.unavailable === true) {
           voiceStatesByChannel.delete(chId);
-          syncRoomActiveCall(chId, false);
-        } else {
-          if (eventName === 'CALL_CREATE' || Array.isArray(d.voice_states)) {
-            voiceStatesByChannel.delete(chId);
-            if (Array.isArray(d.voice_states)) {
-              for (const vs of d.voice_states) {
-                applyVoiceStateEntry({ ...vs, channel_id: chId }, null);
-              }
+        } else if (eventName === 'CALL_CREATE' || Array.isArray(d.voice_states)) {
+          voiceStatesByChannel.delete(chId);
+          if (Array.isArray(d.voice_states)) {
+            for (const vs of d.voice_states) {
+              applyVoiceStateEntry({ ...vs, channel_id: chId }, null);
             }
           }
-          syncRoomActiveCall(chId, Array.isArray(d.ringing) && d.ringing.length > 0);
         }
+        const delta = syncRoomActiveCall(chId, d.unavailable !== true && Array.isArray(d.ringing) && d.ringing.length > 0);
         store.save();
-        broadcastEvent('rooms_updated', { source: eventName.toLowerCase(), channelId: chId });
+        if (delta) {
+          broadcastEvent('voice_state_delta', delta);
+        }
       }
       return;
     }
@@ -1275,9 +1274,11 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       const chId = d.channel_id ? String(d.channel_id) : null;
       if (chId) {
         voiceStatesByChannel.delete(chId);
-        syncRoomActiveCall(chId, false);
+        const delta = syncRoomActiveCall(chId, false);
         store.save();
-        broadcastEvent('rooms_updated', { source: 'call_delete', channelId: chId });
+        if (delta) {
+          broadcastEvent('voice_state_delta', delta);
+        }
       }
       return;
     }
@@ -1381,7 +1382,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       if (changed > 0) {
         applyGuildMembersToRooms(gid);
         store.save();
-        broadcastEvent('rooms_updated', { source: 'guild_member_list', guildId: gid });
+        broadcastEvent('guild_members_delta', { guildId: `dc_guild_${gid}`, discordGuildId: gid, count: guildMembersMap.get(gid)?.size || 0 });
       }
       return;
     }
@@ -1394,7 +1395,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       }
       applyGuildMembersToRooms(gid);
       store.save();
-      broadcastEvent('rooms_updated', { source: 'guild_members_chunk', guildId: gid });
+      broadcastEvent('guild_members_delta', { guildId: `dc_guild_${gid}`, discordGuildId: gid, count: guildMembersMap.get(gid)?.size || 0 });
       return;
     }
 
@@ -1533,7 +1534,16 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       const chId = applyVoiceStateEntry(d, null);
       store.save();
       broadcastEvent('discord_voice_state', { channelId: chId });
-      broadcastEvent('rooms_updated', { source: 'voice_state_update', channelId: chId });
+      if (chId) {
+        const room = findRoomByDiscordChannelId(chId);
+        if (room) {
+          broadcastEvent('voice_state_delta', {
+            roomId: room.id,
+            channelId: chId,
+            activeCall: room.activeCall || null,
+          });
+        }
+      }
     }
   }
 

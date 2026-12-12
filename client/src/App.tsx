@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { TitleBar } from './components/TitleBar';
 import { ServerRail } from './components/ServerRail';
 import { ChannelSidebar } from './components/ChannelSidebar';
@@ -14,38 +14,43 @@ import {
   DiscordStreamViewerModal,
   type DiscordStreamTarget,
 } from './components/DiscordStreamViewerModal';
-import { SettingsModal, type SettingsTab } from './components/SettingsModal';
-import { QuickSwitcherModal } from './components/QuickSwitcherModal';
+import type { SettingsTab } from './components/SettingsModal';
 import { LoginModal } from './components/LoginModal';
-import { AddConversationModal, type AddModalTab } from './components/AddConversationModal';
-import { ChannelSettingsModal } from './components/ChannelSettingsModal';
-import { ServerSettingsModal } from './components/ServerSettingsModal';
+import type { AddModalTab } from './components/AddConversationModal';
 import {
   DiscordCallWarningModal,
   isDiscordLatencyWarningSuppressed,
 } from './components/DiscordCallWarningModal';
-import { DiscordConnectModal } from './components/DiscordConnectModal';
-import { DiscordNativeEmbed } from './components/DiscordNativeEmbed';
-import { ClipsModal } from './components/ClipsModal';
-import { ClipperModal } from './components/ClipperModal';
-import { AiAgentModal } from './components/AiAgentModal';
-import { MusicAppsModal } from './components/MusicAppsModal';
 import { clipsService } from './services/clips';
-import { ActivityModal, EmbeddedActivityStage, type ActivityItem } from './components/ActivityModal';
-import { UserProfileModal } from './components/UserProfileModal';
-import { MinecraftConsoleModal } from './components/MinecraftConsoleModal';
-import { VoiceProxyModal } from './components/VoiceProxyModal';
+import { EmbeddedActivityStage, type ActivityItem } from './components/ActivityModal';
 import { InGameOverlay } from './components/InGameOverlay';
-import { MicrosoftStoreModal } from './components/MicrosoftStoreModal';
-import { DiscordHubModal, type DiscordHubTab } from './components/DiscordHubModal';
-import { EquicordModal } from './components/EquicordModal';
-import { ScriptingModal } from './components/ScriptingModal';
-import { LargeFileShareModal } from './components/LargeFileShareModal';
-import { SoundboardPopover } from './components/SoundboardPopover';
-import { TeamSpeakLayout } from './components/TeamSpeakLayout';
-import { WebcamBackgroundModal } from './components/WebcamBackgroundModal';
+import type { DiscordHubTab } from './components/DiscordHubModal';
 import { useAutoUpdater } from './hooks/useAutoUpdater';
 import { Plus, Hash, Volume2, X, Sparkles, AlertCircle } from 'lucide-react';
+
+const SettingsModal = lazy(() => import('./components/SettingsModal').then(m => ({ default: m.SettingsModal })));
+const QuickSwitcherModal = lazy(() => import('./components/QuickSwitcherModal').then(m => ({ default: m.QuickSwitcherModal })));
+const AddConversationModal = lazy(() => import('./components/AddConversationModal').then(m => ({ default: m.AddConversationModal })));
+const ChannelSettingsModal = lazy(() => import('./components/ChannelSettingsModal').then(m => ({ default: m.ChannelSettingsModal })));
+const ServerSettingsModal = lazy(() => import('./components/ServerSettingsModal').then(m => ({ default: m.ServerSettingsModal })));
+const DiscordConnectModal = lazy(() => import('./components/DiscordConnectModal').then(m => ({ default: m.DiscordConnectModal })));
+const DiscordNativeEmbed = lazy(() => import('./components/DiscordNativeEmbed').then(m => ({ default: m.DiscordNativeEmbed })));
+const ClipsModal = lazy(() => import('./components/ClipsModal').then(m => ({ default: m.ClipsModal })));
+const ClipperModal = lazy(() => import('./components/ClipperModal').then(m => ({ default: m.ClipperModal })));
+const AiAgentModal = lazy(() => import('./components/AiAgentModal').then(m => ({ default: m.AiAgentModal })));
+const MusicAppsModal = lazy(() => import('./components/MusicAppsModal').then(m => ({ default: m.MusicAppsModal })));
+const ActivityModal = lazy(() => import('./components/ActivityModal').then(m => ({ default: m.ActivityModal })));
+const UserProfileModal = lazy(() => import('./components/UserProfileModal').then(m => ({ default: m.UserProfileModal })));
+const MinecraftConsoleModal = lazy(() => import('./components/MinecraftConsoleModal').then(m => ({ default: m.MinecraftConsoleModal })));
+const VoiceProxyModal = lazy(() => import('./components/VoiceProxyModal').then(m => ({ default: m.VoiceProxyModal })));
+const MicrosoftStoreModal = lazy(() => import('./components/MicrosoftStoreModal').then(m => ({ default: m.MicrosoftStoreModal })));
+const DiscordHubModal = lazy(() => import('./components/DiscordHubModal').then(m => ({ default: m.DiscordHubModal })));
+const EquicordModal = lazy(() => import('./components/EquicordModal').then(m => ({ default: m.EquicordModal })));
+const ScriptingModal = lazy(() => import('./components/ScriptingModal').then(m => ({ default: m.ScriptingModal })));
+const LargeFileShareModal = lazy(() => import('./components/LargeFileShareModal').then(m => ({ default: m.LargeFileShareModal })));
+const SoundboardPopover = lazy(() => import('./components/SoundboardPopover').then(m => ({ default: m.SoundboardPopover })));
+const TeamSpeakLayout = lazy(() => import('./components/TeamSpeakLayout').then(m => ({ default: m.TeamSpeakLayout })));
+const WebcamBackgroundModal = lazy(() => import('./components/WebcamBackgroundModal').then(m => ({ default: m.WebcamBackgroundModal })));
 
 import { matrix } from './services/matrix';
 import { livekit } from './services/livekit';
@@ -1231,6 +1236,31 @@ export const App: React.FC = () => {
   const [isRingModalOpen, setIsRingModalOpen] = useState(false);
   const [ringToast, setRingToast] = useState<string | null>(null);
   const [activeStreamTarget, setActiveStreamTarget] = useState<DiscordStreamTarget | null>(null);
+  const [activeGuildMembers, setActiveGuildMembers] = useState<MatrixUser[]>([]);
+
+  useEffect(() => {
+    if (!activeGuildId || isGuestMode) {
+      setActiveGuildMembers([]);
+      return;
+    }
+    let cancelled = false;
+    void matrix.fetchGuildMembers(activeGuildId).then(members => {
+      if (!cancelled) setActiveGuildMembers(members);
+    });
+    const onMembersDelta = (e: Event) => {
+      const detail = (e as CustomEvent<{ guildId?: string }>).detail;
+      if (detail?.guildId === activeGuildId) {
+        void matrix.fetchGuildMembers(activeGuildId, true).then(members => {
+          if (!cancelled) setActiveGuildMembers(members);
+        });
+      }
+    };
+    window.addEventListener('protutech:guild-members-delta', onMembersDelta);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('protutech:guild-members-delta', onMembersDelta);
+    };
+  }, [activeGuildId, isGuestMode]);
 
   // Global Discord-style Ctrl + Mouse Wheel Scroll Zoom & Alt+C Instant Clip Hotkey
   useEffect(() => {
@@ -1504,7 +1534,13 @@ export const App: React.FC = () => {
 
   const ringableContacts = React.useMemo(() => {
     const map = new Map<string, MatrixUser>();
+    for (const m of activeGuildMembers) {
+      if (m && m.userId && m.userId !== effectiveUserId && !map.has(m.userId)) {
+        map.set(m.userId, m);
+      }
+    }
     for (const r of rooms) {
+      if (!r.isDirect && !r.isGroupChat) continue;
       for (const m of r.members || []) {
         if (m && m.userId && m.userId !== effectiveUserId && !map.has(m.userId)) {
           map.set(m.userId, m);
@@ -1512,7 +1548,7 @@ export const App: React.FC = () => {
       }
     }
     return Array.from(map.values());
-  }, [rooms, effectiveUserId]);
+  }, [rooms, activeGuildMembers, effectiveUserId]);
 
   const activeDiscordStreamers = React.useMemo(() => {
     const map = new Map<string, DiscordStreamTarget>();
@@ -1718,15 +1754,18 @@ export const App: React.FC = () => {
       {/* Workspace Body: Direct Discord Mode OR TeamSpeak Classic Tree Format OR Standard 4-Column Layout */}
       {isNativeDiscordView ? (
         <div className="flex-1 min-h-0 w-full flex overflow-hidden bg-[var(--bg-channels)]">
-          <DiscordNativeEmbed
-            onOpenSettings={() => openSettingsTab('account')}
-            onOpenEquicord={() => setIsEquicordOpen(true)}
-            onOpenConnectModal={() => setIsDiscordConnectOpen(true)}
-          />
+          <Suspense fallback={null}>
+            <DiscordNativeEmbed
+              onOpenSettings={() => openSettingsTab('account')}
+              onOpenEquicord={() => setIsEquicordOpen(true)}
+              onOpenConnectModal={() => setIsDiscordConnectOpen(true)}
+            />
+          </Suspense>
         </div>
       ) : layoutFormat === 'teamspeak' ? (
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-[var(--bg-chat)]">
-          <TeamSpeakLayout
+          <Suspense fallback={null}>
+            <TeamSpeakLayout
             guilds={guilds}
             activeGuildId={activeGuildId}
             rooms={rooms}
@@ -1773,6 +1812,7 @@ export const App: React.FC = () => {
             onZoomOut={() => zoomService.zoomOut()}
             onZoomReset={() => zoomService.resetZoom()}
           />
+          </Suspense>
         </div>
       ) : (
         <div className="flex-1 min-h-0 w-full flex overflow-hidden bg-[var(--bg-channels)]">
@@ -1948,7 +1988,7 @@ export const App: React.FC = () => {
           {/* 4. Right Member Sidebar */}
           {showMemberList && (
             <MemberList
-              members={currentRoom.members}
+              members={activeGuild && activeGuildMembers.length > 0 ? activeGuildMembers : currentRoom.members}
               onSelectUser={user => setSelectedProfileUser(user)}
               onRingUser={activeGuild ? (user) => void handleRingUser(user) : undefined}
               currentUserId={effectiveUserId}
@@ -1959,6 +1999,7 @@ export const App: React.FC = () => {
       )}
 
       {/* Optional Universal AI Agent Modal (All Cloud APIs + Self-Hosted LLMs) */}
+      <Suspense fallback={null}>
       <AiAgentModal
         isOpen={isAiAgentOpen}
         onClose={() => setIsAiAgentOpen(false)}
@@ -2287,6 +2328,7 @@ export const App: React.FC = () => {
         target={activeStreamTarget}
         onClose={() => setActiveStreamTarget(null)}
       />
+      </Suspense>
 
       <IncomingServerRingBanner
         currentUserId={effectiveUserId}

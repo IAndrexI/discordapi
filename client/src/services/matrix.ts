@@ -479,18 +479,36 @@ export class MatrixClientService {
     }
   }
 
+  private roomsPersistTimer: number | null = null;
+  private guildMembersCache = new Map<string, MatrixUser[]>();
+
   private persistRoomsCache(): void {
     if (typeof localStorage === 'undefined') return;
-    try {
-      const payload: RoomsCachePayload = {
-        rooms: Array.from(this.roomsCache.values()),
-        guilds: Array.from(this.guildsCache.values()),
-        updatedAt: Date.now(),
-      };
-      localStorage.setItem(ROOMS_CACHE_KEY, JSON.stringify(payload));
-    } catch {
-      // Ignore quota errors
+    if (this.roomsPersistTimer !== null) {
+      window.clearTimeout(this.roomsPersistTimer);
     }
+    this.roomsPersistTimer = window.setTimeout(() => {
+      this.roomsPersistTimer = null;
+      try {
+        const compactRooms = Array.from(this.roomsCache.values()).map((r) =>
+          r.discordGuildId && !r.isDirect && !r.isGroupChat && r.members.length > 0
+            ? { ...r, members: [] }
+            : r
+        );
+        const compactGuilds = Array.from(this.guildsCache.values()).map((g) => ({
+          ...g,
+          channels: [],
+        }));
+        const payload: RoomsCachePayload = {
+          rooms: compactRooms,
+          guilds: compactGuilds,
+          updatedAt: Date.now(),
+        };
+        localStorage.setItem(ROOMS_CACHE_KEY, JSON.stringify(payload));
+      } catch {
+        // Ignore quota errors
+      }
+    }, 2000);
   }
 
   private persistMessagesCache(): void {
@@ -1271,6 +1289,18 @@ export class MatrixClientService {
         ? rawRooms.filter((r) => r.syncSource !== 'discord' || r.isDirect || r.isGroupChat)
         : rawRooms;
 
+    const roomsByGuild = new Map<string, MatrixRoom[]>();
+    for (const r of rooms) {
+      if (r.guildId) {
+        let list = roomsByGuild.get(r.guildId);
+        if (!list) {
+          list = [];
+          roomsByGuild.set(r.guildId, list);
+        }
+        list.push(r);
+      }
+    }
+
     const guilds = (
       mode === 'proprietary'
         ? rawGuilds.filter((g) => g.serverKind !== 'discord' && !g.isAlwaysSynced)
@@ -1280,7 +1310,7 @@ export class MatrixClientService {
       channels:
         Array.isArray(g.channels) && g.channels.length > 0
           ? g.channels
-          : rooms.filter((r) => r.guildId === g.id),
+          : roomsByGuild.get(g.id) || [],
     }));
 
     const nextRoomsCache = new Map<string, MatrixRoom>();
@@ -1304,6 +1334,26 @@ export class MatrixClientService {
     this.persistRoomsCache();
 
     return { rooms, guilds };
+  }
+
+  public async fetchGuildMembers(guildId: string, force = false): Promise<MatrixUser[]> {
+    if (!guildId) return [];
+    if (!force && this.guildMembersCache.has(guildId)) {
+      return this.guildMembersCache.get(guildId)!;
+    }
+    try {
+      const res = await this.fetchApi(`/api/guilds/${encodeURIComponent(guildId)}/members`);
+      if (res.ok) {
+        const data = (await res.json()) as { members?: MatrixUser[] };
+        if (Array.isArray(data.members)) {
+          this.guildMembersCache.set(guildId, data.members);
+          return data.members;
+        }
+      }
+    } catch {
+      // Ignore member fetch errors
+    }
+    return this.guildMembersCache.get(guildId) || [];
   }
 
   public async loadInitialRooms(): Promise<{ rooms: MatrixRoom[]; guilds: DiscordGuild[] }> {
@@ -2654,6 +2704,42 @@ export class MatrixClientService {
         }
       });
 
+      es.addEventListener('voice_state_delta', (ev) => {
+        try {
+          const payload = JSON.parse((ev as MessageEvent<string>).data) as {
+            roomId?: string;
+            activeCall?: MatrixRoom['activeCall'] | null;
+          };
+          if (!payload.roomId) return;
+          const cachedRoom = this.roomsCache.get(payload.roomId);
+          if (!cachedRoom) return;
+          if (payload.activeCall && Array.isArray(payload.activeCall.participants) && payload.activeCall.participants.length > 0) {
+            cachedRoom.activeCall = payload.activeCall;
+          } else {
+            delete cachedRoom.activeCall;
+          }
+          const updatedRooms = Array.from(this.roomsCache.values());
+          const updatedGuilds = Array.from(this.guildsCache.values());
+          this.roomsUpdatedListeners.forEach((cb) => cb({ rooms: updatedRooms, guilds: updatedGuilds }));
+        } catch {
+          // Ignore malformed SSE voice_state_delta
+        }
+      });
+
+      es.addEventListener('guild_members_delta', (ev) => {
+        try {
+          const payload = JSON.parse((ev as MessageEvent<string>).data) as { guildId?: string };
+          if (payload.guildId) {
+            this.guildMembersCache.delete(payload.guildId);
+          }
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('protutech:guild-members-delta', { detail: payload }));
+          }
+        } catch {
+          // Ignore malformed SSE guild_members_delta
+        }
+      });
+
       es.addEventListener('rooms_updated', () => {
         if (typeof window === 'undefined') return;
         if (this.roomsRefreshTimer !== null) {
@@ -2664,7 +2750,7 @@ export class MatrixClientService {
           void this.loadInitialRooms().then((data) => {
             this.roomsUpdatedListeners.forEach((cb) => cb(data));
           });
-        }, 120);
+        }, 800);
       });
 
       es.addEventListener('server_ring', (ev) => {
