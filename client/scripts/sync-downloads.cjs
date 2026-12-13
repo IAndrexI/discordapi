@@ -37,12 +37,16 @@ for (const file of files) {
   }
 }
 
-// Also sync Android Play Store AAB & APK if built locally
+// Also sync Android Play Store & Wear OS AAB / APK if built locally
 const androidAab = path.resolve(__dirname, '..', 'android', 'app', 'build', 'outputs', 'bundle', 'release', 'app-release.aab');
 const androidApk = path.resolve(__dirname, '..', 'android', 'app', 'build', 'outputs', 'apk', 'release', 'app-release.apk');
+const wearAab = path.resolve(__dirname, '..', 'android', 'wear', 'build', 'outputs', 'bundle', 'release', 'wear-release.aab');
+const wearApk = path.resolve(__dirname, '..', 'android', 'wear', 'build', 'outputs', 'apk', 'release', 'wear-release.apk');
 for (const [srcFile, destName] of [
   [androidAab, 'ProtutechChat-PlayStore.aab'],
   [androidApk, 'ProtutechChat-Android.apk'],
+  [wearAab, 'ProtutechChat-WearOS-PlayStore.aab'],
+  [wearApk, 'ProtutechChat-WearOS.apk'],
 ]) {
   if (fs.existsSync(srcFile)) {
     const destFile = path.join(downloadsDir, destName);
@@ -70,6 +74,8 @@ const versionManifest = {
     linuxDeb: '/downloads/ProtutechChat.deb',
     androidPlayStoreAab: '/downloads/ProtutechChat-PlayStore.aab',
     androidApk: '/downloads/ProtutechChat-Android.apk',
+    wearOsPlayStoreAab: '/downloads/ProtutechChat-WearOS-PlayStore.aab',
+    wearOsApk: '/downloads/ProtutechChat-WearOS.apk',
   },
   microsoftStoreUrl: 'https://apps.microsoft.com/detail/ProtutechChat',
 };

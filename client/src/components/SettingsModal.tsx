@@ -3,6 +3,11 @@ import { mediaPrefs } from '../services/mediaPrefs';
 import { hotkeysService, type HotkeyAction } from '../services/hotkeys';
 import { DiscordGuildTagBadge, DiscordRichText } from './DiscordMessageFormat';
 import {
+  watchNotificationsService,
+  type WatchNotificationRules,
+  type WatchCatalog,
+} from '../services/watchNotifications';
+import {
   X,
   Paintbrush,
   Puzzle,
@@ -562,6 +567,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [profileSavedToast, setProfileSavedToast] = useState(false);
   const [profileAvatarError, setProfileAvatarError] = useState<string | null>(null);
   const [mirroringDiscord, setMirroringDiscord] = useState(false);
+  const [watchRules, setWatchRules] = useState<WatchNotificationRules | null>(null);
+  const [watchCatalog, setWatchCatalog] = useState<WatchCatalog | null>(null);
+  const [watchFilterTab, setWatchFilterTab] = useState<'people' | 'servers' | 'groups'>('people');
+  const [watchSearch, setWatchSearch] = useState('');
+  const [watchManualPerson, setWatchManualPerson] = useState('');
+  const [watchSaving, setWatchSaving] = useState(false);
+  const [watchToast, setWatchToast] = useState<string | null>(null);
 
   // In-Game Overlay State
   const [overlayConfig, setOverlayConfig] = useState<OverlayConfig>(() =>
@@ -5388,6 +5400,342 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </button>
                   </div>
                 ))}
+              </div>
+
+              {/* Samsung Galaxy Watch (Wear OS) Notifications */}
+              <div className="p-4 rounded-xl bg-[var(--bg-userpanel)] border border-[var(--border-subtle)] space-y-4">
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <div>
+                    <h3 className="text-base font-bold text-[var(--text-header)] flex items-center gap-2">
+                      <span>⌚ Samsung Galaxy Watch (Wear OS)</span>
+                      {watchToast && (
+                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-semibold">
+                          {watchToast}
+                        </span>
+                      )}
+                    </h3>
+                    <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                      Choose exactly which people, servers, and group chats buzz your Galaxy Watch.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const data = await watchNotificationsService.getRulesAndCatalog();
+                        if (data) {
+                          setWatchRules(data.rules);
+                          setWatchCatalog(data.catalog);
+                        }
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-xs font-semibold text-[var(--text-normal)] cursor-pointer"
+                    >
+                      Refresh
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const ok = await watchNotificationsService.sendTestAlert();
+                        setWatchToast(ok ? 'Test Alert Sent!' : 'Failed to send');
+                        window.setTimeout(() => setWatchToast(null), 2200);
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/30 text-emerald-300 text-xs font-bold cursor-pointer"
+                    >
+                      Send Test Alert
+                    </button>
+                    {watchRules && (
+                      <button
+                        type="button"
+                        disabled={watchSaving}
+                        onClick={async () => {
+                          setWatchSaving(true);
+                          const saved = await watchNotificationsService.saveRules(watchRules);
+                          setWatchSaving(false);
+                          if (saved) {
+                            setWatchRules(saved);
+                            setWatchToast('Watch Rules Saved');
+                            window.setTimeout(() => setWatchToast(null), 2200);
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-[var(--discord-blurple)] hover:bg-[var(--discord-blurple-hover)] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        {watchSaving ? 'Saving...' : 'Save Watch Rules'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {!watchRules ? (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const data = await watchNotificationsService.getRulesAndCatalog();
+                      if (data) {
+                        setWatchRules(data.rules);
+                        setWatchCatalog(data.catalog);
+                      }
+                    }}
+                    className="px-3 py-2 rounded-lg bg-[var(--discord-blurple)]/20 border border-[var(--discord-blurple)]/40 text-[var(--text-link)] text-xs font-bold cursor-pointer"
+                  >
+                    Load Watch Notification Rules
+                  </button>
+                ) : (
+                  <div className="space-y-4">
+                    {/* Mode Selector */}
+                    <div className="grid grid-cols-3 gap-2">
+                      {(
+                        [
+                          { id: 'custom', label: 'Custom Allowlist' },
+                          { id: 'mentions_only', label: 'Mentions Only' },
+                          { id: 'all', label: 'All Messages' },
+                        ] as const
+                      ).map(m => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => setWatchRules(r => (r ? { ...r, mode: m.id } : r))}
+                          className={`py-2 px-3 rounded-lg border text-xs font-bold cursor-pointer transition-colors ${
+                            watchRules.mode === m.id
+                              ? 'bg-[var(--discord-blurple)]/25 border-[var(--discord-blurple)] text-white'
+                              : 'bg-[var(--bg-channels)] border-[var(--border-subtle)] text-[var(--text-muted)]'
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Quick Toggles */}
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                      {(
+                        [
+                          ['enabled', 'Watch Enabled'],
+                          ['allowDirectMessages', 'Allow DMs'],
+                          ['allowGroupChats', 'Allow Group Chats'],
+                          ['vibrate', 'Vibrate Watch'],
+                        ] as const
+                      ).map(([k, label]) => (
+                        <label
+                          key={k}
+                          className="flex items-center gap-2 p-2 rounded-lg bg-[var(--bg-channels)] border border-[var(--border-subtle)] cursor-pointer"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={Boolean(watchRules[k])}
+                            onChange={e =>
+                              setWatchRules(r => (r ? { ...r, [k]: e.target.checked } : r))
+                            }
+                          />
+                          <span className="font-semibold text-[var(--text-header)]">{label}</span>
+                        </label>
+                      ))}
+                    </div>
+
+                    {/* Filter Tabs */}
+                    <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] pb-2">
+                      {(
+                        [
+                          { id: 'people', label: `People (${watchRules.allowedUserIds.length} allow / ${watchRules.mutedUserIds.length} mute)` },
+                          { id: 'servers', label: `Servers (${watchRules.allowedGuildIds.length})` },
+                          { id: 'groups', label: `Group Chats & DMs (${watchRules.allowedRoomIds.length})` },
+                        ] as const
+                      ).map(t => (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => setWatchFilterTab(t.id)}
+                          className={`px-3 py-1 rounded-md text-xs font-bold cursor-pointer ${
+                            watchFilterTab === t.id
+                              ? 'bg-[var(--discord-blurple)] text-white'
+                              : 'bg-[var(--bg-channels)] text-[var(--text-muted)]'
+                          }`}
+                        >
+                          {t.label}
+                        </button>
+                      ))}
+                      <input
+                        type="text"
+                        value={watchSearch}
+                        onChange={e => setWatchSearch(e.target.value)}
+                        placeholder="Search..."
+                        className="ml-auto bg-[var(--bg-channels)] border border-[var(--border-subtle)] rounded px-2.5 py-1 text-xs text-[var(--text-header)] outline-none"
+                      />
+                    </div>
+
+                    {watchFilterTab === 'people' && (
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={watchManualPerson}
+                            onChange={e => setWatchManualPerson(e.target.value)}
+                            placeholder="Add username or Discord ID to allowlist..."
+                            className="flex-1 bg-[var(--bg-channels)] border border-[var(--border-subtle)] rounded px-2.5 py-1.5 text-xs text-[var(--text-header)] outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const val = watchManualPerson.trim();
+                              if (!val) return;
+                              setWatchRules(r =>
+                                r && !r.allowedUserIds.includes(val)
+                                  ? { ...r, allowedUserIds: [...r.allowedUserIds, val] }
+                                  : r
+                              );
+                              setWatchManualPerson('');
+                            }}
+                            className="px-3 py-1.5 rounded bg-[var(--discord-blurple)] text-white text-xs font-bold cursor-pointer"
+                          >
+                            Add Person
+                          </button>
+                        </div>
+                        <div className="max-h-48 overflow-y-auto space-y-1">
+                          {(watchCatalog?.users || [])
+                            .filter(u =>
+                              u.displayName.toLowerCase().includes(watchSearch.trim().toLowerCase())
+                            )
+                            .map(u => {
+                              const allowed = watchRules.allowedUserIds.includes(u.userId);
+                              const muted = watchRules.mutedUserIds.includes(u.userId);
+                              return (
+                                <div
+                                  key={u.userId}
+                                  className="flex items-center justify-between px-2.5 py-1.5 rounded bg-[var(--bg-channels)] text-xs"
+                                >
+                                  <span className="font-semibold text-[var(--text-header)] truncate">
+                                    {u.displayName}
+                                  </span>
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setWatchRules(r =>
+                                          r
+                                            ? {
+                                                ...r,
+                                                allowedUserIds: allowed
+                                                  ? r.allowedUserIds.filter(x => x !== u.userId)
+                                                  : [...r.allowedUserIds, u.userId],
+                                                mutedUserIds: r.mutedUserIds.filter(x => x !== u.userId),
+                                              }
+                                            : r
+                                        )
+                                      }
+                                      className={`px-2 py-0.5 rounded font-bold cursor-pointer ${
+                                        allowed ? 'bg-emerald-600 text-white' : 'bg-white/5 text-[var(--text-muted)]'
+                                      }`}
+                                    >
+                                      Allow
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setWatchRules(r =>
+                                          r
+                                            ? {
+                                                ...r,
+                                                mutedUserIds: muted
+                                                  ? r.mutedUserIds.filter(x => x !== u.userId)
+                                                  : [...r.mutedUserIds, u.userId],
+                                                allowedUserIds: r.allowedUserIds.filter(x => x !== u.userId),
+                                              }
+                                            : r
+                                        )
+                                      }
+                                      className={`px-2 py-0.5 rounded font-bold cursor-pointer ${
+                                        muted ? 'bg-rose-600 text-white' : 'bg-white/5 text-[var(--text-muted)]'
+                                      }`}
+                                    >
+                                      Mute
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                        </div>
+                      </div>
+                    )}
+
+                    {watchFilterTab === 'servers' && (
+                      <div className="max-h-48 overflow-y-auto space-y-1">
+                        {(watchCatalog?.guilds || [])
+                          .filter(g => g.name.toLowerCase().includes(watchSearch.trim().toLowerCase()))
+                          .map(g => {
+                            const checked = watchRules.allowedGuildIds.includes(g.id);
+                            return (
+                              <label
+                                key={g.id}
+                                className="flex items-center justify-between px-2.5 py-1.5 rounded bg-[var(--bg-channels)] text-xs cursor-pointer"
+                              >
+                                <span className="font-semibold text-[var(--text-header)] truncate">
+                                  {g.name}
+                                </span>
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setWatchRules(r =>
+                                      r
+                                        ? {
+                                            ...r,
+                                            allowedGuildIds: checked
+                                              ? r.allowedGuildIds.filter(x => x !== g.id)
+                                              : [...r.allowedGuildIds, g.id],
+                                          }
+                                        : r
+                                    )
+                                  }
+                                />
+                              </label>
+                            );
+                          })}
+                      </div>
+                    )}
+
+                    {watchFilterTab === 'groups' && (
+                      <div className="max-h-48 overflow-y-auto space-y-1">
+                        {[...(watchCatalog?.groupChats || []), ...(watchCatalog?.dms || [])]
+                          .filter(rm => rm.name.toLowerCase().includes(watchSearch.trim().toLowerCase()))
+                          .map(rm => {
+                            const checked = watchRules.allowedRoomIds.includes(rm.id);
+                            return (
+                              <label
+                                key={rm.id}
+                                className="flex items-center justify-between px-2.5 py-1.5 rounded bg-[var(--bg-channels)] text-xs cursor-pointer"
+                              >
+                                <span className="font-semibold text-[var(--text-header)] truncate">
+                                  {rm.name}
+                                </span>
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setWatchRules(r =>
+                                      r
+                                        ? {
+                                            ...r,
+                                            allowedRoomIds: checked
+                                              ? r.allowedRoomIds.filter(x => x !== rm.id)
+                                              : [...r.allowedRoomIds, rm.id],
+                                          }
+                                        : r
+                                    )
+                                  }
+                                />
+                              </label>
+                            );
+                          })}
+                      </div>
+                    )}
+
+                    <div className="p-2.5 rounded-lg bg-[var(--bg-channels)] border border-[var(--border-subtle)] flex items-center justify-between text-xs">
+                      <span className="text-[var(--text-muted)]">
+                        Watch Server URL: <code className="text-[var(--text-header)]">{watchNotificationsService.getServerUrlHint()}</code>
+                      </span>
+                      <span className="text-[11px] text-emerald-400 font-semibold">Auto-synced to Galaxy Watch</span>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}

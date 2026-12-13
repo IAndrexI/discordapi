@@ -1311,7 +1311,170 @@ function createRequestHandler(dataDir) {
   const syncWaiters = new Set();
   let discordBridge = null;
 
+  function ensureWatchNotificationState(db) {
+    if (!db.watchNotificationRules || typeof db.watchNotificationRules !== 'object') {
+      db.watchNotificationRules = {
+        enabled: true,
+        mode: 'custom',
+        allowDirectMessages: true,
+        allowGroupChats: true,
+        mentionsAlwaysNotify: true,
+        ignoreSelf: true,
+        vibrate: true,
+        quietHoursEnabled: false,
+        quietStartHour: 23,
+        quietEndHour: 7,
+        allowedUserIds: [],
+        mutedUserIds: [],
+        allowedGuildIds: [],
+        allowedRoomIds: [],
+        pairedDeviceName: 'Samsung Galaxy Watch',
+        updatedAt: Date.now(),
+      };
+    }
+    if (!Array.isArray(db.watchNotificationQueue)) {
+      db.watchNotificationQueue = [];
+    }
+    return {
+      rules: db.watchNotificationRules,
+      queue: db.watchNotificationQueue,
+    };
+  }
+
+  function evaluateWatchNotification(roomId, message) {
+    try {
+      const db = store.db;
+      const { rules, queue } = ensureWatchNotificationState(db);
+      if (!rules.enabled || !message) return;
+
+      const senderId = String(message.sender || '');
+      const senderName = String(message.senderName || senderId || 'Someone');
+      const body = String(message.body || '');
+      const selfDcId = discordBridge?.getStatus?.()?.user?.id;
+
+      if (rules.ignoreSelf) {
+        if (
+          senderId === '@andrex:local.protutech' ||
+          (selfDcId && senderId.includes(String(selfDcId)))
+        ) {
+          return;
+        }
+      }
+
+      const muted = Array.isArray(rules.mutedUserIds) ? rules.mutedUserIds : [];
+      const senderLower = senderName.toLowerCase();
+      if (
+        muted.some(
+          (m) =>
+            m === senderId ||
+            (selfDcId && m === senderId.replace(/^@(?:_discord_|dc_)(\d+):.*$/, '$1')) ||
+            String(m).toLowerCase() === senderLower
+        )
+      ) {
+        return;
+      }
+
+      if (rules.quietHoursEnabled) {
+        const hour = new Date().getHours();
+        const start = Number(rules.quietStartHour ?? 23);
+        const end = Number(rules.quietEndHour ?? 7);
+        const inQuiet = start > end ? hour >= start || hour < end : hour >= start && hour < end;
+        if (inQuiet) return;
+      }
+
+      const room = db.rooms.find((r) => r.id === roomId) || null;
+      const guild = room?.guildId ? db.guilds.find((g) => g.id === room.guildId) : null;
+      const isDirect = Boolean(room?.isDirect && !room?.isGroupChat);
+      const isGroupChat = Boolean(room?.isGroupChat);
+
+      const lowerBody = body.toLowerCase();
+      const isMention =
+        lowerBody.includes('@andrex') ||
+        lowerBody.includes('@everyone') ||
+        lowerBody.includes('@here') ||
+        (selfDcId ? body.includes(`<@${selfDcId}>`) : false) ||
+        lowerBody.includes('𝔞𝔫𝔡𝔯𝔢𝔵');
+
+      const allowedUsers = Array.isArray(rules.allowedUserIds) ? rules.allowedUserIds : [];
+      const allowedGuilds = Array.isArray(rules.allowedGuildIds) ? rules.allowedGuildIds : [];
+      const allowedRooms = Array.isArray(rules.allowedRoomIds) ? rules.allowedRoomIds : [];
+
+      const userMatched = allowedUsers.some((u) => {
+        const su = String(u);
+        return (
+          su === senderId ||
+          senderId.includes(su) ||
+          su.toLowerCase() === senderLower
+        );
+      });
+
+      let matchedReason = null;
+      if (rules.mode === 'all') {
+        matchedReason = 'all';
+      } else if (rules.mode === 'mentions_only') {
+        if (isMention) matchedReason = 'mention';
+        else if (userMatched) matchedReason = 'person';
+      } else {
+        if (userMatched) matchedReason = 'person';
+        else if (allowedRooms.includes(roomId)) matchedReason = 'room';
+        else if (
+          room &&
+          (allowedGuilds.includes(room.guildId) ||
+            (room.discordGuildId && allowedGuilds.includes(room.discordGuildId)))
+        ) {
+          matchedReason = 'server';
+        } else if (rules.allowDirectMessages && isDirect) {
+          matchedReason = 'dm';
+        } else if (rules.allowGroupChats && isGroupChat && allowedRooms.length === 0) {
+          matchedReason = 'group';
+        } else if (rules.mentionsAlwaysNotify && isMention) {
+          matchedReason = 'mention';
+        }
+      }
+
+      if (!matchedReason) return;
+      const msgId = String(message.id || `w_${Date.now()}`);
+      if (queue.some((q) => q.id === msgId)) return;
+
+      const alertItem = {
+        id: msgId,
+        roomId: String(roomId || ''),
+        roomName: String(room?.name || 'Chat'),
+        guildId: room?.guildId || null,
+        guildName: guild?.name || room?.guildName || null,
+        isDirect,
+        isGroupChat,
+        senderId,
+        senderName,
+        body: body.slice(0, 320),
+        timestamp: Number(message.timestamp || Date.now()),
+        matchedReason,
+      };
+      queue.push(alertItem);
+      if (queue.length > 100) {
+        db.watchNotificationQueue = queue.slice(-100);
+      }
+      store.save();
+
+      const watchPayload = `event: watch_notification\ndata: ${JSON.stringify(alertItem)}\n\n`;
+      for (const client of sseClients) {
+        try {
+          if (!client.res.writableEnded) {
+            client.res.write(watchPayload);
+          }
+        } catch {
+          sseClients.delete(client);
+        }
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
   function broadcastEvent(eventName, data) {
+    if (eventName === 'message' && data?.message) {
+      evaluateWatchNotification(data.roomId || data.message.roomId, data.message);
+    }
     syncBatchCounter += 1;
     for (const waiter of syncWaiters) {
       waiter(eventName, data);
@@ -2378,6 +2541,150 @@ function createRequestHandler(dataDir) {
         customStatusEmoji: body.customStatusEmoji,
       });
       sendJson(res, 200, result);
+      return;
+    }
+
+    // ---------------------------------------------------------
+    // 4b. Samsung Galaxy Watch (Wear OS) Notification Rules & Feed
+    // ---------------------------------------------------------
+    if (pathname === '/api/watch/rules' && method === 'GET') {
+      const { rules } = ensureWatchNotificationState(db);
+      const guilds = (db.guilds || []).map((g) => ({
+        id: g.id,
+        discordGuildId: g.discordGuildId || null,
+        name: g.name,
+        iconUrl: g.iconUrl || null,
+      }));
+      const groupChats = (db.rooms || [])
+        .filter((r) => r.isGroupChat)
+        .map((r) => ({ id: r.id, name: r.name, isGroupChat: true }));
+      const dms = (db.rooms || [])
+        .filter((r) => r.isDirect && !r.isGroupChat)
+        .map((r) => ({ id: r.id, name: r.name, isDirect: true }));
+      const userMap = new Map();
+      const addUser = (u) => {
+        if (!u || !u.userId) return;
+        if (u.userId === '@andrex:local.protutech') return;
+        if (!userMap.has(u.userId)) {
+          userMap.set(u.userId, {
+            userId: u.userId,
+            displayName: u.displayName || u.username || u.userId.split(':')[0].replace(/^@/, ''),
+            avatarUrl: u.avatarUrl || null,
+          });
+        }
+      };
+      for (const u of Object.values(db.users || {})) addUser(u);
+      for (const r of db.rooms || []) {
+        for (const m of r.members || []) addUser(m);
+      }
+      sendJson(res, 200, {
+        ok: true,
+        rules,
+        catalog: {
+          guilds,
+          groupChats,
+          dms,
+          users: Array.from(userMap.values()).slice(0, 200),
+        },
+      });
+      return;
+    }
+
+    if (pathname === '/api/watch/rules' && method === 'PUT') {
+      const body = await readJsonBody(req);
+      const { rules } = ensureWatchNotificationState(db);
+      const boolKeys = [
+        'enabled',
+        'allowDirectMessages',
+        'allowGroupChats',
+        'mentionsAlwaysNotify',
+        'ignoreSelf',
+        'vibrate',
+        'quietHoursEnabled',
+      ];
+      for (const k of boolKeys) {
+        if (typeof body[k] === 'boolean') rules[k] = body[k];
+      }
+      if (['custom', 'mentions_only', 'all'].includes(body.mode)) {
+        rules.mode = body.mode;
+      }
+      if (typeof body.quietStartHour === 'number') rules.quietStartHour = body.quietStartHour;
+      if (typeof body.quietEndHour === 'number') rules.quietEndHour = body.quietEndHour;
+      if (typeof body.pairedDeviceName === 'string') {
+        rules.pairedDeviceName = body.pairedDeviceName.slice(0, 64);
+      }
+      for (const arrKey of ['allowedUserIds', 'mutedUserIds', 'allowedGuildIds', 'allowedRoomIds']) {
+        if (Array.isArray(body[arrKey])) {
+          rules[arrKey] = body[arrKey].map((x) => String(x)).filter(Boolean);
+        }
+      }
+      rules.updatedAt = Date.now();
+      store.save();
+      broadcastEvent('watch_rules_updated', { rules });
+      sendJson(res, 200, { ok: true, rules });
+      return;
+    }
+
+    if (pathname === '/api/watch/notifications' && method === 'GET') {
+      const since = Number(parsedUrl.searchParams.get('since') || 0);
+      const { rules, queue } = ensureWatchNotificationState(db);
+      const notifications = queue.filter((n) => Number(n.timestamp || 0) > since);
+      sendJson(res, 200, {
+        ok: true,
+        rules,
+        notifications,
+        serverTime: Date.now(),
+      });
+      return;
+    }
+
+    if (pathname === '/api/watch/test' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const { queue } = ensureWatchNotificationState(db);
+      const alertItem = {
+        id: `watch_test_${Date.now()}`,
+        roomId: '!proto_general:local.protutech',
+        roomName: 'Watch Test',
+        guildId: null,
+        guildName: 'Samsung Galaxy Watch',
+        isDirect: true,
+        isGroupChat: false,
+        senderId: '@protutech_watch:local.protutech',
+        senderName: 'ProtutechChat Watch',
+        body: String(
+          body?.message || 'Test alert from ProtutechChat — your Samsung Galaxy Watch is connected!'
+        ),
+        timestamp: Date.now(),
+        matchedReason: 'test',
+      };
+      queue.push(alertItem);
+      if (queue.length > 100) db.watchNotificationQueue = queue.slice(-100);
+      store.save();
+      sendJson(res, 200, { ok: true, notification: alertItem });
+      return;
+    }
+
+    if (pathname === '/api/watch/reply' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const roomId = String(body?.roomId || '!proto_general:local.protutech');
+      const text = String(body?.body || '').trim();
+      if (!text) {
+        sendJson(res, 400, { ok: false, error: 'Reply body required.' });
+        return;
+      }
+      const targetRoom = resolveRoomByIdOrName(roomId);
+      const activeDcToken = discordToken || discordBridge.getToken();
+      if (targetRoom?.discordChannelId && activeDcToken) {
+        void discordBridge.api(
+          `/channels/${encodeURIComponent(targetRoom.discordChannelId)}/messages`,
+          { method: 'POST', token: activeDcToken, body: { content: text } }
+        );
+      }
+      const message = appendMessageToRoom(targetRoom?.id || roomId, {
+        sender: '@andrex:local.protutech',
+        body: text,
+      });
+      sendJson(res, 200, { ok: true, message });
       return;
     }
 

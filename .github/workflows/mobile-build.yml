@@ -24,17 +24,19 @@ jobs:
           npm ci --no-audit --no-fund
           npm run build
           npx cap sync android
-      - name: Build Play Store AAB & APK
+      - name: Build Play Store AAB & APK (Phone + Galaxy Watch Wear OS)
         working-directory: client/android
         run: |
           chmod +x gradlew
-          ./gradlew bundleRelease assembleRelease
+          ./gradlew :app:bundleRelease :app:assembleRelease :wear:bundleRelease :wear:assembleRelease
       - uses: actions/upload-artifact@v4
         with:
           name: protutech-android-playstore
           path: |
             client/android/app/build/outputs/bundle/release/*.aab
             client/android/app/build/outputs/apk/release/*.apk
+            client/android/wear/build/outputs/bundle/release/*.aab
+            client/android/wear/build/outputs/apk/release/*.apk
 
   ios:
     runs-on: macos-latest
