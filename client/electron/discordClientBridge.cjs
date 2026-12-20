@@ -10,6 +10,115 @@
 const DISCORD_API_BASE = 'https://discord.com/api/v10';
 const DISCORD_GATEWAY_URL = 'wss://gateway.discord.gg/?v=10&encoding=json';
 
+function decodeProtoFields(buf) {
+  const fields = [];
+  let pos = 0;
+  while (pos < buf.length) {
+    let tag = 0;
+    let shift = 0;
+    while (pos < buf.length) {
+      const b = buf[pos++];
+      tag |= (b & 0x7f) << shift;
+      if ((b & 0x80) === 0) break;
+      shift += 7;
+    }
+    const fieldNum = tag >>> 3;
+    const wireType = tag & 0x7;
+    if (wireType === 0) {
+      let val = 0n;
+      let s = 0n;
+      while (pos < buf.length) {
+        const b = buf[pos++];
+        val |= BigInt(b & 0x7f) << s;
+        if ((b & 0x80) === 0) break;
+        s += 7n;
+      }
+      fields.push({ fieldNum, wireType, val });
+    } else if (wireType === 2) {
+      let len = 0;
+      let s = 0;
+      while (pos < buf.length) {
+        const b = buf[pos++];
+        len |= (b & 0x7f) << s;
+        if ((b & 0x80) === 0) break;
+        s += 7;
+      }
+      const slice = buf.subarray(pos, pos + len);
+      pos += len;
+      fields.push({ fieldNum, wireType, bytes: slice });
+    } else if (wireType === 1) {
+      pos += 8;
+    } else if (wireType === 5) {
+      pos += 4;
+    } else {
+      break;
+    }
+  }
+  return fields;
+}
+
+function decodeUserSettingsProtoStatus(b64) {
+  if (!b64 || typeof b64 !== 'string') return null;
+  try {
+    const buf = Buffer.from(b64, 'base64');
+    if (buf.length === 0) return null;
+    const top = decodeProtoFields(buf);
+    const statusField = top.find((f) => f.fieldNum === 11 && f.wireType === 2);
+    if (!statusField?.bytes) return null;
+    const sub = decodeProtoFields(statusField.bytes);
+    const out = {};
+    const stWrap = sub.find((f) => f.fieldNum === 1 && f.wireType === 2);
+    if (stWrap?.bytes) {
+      const inner = decodeProtoFields(stWrap.bytes).find((f) => f.fieldNum === 1 && f.wireType === 2);
+      if (inner?.bytes) out.status = inner.bytes.toString('utf8');
+    }
+    const csWrap = sub.find((f) => f.fieldNum === 2 && f.wireType === 2);
+    if (csWrap?.bytes) {
+      const csFields = decodeProtoFields(csWrap.bytes);
+      const textF = csFields.find((f) => f.fieldNum === 1 && f.wireType === 2);
+      const emojiF = csFields.find((f) => f.fieldNum === 3 && f.wireType === 2);
+      out.customStatusText = textF?.bytes ? textF.bytes.toString('utf8') : '';
+      out.customStatusEmoji = emojiF?.bytes ? emojiF.bytes.toString('utf8') : '';
+    }
+    return Object.keys(out).length > 0 ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+function encodeProtoVarint(num) {
+  const bytes = [];
+  let n = Number(num) >>> 0;
+  while (n >= 0x80) {
+    bytes.push((n & 0x7f) | 0x80);
+    n >>>= 7;
+  }
+  bytes.push(n);
+  return Buffer.from(bytes);
+}
+
+function encodeProtoBytes(fieldNum, buf) {
+  const tag = encodeProtoVarint((fieldNum << 3) | 2);
+  const len = encodeProtoVarint(buf.length);
+  return Buffer.concat([tag, len, buf]);
+}
+
+function encodeUserSettingsProtoStatus({ status, customStatusText, customStatusEmoji }) {
+  const parts = [];
+  if (status) {
+    const strVal = encodeProtoBytes(1, Buffer.from(String(status), 'utf8'));
+    parts.push(encodeProtoBytes(1, strVal));
+  }
+  if (customStatusText !== undefined || customStatusEmoji !== undefined) {
+    const csParts = [];
+    if (customStatusText) csParts.push(encodeProtoBytes(1, Buffer.from(String(customStatusText), 'utf8')));
+    if (customStatusEmoji) csParts.push(encodeProtoBytes(3, Buffer.from(String(customStatusEmoji), 'utf8')));
+    parts.push(encodeProtoBytes(2, Buffer.concat(csParts)));
+  }
+  const statusSettings = Buffer.concat(parts);
+  return encodeProtoBytes(11, statusSettings).toString('base64');
+}
+
 function toClientMediaUrl(rawUrl) {
   if (!rawUrl || typeof rawUrl !== 'string') return undefined;
   const trimmed = rawUrl.trim();
@@ -788,7 +897,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
     }
   }
 
-  function applyFriendDiscordPresence(discordUserId, rawStatus, activities, shouldBroadcast = true) {
+  function applyFriendDiscordPresence(discordUserId, rawStatus, activities, shouldBroadcast = true, clientStatus = null) {
     if (!discordUserId) return;
     const key = String(discordUserId);
     const mappedStatus = normalizePresenceStatus(rawStatus);
@@ -796,32 +905,60 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
     const statusMsg = customAct
       ? [customAct.emoji?.name, customAct.state].filter(Boolean).join(' ').trim()
       : undefined;
+    const platform = clientStatus?.mobile
+      ? 'mobile'
+      : clientStatus?.web
+        ? 'web'
+        : clientStatus?.desktop
+          ? 'desktop'
+          : undefined;
+    const prevFp = friendPresenceMap.get(key);
+    const changed =
+      !prevFp ||
+      prevFp.presence !== mappedStatus ||
+      (statusMsg !== undefined && prevFp.statusMsg !== statusMsg);
     friendPresenceMap.set(key, {
       presence: mappedStatus,
-      statusMsg: statusMsg !== undefined ? statusMsg : friendPresenceMap.get(key)?.statusMsg,
+      statusMsg: statusMsg !== undefined ? statusMsg : prevFp?.statusMsg,
     });
     const targetMxid = `@dc_${key}:discord.bridge`;
-    let changed = false;
+    for (const gMap of guildMembersMap.values()) {
+      const gm = gMap.get(key);
+      if (gm) {
+        gm.presence = mappedStatus;
+        if (statusMsg !== undefined) gm.statusMsg = statusMsg;
+        if (platform) gm.platform = platform;
+      }
+    }
+    if (store.db.guildMembers) {
+      for (const arr of Object.values(store.db.guildMembers)) {
+        if (!Array.isArray(arr)) continue;
+        const gm = arr.find((m) => String(m.discordId || '') === key || m.userId === targetMxid);
+        if (gm) {
+          gm.presence = mappedStatus;
+          if (statusMsg !== undefined) gm.statusMsg = statusMsg;
+          if (platform) gm.platform = platform;
+        }
+      }
+    }
     for (const room of store.db.rooms || []) {
+      if (!room.isDirect && !room.isGroupChat) continue;
       if (!Array.isArray(room.members)) continue;
       for (const m of room.members) {
         if (String(m.discordId || '') === key || m.userId === targetMxid) {
-          if (m.presence !== mappedStatus) {
-            m.presence = mappedStatus;
-            changed = true;
-          }
-          if (statusMsg !== undefined && m.statusMsg !== statusMsg) {
-            m.statusMsg = statusMsg;
-            changed = true;
-          }
+          m.presence = mappedStatus;
+          if (statusMsg !== undefined) m.statusMsg = statusMsg;
+          if (platform) m.platform = platform;
         }
       }
     }
     if (changed && shouldBroadcast) {
       broadcastEvent('presence', {
         userId: targetMxid,
+        discordId: key,
         presence: mappedStatus,
         statusMsg,
+        platform,
       });
     }
   }
@@ -1064,9 +1201,12 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       };
     }
 
+    const rawThreads = Array.isArray(g.threads)
+      ? g.threads.filter((t) => t && !t.thread_metadata?.archived).slice(0, 15)
+      : [];
     const channels = [
       ...(Array.isArray(g.channels) ? g.channels : []),
-      ...(Array.isArray(g.threads) ? g.threads : []),
+      ...rawThreads,
     ];
     if (channels.length > 0) {
       const cats = new Map();
@@ -1078,9 +1218,8 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
         if (!allowedTypes.has(Number(ch.type))) continue;
         const roomId = `!dc_${ch.id}:discord.bridge`;
         const isVoice = ch.type === 2 || ch.type === 13;
-        const existingRoom = store.db.rooms.find(
-          (r) => r.id === roomId || r.discordChannelId === String(ch.id)
-        );
+        const existingRoom =
+          roomByIdMap.get(roomId) || roomByDiscordChannelIdMap.get(String(ch.id));
         const channelMeta = {
           name: String(ch.name || 'channel'),
           topic: ch.topic ? String(ch.topic) : undefined,
@@ -1105,13 +1244,12 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
             serverKind: 'discord',
             discordGuildId: String(g.id),
             discordChannelId: String(ch.id),
-            members: [store.db.users['@andrex:local.protutech']].filter(Boolean),
+            members: [],
             unreadCount: 0,
             lastMessageTimestamp: ch.last_message_id ? snowflakeToMs(ch.last_message_id) : Date.now(),
           };
           store.db.rooms.push(newRoom);
           registerRoom(newRoom);
-          if (!store.db.messages[roomId]) store.db.messages[roomId] = [];
         } else {
           Object.assign(existingRoom, channelMeta);
           registerRoom(existingRoom);
@@ -1174,9 +1312,8 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
     });
     const lastTs = dm.last_message_id ? snowflakeToMs(dm.last_message_id) : 0;
     const roomId = `!dc_dm_${dm.id}:discord.bridge`;
-    const existingDm = store.db.rooms.find(
-      (r) => r.id === roomId || r.discordChannelId === String(dm.id)
-    );
+    const existingDm =
+      roomByIdMap.get(roomId) || roomByDiscordChannelIdMap.get(String(dm.id));
     if (!existingDm) {
       store.db.rooms.push({
         id: roomId,
@@ -1248,14 +1385,25 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
         broadcastEvent('rooms_updated', { source: 'gateway_ready' });
       }
 
-      // Sync YOUR real Discord status & custom status from Gateway READY
-      const settingsStatus = d.user_settings?.status;
+      // Sync YOUR real Discord status & custom status from Gateway READY (Protobuf v10 + legacy fallback)
+      const protoStatus = decodeUserSettingsProtoStatus(d.user_settings_proto);
+      const settingsStatus = protoStatus?.status || d.user_settings?.status;
       const sessionStatus = Array.isArray(d.sessions) && d.sessions[0]?.status ? d.sessions[0].status : undefined;
       const cs = d.user_settings?.custom_status;
       applyOwnDiscordStatus({
         status: settingsStatus || sessionStatus || currentPresence.status,
-        customStatusText: cs?.text !== undefined ? String(cs.text || '') : currentPresence.customStatusText,
-        customStatusEmoji: cs?.emoji_name !== undefined ? String(cs.emoji_name || '') : currentPresence.customStatusEmoji,
+        customStatusText:
+          protoStatus?.customStatusText !== undefined
+            ? protoStatus.customStatusText
+            : cs?.text !== undefined
+              ? String(cs.text || '')
+              : currentPresence.customStatusText,
+        customStatusEmoji:
+          protoStatus?.customStatusEmoji !== undefined
+            ? protoStatus.customStatusEmoji
+            : cs?.emoji_name !== undefined
+              ? String(cs.emoji_name || '')
+              : currentPresence.customStatusEmoji,
       });
 
       // Sync friends' & DM contacts' real Discord presences from Gateway READY
@@ -1446,19 +1594,26 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
 
     if (eventName === 'SESSIONS_REPLACE') {
       const sessions = Array.isArray(d) ? d : [];
-      if (sessions.length > 0 && sessions[0]?.status) {
-        const customAct = Array.isArray(sessions[0].activities)
-          ? sessions[0].activities.find((a) => a && a.type === 4)
+      if (sessions.length > 0) {
+        const prio = { dnd: 4, online: 3, idle: 2, invisible: 1, offline: 0 };
+        const best = [...sessions].sort((a, b) => (prio[b?.status] || 0) - (prio[a?.status] || 0))[0];
+        const customAct = Array.isArray(best?.activities)
+          ? best.activities.find((a) => a && a.type === 4)
           : null;
         applyOwnDiscordStatus({
-          status: sessions[0].status,
-          ...(customAct
-            ? {
-                customStatusText: String(customAct.state || ''),
-                customStatusEmoji: String(customAct.emoji?.name || ''),
-              }
-            : {}),
+          ...(best?.status ? { status: best.status } : {}),
+          customStatusText: customAct ? String(customAct.state || '') : '',
+          customStatusEmoji: customAct ? String(customAct.emoji?.name || '') : '',
         });
+      }
+      return;
+    }
+
+    if (eventName === 'USER_SETTINGS_PROTO_UPDATE') {
+      const protoB64 = typeof d.settings === 'string' ? d.settings : d.settings?.proto;
+      const decoded = decodeUserSettingsProtoStatus(protoB64);
+      if (decoded) {
+        applyOwnDiscordStatus(decoded);
       }
       return;
     }
@@ -1482,12 +1637,8 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
         const customAct = Array.isArray(d.activities) ? d.activities.find((a) => a && a.type === 4) : null;
         applyOwnDiscordStatus({
           status: d.status,
-          ...(customAct
-            ? {
-                customStatusText: String(customAct.state || ''),
-                customStatusEmoji: String(customAct.emoji?.name || ''),
-              }
-            : {}),
+          customStatusText: customAct ? String(customAct.state || '') : '',
+          customStatusEmoji: customAct ? String(customAct.emoji?.name || '') : '',
         });
       } else if (uid) {
         applyFriendDiscordPresence(uid, d.status, d.activities, true, d.client_status);
@@ -2129,7 +2280,24 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       }
     }
 
-    // 2. Persist status + custom_status via Discord user settings API
+    // 2. Persist status + custom_status via modern Protobuf settings-proto/1 (with legacy fallback)
+    let protoRes = { ok: false };
+    try {
+      const encoded = encodeUserSettingsProtoStatus({
+        status: discordStatus,
+        customStatusText: currentPresence.customStatusText,
+        customStatusEmoji: currentPresence.customStatusEmoji,
+      });
+      protoRes = await api('/users/@me/settings-proto/1', {
+        method: 'PATCH',
+        body: { settings: encoded },
+      });
+    } catch {
+      protoRes = { ok: false };
+    }
+    if (protoRes.ok) {
+      return { ok: true, presence: { ...currentPresence } };
+    }
     const settingsPayload = {
       status: discordStatus,
       custom_status:

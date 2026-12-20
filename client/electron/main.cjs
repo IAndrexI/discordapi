@@ -27,7 +27,9 @@ if (!gotSingleInstanceLock) {
   process.exit(0);
 }
 
-app.on('second-instance', () => {
+app.on('second-instance', (_event, argv) => {
+  const args = Array.isArray(argv) ? argv.map(a => String(a).toLowerCase()) : [];
+  if (args.includes('--minimized') || args.includes('--hidden')) return;
   if (mainWindow && !mainWindow.isDestroyed()) {
     if (mainWindow.isMinimized()) mainWindow.restore();
     if (!mainWindow.isVisible()) mainWindow.show();
@@ -35,10 +37,8 @@ app.on('second-instance', () => {
   }
 });
 
-// Optimize Chromium audio/video flags for ultra-low latency WebRTC LiveKit & Screen Capture
+// Optimize Chromium audio/video flags for ultra-low latency WebRTC LiveKit & lightweight idle footprint
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
-app.commandLine.appendSwitch('disable-background-timer-throttling');
-app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('enable-gpu-rasterization');
 app.commandLine.appendSwitch('enable-zero-copy');
 app.commandLine.appendSwitch('enable-features', 'WebRTCPCM16kAudio,WebRTC-H264WithOpenH264FFmpeg');
@@ -46,6 +46,7 @@ app.commandLine.appendSwitch('force-webrtc-ip-handling-policy', 'default_public_
 app.commandLine.appendSwitch('ignore-certificate-errors');
 app.commandLine.appendSwitch('enable-usermedia-screen-capturing');
 app.commandLine.appendSwitch('auto-select-desktop-capture-source', 'Entire screen');
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=512');
 
 let mainWindow = null;
 let tray = null;
@@ -233,11 +234,13 @@ function saveDesktopPrefs(next) {
   try {
     app.setLoginItemSettings({
       openAtLogin: Boolean(merged.openAtLogin),
+      path: process.execPath,
       args: merged.startMinimized ? ['--minimized'] : [],
     });
   } catch {
     // Ignore on unsupported platforms
   }
+  updateTrayMenu();
   return merged;
 }
 
@@ -298,7 +301,7 @@ function getValidOtaIndexPath() {
   }
 }
 
-function createWindow() {
+function createWindow(startMinimized = false) {
   const iconPath = path.join(__dirname, 'icon.png');
   const initialBounds = resolveInitialBounds();
 
@@ -319,7 +322,7 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       webSecurity: false,
-      backgroundThrottling: false,
+      backgroundThrottling: true,
       webviewTag: true,
     },
   });
@@ -407,15 +410,19 @@ function createWindow() {
   });
 
   mainWindow.once('ready-to-show', () => {
-    mainWindow.show();
-  });
-
-  // Fallback in case ready-to-show is delayed by cached resources
-  setTimeout(() => {
-    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
+    if (!startMinimized && mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.show();
     }
-  }, 1000);
+  });
+
+  // Fast fallback in case ready-to-show is delayed by cached resources
+  if (!startMinimized) {
+    setTimeout(() => {
+      if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
+        mainWindow.show();
+      }
+    }, 350);
+  }
 
   mainWindow.on('move', scheduleSaveBounds);
   mainWindow.on('resize', scheduleSaveBounds);
@@ -556,12 +563,9 @@ function createWindow() {
   });
 }
 
-function createTray() {
-  if (tray && !tray.isDestroyed()) return;
-  const iconPath = path.join(__dirname, process.platform === 'win32' ? 'icon.ico' : 'icon.png');
-  tray = new Tray(iconPath);
-  tray.setToolTip('Protutech');
-
+function updateTrayMenu() {
+  if (!tray || tray.isDestroyed()) return;
+  const prefs = loadDesktopPrefs();
   const contextMenu = Menu.buildFromTemplate([
     {
       label: 'Open Protutech',
@@ -576,6 +580,23 @@ function createTray() {
       label: 'Center / Reset Window Position',
       click: () => {
         resetWindowBounds();
+      },
+    },
+    { type: 'separator' },
+    {
+      label: 'Open on Windows Startup',
+      type: 'checkbox',
+      checked: Boolean(prefs.openAtLogin),
+      click: (item) => {
+        saveDesktopPrefs({ openAtLogin: Boolean(item.checked) });
+      },
+    },
+    {
+      label: 'Start Minimized to Tray',
+      type: 'checkbox',
+      checked: Boolean(prefs.startMinimized),
+      click: (item) => {
+        saveDesktopPrefs({ startMinimized: Boolean(item.checked) });
       },
     },
     { type: 'separator' },
@@ -622,8 +643,15 @@ function createTray() {
       },
     },
   ]);
-
   tray.setContextMenu(contextMenu);
+}
+
+function createTray() {
+  if (tray && !tray.isDestroyed()) return;
+  const iconPath = path.join(__dirname, process.platform === 'win32' ? 'icon.ico' : 'icon.png');
+  tray = new Tray(iconPath);
+  tray.setToolTip('Protutech');
+  updateTrayMenu();
 
   tray.on('double-click', () => {
     if (mainWindow) {
@@ -1386,18 +1414,36 @@ ipcMain.on('clear-cache-and-reload', () => {
 });
 
 app.whenReady().then(() => {
-  ensureUblockBrowserSession();
   activeServerDataDir = app.isPackaged
     ? path.join(app.getPath('userData'), 'server-data')
     : path.join(__dirname, '../server-data');
   localServer = startStandaloneServer(SELF_HOSTED_PORT, activeServerDataDir);
 
-  createWindow();
+  const launchArgs = process.argv.map(a => String(a).toLowerCase());
+  const hasMinimizedFlag = launchArgs.includes('--minimized') || launchArgs.includes('--hidden');
+  let wasOpenedAtLogin = false;
+  try {
+    wasOpenedAtLogin = Boolean(app.getLoginItemSettings({ args: ['--minimized'] })?.wasOpenedAtLogin);
+  } catch {
+    wasOpenedAtLogin = false;
+  }
+  const desktopPrefs = loadDesktopPrefs();
+  const shouldStartMinimized =
+    hasMinimizedFlag || Boolean(desktopPrefs.startMinimized) || (wasOpenedAtLogin && desktopPrefs.startMinimized);
+
   createTray();
+  createWindow(shouldStartMinimized);
+  setTimeout(() => {
+    try {
+      ensureUblockBrowserSession();
+    } catch {
+      // Ignore deferred ad-block init error
+    }
+  }, 1500);
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow();
+      createWindow(false);
     } else if (mainWindow) {
       mainWindow.show();
     }

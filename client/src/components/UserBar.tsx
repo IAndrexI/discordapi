@@ -28,7 +28,7 @@ import {
   normalizeDiscordAssetUrl,
   type UserProfileCustomizations,
 } from '../services/userProfile';
-import { DiscordStatusIcon } from './UserProfileModal';
+import { DiscordStatusIcon } from './DiscordStatusIcon';
 import { desktopBridge } from '../services/desktopBridge';
 import { overlayService, type OverlayConfig } from '../services/overlay';
 
@@ -127,7 +127,9 @@ export const UserBar: React.FC<UserBarProps> = ({
     };
     window.addEventListener('protutech:discord-status-sync', onDiscordStatusSync);
 
-    void userProfileService.mirrorFromDiscord(false);
+    const mirrorTimer = window.setTimeout(() => {
+      void userProfileService.mirrorFromDiscord(false);
+    }, 1200);
 
     void matrix.getDiscordStatus().then(res => {
       if (res?.connected && res.presence) {
@@ -136,6 +138,7 @@ export const UserBar: React.FC<UserBarProps> = ({
     });
 
     return () => {
+      window.clearTimeout(mirrorTimer);
       unsubProfile();
       unsubRpc();
       unsubOverlay();

@@ -786,9 +786,24 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                               </span>
                               <div className="flex items-center gap-1 flex-shrink-0">
                                 {p.selfStream && (
-                                  <span className="px-1 py-0.2 rounded bg-[var(--status-dnd)] text-white text-[8px] font-bold uppercase">
+                                  <button
+                                    type="button"
+                                    onClick={e => {
+                                      e.stopPropagation();
+                                      setActiveStreamTarget({
+                                        userId: p.userId,
+                                        username: p.username,
+                                        avatarUrl: p.avatarUrl,
+                                        guildId: conv.discordGuildId,
+                                        channelId: conv.discordChannelId,
+                                        channelName: conv.name,
+                                      });
+                                    }}
+                                    title={`Preview & Watch ${p.username}'s Screen Share`}
+                                    className="px-1 py-0.2 rounded bg-[var(--status-dnd)] hover:bg-rose-500 text-white text-[8px] font-bold uppercase cursor-pointer"
+                                  >
                                     LIVE
-                                  </span>
+                                  </button>
                                 )}
                                 {p.selfMute && <MicOff className="w-3 h-3 text-[var(--text-muted)]" />}
                                 {p.selfDeaf && <HeadphoneOff className="w-3 h-3 text-[var(--status-dnd)]" />}

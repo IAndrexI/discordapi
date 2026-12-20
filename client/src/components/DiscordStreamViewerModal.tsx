@@ -30,6 +30,14 @@ function resolveApiBase(): string {
   return '';
 }
 
+function resolvePreviewUrl(url: string, base: string): string {
+  if (!url) return '';
+  if (url.startsWith('data:') || url.startsWith('http://') || url.startsWith('https://')) {
+    return url;
+  }
+  return `${base}${url}`;
+}
+
 function buildPreviewEndpoint(target: DiscordStreamTarget): string {
   const base = resolveApiBase();
   const params = new URLSearchParams();
@@ -67,15 +75,14 @@ export const DiscordStreamPreviewCard: React.FC<{
     let active = true;
     const base = resolveApiBase();
     const fetchOnce = async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       try {
         const res = await fetch(buildPreviewEndpoint(target), { cache: 'no-store' });
         if (!res.ok || !active) return;
-        const data = (await res.json()) as { ok?: boolean; previewUrl?: string };
-        if (active && data.ok && data.previewUrl) {
-          const full = data.previewUrl.startsWith('http')
-            ? data.previewUrl
-            : `${base}${data.previewUrl}`;
-          setPreviewSrc(full);
+        const data = (await res.json()) as { ok?: boolean; previewUrl?: string; rawUrl?: string };
+        const chosen = data.previewUrl || data.rawUrl || '';
+        if (active && data.ok && chosen) {
+          setPreviewSrc(resolvePreviewUrl(chosen, base));
         }
       } catch {
         // Ignore transient preview errors
@@ -84,7 +91,7 @@ export const DiscordStreamPreviewCard: React.FC<{
       }
     };
     void fetchOnce();
-    const timer = window.setInterval(() => void fetchOnce(), 2500);
+    const timer = window.setInterval(() => void fetchOnce(), 3000);
     return () => {
       active = false;
       window.clearInterval(timer);
@@ -156,15 +163,14 @@ export const DiscordStreamViewerModal: React.FC<{
       const data = (await res.json()) as {
         ok?: boolean;
         previewUrl?: string;
+        rawUrl?: string;
         watchUrl?: string;
         error?: string;
       };
       if (data.watchUrl) setWatchUrl(data.watchUrl);
-      if (data.ok && data.previewUrl) {
-        const full = data.previewUrl.startsWith('http')
-          ? data.previewUrl
-          : `${base}${data.previewUrl}`;
-        setPreviewSrc(full);
+      const chosen = data.previewUrl || data.rawUrl || '';
+      if (data.ok && chosen) {
+        setPreviewSrc(resolvePreviewUrl(chosen, base));
         setLastUpdated(Date.now());
         setErrorMsg('');
       } else {
@@ -190,7 +196,10 @@ export const DiscordStreamViewerModal: React.FC<{
 
   useEffect(() => {
     if (!target || isPaused || viewMode === 'live') return;
-    const timer = window.setInterval(() => void fetchPreview(), 1500);
+    const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      void fetchPreview();
+    }, 1800);
     return () => window.clearInterval(timer);
   }, [target, isPaused, viewMode, fetchPreview]);
 
@@ -358,17 +367,19 @@ export const InlineDiscordStreamPlayer: React.FC<{
     let active = true;
     const base = resolveApiBase();
     const tick = async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       try {
         const res = await fetch(buildPreviewEndpoint(target), { cache: 'no-store' });
         if (!res.ok || !active) return;
-        const data = (await res.json()) as { ok?: boolean; previewUrl?: string };
-        if (active && data.ok && data.previewUrl) {
-          setPreviewSrc(data.previewUrl.startsWith('http') ? data.previewUrl : `${base}${data.previewUrl}`);
+        const data = (await res.json()) as { ok?: boolean; previewUrl?: string; rawUrl?: string };
+        const chosen = data.previewUrl || data.rawUrl || '';
+        if (active && data.ok && chosen) {
+          setPreviewSrc(resolvePreviewUrl(chosen, base));
         }
       } catch {}
     };
     void tick();
-    const id = window.setInterval(() => void tick(), 1200);
+    const id = window.setInterval(() => void tick(), 1800);
     return () => {
       active = false;
       window.clearInterval(id);

@@ -860,11 +860,25 @@ export const App: React.FC = () => {
     });
 
     const unsubscribePresence = matrix.onPresence((uId, presence) => {
+      const dcMatch = uId.match(/^@(?:_discord_|dc_)(\d+):/);
+      const rawDcId = dcMatch ? dcMatch[1] : '';
+      setActiveGuildMembers(prev =>
+        prev.map(m =>
+          m.userId === uId || (rawDcId && m.discordId === rawDcId) ? { ...m, presence } : m
+        )
+      );
       setRooms(prevRooms =>
-        prevRooms.map(r => ({
-          ...r,
-          members: r.members.map(m => (m.userId === uId ? { ...m, presence } : m)),
-        }))
+        prevRooms.map(r => {
+          if (!r.members.some(m => m.userId === uId || (rawDcId && m.discordId === rawDcId))) {
+            return r;
+          }
+          return {
+            ...r,
+            members: r.members.map(m =>
+              m.userId === uId || (rawDcId && m.discordId === rawDcId) ? { ...m, presence } : m
+            ),
+          };
+        })
       );
     });
 
