@@ -17,6 +17,8 @@ import {
   Smartphone,
   Globe,
   User,
+  ChevronDown,
+  Sliders,
 } from 'lucide-react';
 import { livekit } from '../services/livekit';
 import { matrix } from '../services/matrix';
@@ -37,6 +39,7 @@ export interface UserBarProps {
   displayName: string;
   avatarUrl?: string;
   onOpenSettings: () => void;
+  onOpenVoiceSettings?: () => void;
   onOpenMinecraftConsole?: () => void;
   onOpenProfile?: () => void;
   onViewOwnProfile?: () => void;
@@ -51,6 +54,7 @@ export const UserBar: React.FC<UserBarProps> = ({
   displayName,
   avatarUrl,
   onOpenSettings,
+  onOpenVoiceSettings,
   onOpenMinecraftConsole,
   onOpenProfile,
   onViewOwnProfile,
@@ -69,8 +73,32 @@ export const UserBar: React.FC<UserBarProps> = ({
     overlayService.getConfig()
   );
   const [showStatusPicker, setShowStatusPicker] = useState(false);
+  const [devicePopover, setDevicePopover] = useState<'input' | 'output' | null>(null);
+  const [inputDevices, setInputDevices] = useState<MediaDeviceInfo[]>([]);
+  const [outputDevices, setOutputDevices] = useState<MediaDeviceInfo[]>([]);
+  const [selectedInputId, setSelectedInputId] = useState<string>(() =>
+    livekit.getSelectedInputDeviceId()
+  );
+  const [selectedOutputId, setSelectedOutputId] = useState<string>(() =>
+    livekit.getSelectedOutputDeviceId()
+  );
+  const [noiseMode, setNoiseMode] = useState(() => livekit.getNoiseSuppressionMode());
+  const [autoSwitchInput, setAutoSwitchInput] = useState(() => livekit.getAutoSwitchInput());
+  const [autoSwitchOutput, setAutoSwitchOutput] = useState(() => livekit.getAutoSwitchOutput());
   const [rpcSnap, setRpcSnap] = useState<ProxmoxRpcSnapshot>(() => proxmoxRpc.getSnapshot());
   const popoverRef = useRef<HTMLDivElement>(null);
+  const lastLocalStatusChangeRef = useRef<number>(0);
+
+  const refreshAudioDevices = async () => {
+    const { inputs, outputs } = await livekit.listAudioDevices();
+    setInputDevices(inputs);
+    setOutputDevices(outputs);
+    setSelectedInputId(livekit.getSelectedInputDeviceId());
+    setSelectedOutputId(livekit.getSelectedOutputDeviceId());
+    setNoiseMode(livekit.getNoiseSuppressionMode());
+    setAutoSwitchInput(livekit.getAutoSwitchInput());
+    setAutoSwitchOutput(livekit.getAutoSwitchOutput());
+  };
 
   useEffect(() => {
     const unsubProfile = userProfileService.subscribe(next => {
@@ -84,26 +112,46 @@ export const UserBar: React.FC<UserBarProps> = ({
       setIsMuted(livekit.isMuted);
       setIsDeafened(livekit.isDeafened);
       setIsLoopback(livekit.isMicLoopbackEnabled());
+      setSelectedInputId(livekit.getSelectedInputDeviceId());
+      setSelectedOutputId(livekit.getSelectedOutputDeviceId());
+      setNoiseMode(livekit.getNoiseSuppressionMode());
+      setAutoSwitchInput(livekit.getAutoSwitchInput());
+      setAutoSwitchOutput(livekit.getAutoSwitchOutput());
     });
     const unsubAudio = livekit.subscribeAudioLevel(() => {
       setIsLoopback(livekit.isMicLoopbackEnabled());
     });
 
     // Keep Protutech status synced with live Discord status
-    const applyDiscordStatus = (p?: {
-      status?: 'online' | 'idle' | 'dnd' | 'offline';
-      customStatusText?: string;
-      customStatusEmoji?: string;
-    }) => {
+    const applyDiscordStatus = (
+      p?: {
+        status?: 'online' | 'idle' | 'dnd' | 'offline';
+        customStatusText?: string;
+        customStatusEmoji?: string;
+      },
+      fromPoll = false
+    ) => {
       if (!p) return;
+      if (fromPoll && Date.now() - lastLocalStatusChangeRef.current < 3000) return;
+      const cur = userProfileService.getProfile();
       const patch: Partial<UserProfileCustomizations> = {};
-      if (p.status && ['online', 'idle', 'dnd', 'offline'].includes(p.status)) {
+      if (
+        p.status &&
+        ['online', 'idle', 'dnd', 'offline'].includes(p.status) &&
+        p.status !== cur.presence
+      ) {
         patch.presence = p.status;
       }
       if (p.customStatusText !== undefined) {
-        patch.customStatus = p.customStatusText.replace(/^(⚡\s*)+/, '').trim();
+        const cleanText = p.customStatusText.replace(/^(⚡\s*)+/, '').trim();
+        if (cleanText !== (cur.customStatus || '')) {
+          patch.customStatus = cleanText;
+        }
       }
-      if (p.customStatusEmoji !== undefined) {
+      if (
+        p.customStatusEmoji !== undefined &&
+        p.customStatusEmoji !== (cur.customStatusEmoji || '')
+      ) {
         patch.customStatusEmoji = p.customStatusEmoji;
       }
       if (Object.keys(patch).length > 0) {
@@ -131,14 +179,21 @@ export const UserBar: React.FC<UserBarProps> = ({
       void userProfileService.mirrorFromDiscord(false);
     }, 1200);
 
-    void matrix.getDiscordStatus().then(res => {
-      if (res?.connected && res.presence) {
-        applyDiscordStatus(res.presence);
-      }
-    });
+    const pollDiscordStatus = () => {
+      void matrix.getDiscordStatus().then(res => {
+        if (res?.connected && res.presence) {
+          applyDiscordStatus(res.presence, true);
+        }
+      });
+    };
+    pollDiscordStatus();
+    const retryStatusTimer = window.setTimeout(pollDiscordStatus, 2500);
+    window.addEventListener('focus', pollDiscordStatus);
 
     return () => {
       window.clearTimeout(mirrorTimer);
+      window.clearTimeout(retryStatusTimer);
+      window.removeEventListener('focus', pollDiscordStatus);
       unsubProfile();
       unsubRpc();
       unsubOverlay();
@@ -149,16 +204,18 @@ export const UserBar: React.FC<UserBarProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!showStatusPicker) return;
+    if (!showStatusPicker && !devicePopover) return;
 
     const handlePointerDown = (event: MouseEvent) => {
       if (popoverRef.current && !popoverRef.current.contains(event.target as Node)) {
         setShowStatusPicker(false);
+        setDevicePopover(null);
       }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setShowStatusPicker(false);
+        setDevicePopover(null);
       }
     };
 
@@ -168,7 +225,16 @@ export const UserBar: React.FC<UserBarProps> = ({
       window.removeEventListener('mousedown', handlePointerDown);
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [showStatusPicker]);
+  }, [showStatusPicker, devicePopover]);
+
+  const toggleDevicePopover = (kind: 'input' | 'output') => {
+    setShowStatusPicker(false);
+    setDevicePopover(prev => {
+      const next = prev === kind ? null : kind;
+      if (next) void refreshAudioDevices();
+      return next;
+    });
+  };
 
   const toggleMute = () => {
     const next = !isMuted;
@@ -202,7 +268,9 @@ export const UserBar: React.FC<UserBarProps> = ({
   };
 
   const handleStatusChange = (newStatus: 'online' | 'idle' | 'dnd' | 'offline') => {
+    lastLocalStatusChangeRef.current = Date.now();
     userProfileService.updateProfile({ presence: newStatus });
+    void matrix.setPresence(newStatus);
     void matrix.syncDiscordStatus({ status: newStatus });
     setShowStatusPicker(false);
   };
@@ -227,7 +295,13 @@ export const UserBar: React.FC<UserBarProps> = ({
   const isMobileScreen = typeof window !== 'undefined' && window.innerWidth < 768;
 
   const statusSubtitle =
-    presence === 'dnd' ? 'Busy' : presence === 'offline' ? 'Invisible' : presence;
+    profile.customStatus?.trim()
+      ? [profile.customStatusEmoji, profile.customStatus.trim()].filter(Boolean).join(' ')
+      : presence === 'dnd'
+        ? 'Do Not Disturb'
+        : presence === 'offline'
+          ? 'Invisible'
+          : presence;
   const activitySubtitle =
     rpcSnap.enabled && rpcSnap.connected && rpcSnap.activeScreen
       ? `${rpcSnap.activeScreen.name}`
@@ -333,7 +407,7 @@ export const UserBar: React.FC<UserBarProps> = ({
                 },
                 {
                   id: 'dnd',
-                  label: 'Busy',
+                  label: 'Do Not Disturb',
                   color: 'bg-[var(--status-dnd)]',
                 },
                 {
@@ -464,6 +538,125 @@ export const UserBar: React.FC<UserBarProps> = ({
         </div>
       )}
 
+      {/* Input / Output Device Switcher Popover (Right-click or 'v' chevron) */}
+      {devicePopover && (
+        <div
+          role="dialog"
+          aria-label={devicePopover === 'input' ? 'Input Device' : 'Output Device'}
+          className="fixed bottom-[60px] left-[80px] w-72 max-w-[calc(100vw/var(--app-zoom,1)-24px)] max-h-[calc(100vh/var(--app-zoom,1)-96px)] overflow-y-auto bg-[var(--bg-popout)] border border-[var(--border-subtle)] rounded-lg shadow-2xl p-2.5 z-[9999] space-y-2 text-[var(--text-normal)]"
+        >
+          <div className="flex items-center justify-between px-1 pb-1 border-b border-[var(--border-subtle)]">
+            <span className="text-[11px] font-bold text-[var(--text-header)] uppercase tracking-wider">
+              {devicePopover === 'input' ? 'Input Device' : 'Output Device'}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setDevicePopover(null);
+                (onOpenVoiceSettings || onOpenSettings)();
+              }}
+              className="text-[11px] text-[var(--text-link)] hover:underline flex items-center gap-1 cursor-pointer"
+            >
+              <Sliders className="w-3 h-3" />
+              <span>Audio Settings</span>
+            </button>
+          </div>
+
+          <div className="space-y-0.5 max-h-44 overflow-y-auto pr-0.5">
+            {(devicePopover === 'input' ? inputDevices : outputDevices).map((dev, idx) => {
+              const id = dev.deviceId || 'default';
+              const selected =
+                devicePopover === 'input' ? selectedInputId === id : selectedOutputId === id;
+              const label =
+                dev.label ||
+                (id === 'default'
+                  ? 'Default System Device'
+                  : `${devicePopover === 'input' ? 'Microphone' : 'Speaker'} ${idx + 1}`);
+              return (
+                <button
+                  key={`${id}_${idx}`}
+                  type="button"
+                  onClick={() => {
+                    if (devicePopover === 'input') {
+                      setSelectedInputId(id);
+                      void livekit.setInputDevice(id);
+                    } else {
+                      setSelectedOutputId(id);
+                      void livekit.setOutputDevice(id);
+                    }
+                  }}
+                  className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded text-xs text-left cursor-pointer transition-colors ${
+                    selected
+                      ? 'bg-[var(--discord-blurple)]/20 text-[var(--text-header)] font-semibold'
+                      : 'hover:bg-[var(--bg-item-hover)] text-[var(--text-normal)]'
+                  }`}
+                >
+                  <span className="truncate">{label}</span>
+                  {selected && <Check className="w-3.5 h-3.5 text-[var(--status-online)] flex-shrink-0" />}
+                </button>
+              );
+            })}
+            {(devicePopover === 'input' ? inputDevices : outputDevices).length === 0 && (
+              <div className="px-2 py-2 text-xs text-[var(--text-muted)]">
+                No audio devices detected.
+              </div>
+            )}
+          </div>
+
+          {devicePopover === 'input' && (
+            <div className="pt-1.5 border-t border-[var(--border-subtle)] space-y-1.5">
+              <div className="text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-wider px-1">
+                Noise Suppression
+              </div>
+              <div className="grid grid-cols-2 gap-1">
+                {(
+                  [
+                    { id: 'deepfilternet3', label: 'DF3 + VAD' },
+                    { id: 'gtcrn', label: 'GTCRN' },
+                  ] as const
+                ).map(opt => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      livekit.setNoiseSuppressionMode(opt.id);
+                      setNoiseMode(opt.id);
+                    }}
+                    className={`px-1.5 py-1 rounded text-[10px] font-semibold cursor-pointer transition-colors ${
+                      noiseMode === opt.id
+                        ? 'bg-[var(--discord-blurple)] text-white'
+                        : 'bg-[var(--bg-card)] text-[var(--text-muted)] hover:text-[var(--text-header)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <label className="pt-1.5 border-t border-[var(--border-subtle)] flex items-center justify-between px-1 text-[11px] text-[var(--text-muted)] cursor-pointer">
+            <span>
+              {devicePopover === 'input' ? 'Auto-switch new mic' : 'Auto-switch new output'}
+            </span>
+            <input
+              type="checkbox"
+              checked={devicePopover === 'input' ? autoSwitchInput : autoSwitchOutput}
+              onChange={e => {
+                if (devicePopover === 'input') {
+                  livekit.setAutoSwitchInput(e.target.checked);
+                  setAutoSwitchInput(e.target.checked);
+                } else {
+                  livekit.setAutoSwitchOutput(e.target.checked);
+                  setAutoSwitchOutput(e.target.checked);
+                }
+              }}
+              className="rounded border-[var(--border-subtle)] cursor-pointer accent-[var(--discord-blurple)]"
+            />
+          </label>
+        </div>
+      )}
+
       {/* User Info (Left) */}
       <button
         type="button"
@@ -561,37 +754,89 @@ export const UserBar: React.FC<UserBarProps> = ({
 
       {/* Uniform Action Buttons (Right) */}
       <div className="flex items-center gap-0.5 text-[var(--text-muted)] flex-shrink-0">
-        {/* Mute */}
-        <button
-          type="button"
-          onClick={toggleMute}
-          aria-label={isMuted ? 'Unmute' : 'Mute'}
-          aria-pressed={isMuted}
-          title={isMuted ? 'Unmute' : 'Mute'}
-          className={`w-6 h-7 rounded hover:bg-[var(--bg-item-hover)] flex items-center justify-center transition-colors cursor-pointer ${
-            isMuted ? 'text-[var(--status-dnd)]' : 'hover:text-[var(--text-header)]'
-          }`}
-        >
-          {isMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
-        </button>
+        {/* Mute + Input Device Chevron */}
+        <div className="flex items-center rounded hover:bg-[var(--bg-item-hover)]/60">
+          <button
+            type="button"
+            onClick={toggleMute}
+            onContextMenu={e => {
+              e.preventDefault();
+              toggleDevicePopover('input');
+            }}
+            aria-label={isMuted ? 'Unmute' : 'Mute'}
+            aria-pressed={isMuted}
+            title={isMuted ? 'Unmute (Right-click for Input Devices)' : 'Mute (Right-click for Input Devices)'}
+            className={`w-5 h-7 rounded-l hover:bg-[var(--bg-item-hover)] flex items-center justify-center transition-colors cursor-pointer ${
+              isMuted ? 'text-[var(--status-dnd)]' : 'hover:text-[var(--text-header)]'
+            }`}
+          >
+            {isMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => toggleDevicePopover('input')}
+            onContextMenu={e => {
+              e.preventDefault();
+              toggleDevicePopover('input');
+            }}
+            aria-label="Input Devices"
+            aria-expanded={devicePopover === 'input'}
+            title="Switch Input Device"
+            className={`w-3 h-7 rounded-r hover:bg-[var(--bg-item-hover)] flex items-center justify-center transition-colors cursor-pointer ${
+              devicePopover === 'input' ? 'text-[var(--text-header)] bg-[var(--bg-item-active)]' : ''
+            }`}
+          >
+            <ChevronDown
+              className={`w-2.5 h-2.5 transition-transform ${
+                devicePopover === 'input' ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+        </div>
 
-        {/* Deafen */}
-        <button
-          type="button"
-          onClick={toggleDeafen}
-          aria-label={isDeafened ? 'Undeafen' : 'Deafen'}
-          aria-pressed={isDeafened}
-          title={isDeafened ? 'Undeafen' : 'Deafen'}
-          className={`w-6 h-7 rounded hover:bg-[var(--bg-item-hover)] flex items-center justify-center transition-colors cursor-pointer ${
-            isDeafened ? 'text-[var(--status-dnd)]' : 'hover:text-[var(--text-header)]'
-          }`}
-        >
-          {isDeafened ? (
-            <HeadphoneOff className="w-3.5 h-3.5" />
-          ) : (
-            <Headphones className="w-3.5 h-3.5" />
-          )}
-        </button>
+        {/* Deafen + Output Device Chevron */}
+        <div className="flex items-center rounded hover:bg-[var(--bg-item-hover)]/60">
+          <button
+            type="button"
+            onClick={toggleDeafen}
+            onContextMenu={e => {
+              e.preventDefault();
+              toggleDevicePopover('output');
+            }}
+            aria-label={isDeafened ? 'Undeafen' : 'Deafen'}
+            aria-pressed={isDeafened}
+            title={isDeafened ? 'Undeafen (Right-click for Output Devices)' : 'Deafen (Right-click for Output Devices)'}
+            className={`w-5 h-7 rounded-l hover:bg-[var(--bg-item-hover)] flex items-center justify-center transition-colors cursor-pointer ${
+              isDeafened ? 'text-[var(--status-dnd)]' : 'hover:text-[var(--text-header)]'
+            }`}
+          >
+            {isDeafened ? (
+              <HeadphoneOff className="w-3.5 h-3.5" />
+            ) : (
+              <Headphones className="w-3.5 h-3.5" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => toggleDevicePopover('output')}
+            onContextMenu={e => {
+              e.preventDefault();
+              toggleDevicePopover('output');
+            }}
+            aria-label="Output Devices"
+            aria-expanded={devicePopover === 'output'}
+            title="Switch Output Device"
+            className={`w-3 h-7 rounded-r hover:bg-[var(--bg-item-hover)] flex items-center justify-center transition-colors cursor-pointer ${
+              devicePopover === 'output' ? 'text-[var(--text-header)] bg-[var(--bg-item-active)]' : ''
+            }`}
+          >
+            <ChevronDown
+              className={`w-2.5 h-2.5 transition-transform ${
+                devicePopover === 'output' ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+        </div>
 
         {/* Mic Playback / Hear Yourself */}
         <button

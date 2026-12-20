@@ -4457,6 +4457,45 @@ startQr();
       if (members.length === 0 && db.users['@andrex:local.protutech']) {
         members = [db.users['@andrex:local.protutech']];
       }
+
+      // Deduplicate self (@andrex:local.protutech + @dc_<ownDiscordId>:discord.bridge) and repeated IDs
+      const ownDcId = String(discordBridge.getStatus?.().user?.id || db.settings?.discordUserId || '');
+      const localSelf = db.users['@andrex:local.protutech'];
+      const deduped = [];
+      const seenKeys = new Set();
+      let mergedSelf = null;
+      for (const m of members) {
+        if (!m) continue;
+        const isSelf =
+          m.userId === '@andrex:local.protutech' ||
+          (ownDcId && (String(m.discordId || '') === ownDcId || m.userId === `@dc_${ownDcId}:discord.bridge`));
+        if (isSelf) {
+          if (!mergedSelf) {
+            mergedSelf = { ...m };
+          } else {
+            mergedSelf = {
+              ...mergedSelf,
+              ...m,
+              roleName: m.roleName || mergedSelf.roleName,
+              roleColor: m.roleColor || mergedSelf.roleColor,
+              rolePosition: Math.max(Number(m.rolePosition || 0), Number(mergedSelf.rolePosition || 0)),
+              isOwner: Boolean(m.isOwner || mergedSelf.isOwner),
+              discordId: m.discordId || mergedSelf.discordId || ownDcId || undefined,
+              presence: localSelf?.presence || m.presence || mergedSelf.presence || 'online',
+            };
+          }
+          continue;
+        }
+        const key = m.discordId ? `dc:${m.discordId}` : `uid:${m.userId}`;
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        deduped.push(m);
+      }
+      if (mergedSelf) {
+        deduped.unshift(mergedSelf);
+      }
+      members = deduped;
+
       sendJson(res, 200, { ok: true, guildId: localGuild?.id || rawGuildId, members });
       return;
     }
@@ -4893,6 +4932,194 @@ startQr();
       }
 
       sendJson(res, 200, { dms: db.discordCatalog.dms, source: 'hybrid_local' });
+      return;
+    }
+
+    if (pathname === '/api/discord/friends' && method === 'GET') {
+      const friendMap = new Map();
+      const ownDcId = String(discordBridge.getStatus?.().user?.id || db.settings?.discordUserId || '');
+      const activeToken = discordToken || discordBridge.getStatus?.().token;
+      if (activeToken) {
+        try {
+          const relRes = await fetchDiscordApi('/users/@me/relationships', activeToken);
+          if (relRes.ok && Array.isArray(relRes.data)) {
+            for (const rel of relRes.data) {
+              if (!rel || Number(rel.type) !== 1) continue;
+              const u = rel.user || {};
+              const uid = String(u.id || rel.id || '');
+              if (!uid || uid === ownDcId) continue;
+              const avatarUrl = u.avatar
+                ? `https://cdn.discordapp.com/avatars/${uid}/${u.avatar}.${String(u.avatar).startsWith('a_') ? 'gif' : 'png'}?size=64`
+                : null;
+              friendMap.set(uid, {
+                id: uid,
+                username: String(u.username || ''),
+                displayName: String(rel.nickname || u.global_name || u.username || uid),
+                avatarUrl,
+                presence: 'offline',
+              });
+            }
+          }
+        } catch {
+          // Fallback to local DM contacts
+        }
+      }
+      for (const r of db.rooms || []) {
+        if (!r.isDirect || r.isGroupChat) continue;
+        for (const m of r.members || []) {
+          const uid = String(m?.discordId || '');
+          if (!uid || uid === ownDcId) continue;
+          if (!friendMap.has(uid)) {
+            friendMap.set(uid, {
+              id: uid,
+              username: String(m.username || ''),
+              displayName: String(m.displayName || m.username || r.name || uid),
+              avatarUrl: m.avatarUrl || null,
+              presence: m.presence || 'offline',
+            });
+          } else if (m.presence && m.presence !== 'offline') {
+            friendMap.get(uid).presence = m.presence;
+          }
+        }
+      }
+      sendJson(res, 200, {
+        ok: true,
+        connected: Boolean(activeToken),
+        friends: Array.from(friendMap.values()),
+      });
+      return;
+    }
+
+    if (pathname === '/api/discord/group-dm' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const cleanName = String(body.name || '').trim();
+      const cleanTopic = String(body.topic || '').trim();
+      const createOnDiscord = body.createOnDiscord !== false;
+      const ownDcId = String(discordBridge.getStatus?.().user?.id || db.settings?.discordUserId || '');
+      const rawIds = Array.isArray(body.recipientIds) ? body.recipientIds : [];
+      const recipientIds = Array.from(
+        new Set(
+          rawIds
+            .map((id) => String(id || '').trim())
+            .filter((id) => /^\d{15,22}$/.test(id) && id !== ownDcId)
+        )
+      );
+
+      const activeToken = discordToken || discordBridge.getStatus?.().token;
+      if (createOnDiscord && activeToken) {
+        if (recipientIds.length === 0) {
+          sendJson(res, 400, {
+            ok: false,
+            error: 'Select at least 1 Discord friend to create a Discord Group Chat (or uncheck "Also create on Discord").',
+          });
+          return;
+        }
+        const createRes = await fetchDiscordApi('/users/@me/channels', activeToken, {
+          method: 'POST',
+          body: { recipients: recipientIds },
+        });
+        if (!createRes.ok || !createRes.data?.id) {
+          sendJson(res, createRes.status || 400, {
+            ok: false,
+            error:
+              createRes.data?.message ||
+              'Discord rejected Group DM creation (recipients must be your Discord friends).',
+          });
+          return;
+        }
+        let dcCh = createRes.data;
+        if (cleanName && Number(dcCh.type) === 3) {
+          const patchRes = await fetchDiscordApi(`/channels/${dcCh.id}`, activeToken, {
+            method: 'PATCH',
+            body: { name: cleanName.slice(0, 100) },
+          });
+          if (patchRes.ok && patchRes.data?.id) {
+            dcCh = patchRes.data;
+          }
+        }
+        const channelIdStr = String(dcCh.id);
+        const roomId = `!disc_${channelIdStr}:local.protutech`;
+        const recipients = Array.isArray(dcCh.recipients) ? dcCh.recipients : [];
+        const mappedRecipients = recipients.map((u) => {
+          const uid = String(u.id);
+          return {
+            userId: `@dc_${uid}:discord.bridge`,
+            discordId: uid,
+            username: String(u.username || ''),
+            displayName: String(u.global_name || u.username || `User ${uid.slice(-4)}`),
+            avatarUrl: u.avatar
+              ? `https://cdn.discordapp.com/avatars/${uid}/${u.avatar}.${String(u.avatar).startsWith('a_') ? 'gif' : 'png'}?size=64`
+              : undefined,
+            presence: 'online',
+          };
+        });
+        const fallbackName =
+          cleanName ||
+          dcCh.name ||
+          mappedRecipients.map((m) => m.displayName).filter(Boolean).join(', ') ||
+          'Discord Group';
+        const isGroup = Number(dcCh.type) === 3 || recipientIds.length >= 2;
+        let room = db.rooms.find(
+          (r) => r.discordChannelId === channelIdStr || r.id === roomId
+        );
+        if (!room) {
+          room = {
+            id: roomId,
+            name: fallbackName,
+            topic: cleanTopic || 'Synced Discord Group Chat',
+            isDirect: !isGroup,
+            isGroupChat: isGroup,
+            isVoice: false,
+            isSynced: true,
+            syncSource: 'discord',
+            serverKind: 'discord',
+            discordChannelId: channelIdStr,
+            members: [db.users['@andrex:local.protutech'], ...mappedRecipients].filter(Boolean),
+            unreadCount: 0,
+            lastMessageTimestamp: Date.now(),
+          };
+          db.rooms.push(room);
+          if (!db.messages[roomId]) db.messages[roomId] = [];
+        } else {
+          room.name = fallbackName;
+          if (cleanTopic) room.topic = cleanTopic;
+          room.isGroupChat = isGroup;
+          room.isDirect = !isGroup;
+          room.members = [db.users['@andrex:local.protutech'], ...mappedRecipients].filter(Boolean);
+          room.lastMessageTimestamp = Date.now();
+        }
+        store.save();
+        broadcastEvent('rooms_updated', { room });
+        sendJson(res, 201, {
+          ok: true,
+          room,
+          discordCreated: true,
+          discordChannelId: channelIdStr,
+          discordType: dcCh.type,
+        });
+        return;
+      }
+
+      const roomId = `!room_${Date.now()}_${crypto.randomBytes(3).toString('hex')}:local.protutech`;
+      const room = {
+        id: roomId,
+        name: cleanName || 'New Group Chat',
+        topic: cleanTopic,
+        isDirect: false,
+        isGroupChat: true,
+        isVoice: false,
+        isSynced: false,
+        syncSource: 'matrix',
+        serverKind: 'proprietary',
+        members: [db.users['@andrex:local.protutech']].filter(Boolean),
+        unreadCount: 0,
+        lastMessageTimestamp: Date.now(),
+      };
+      db.rooms.push(room);
+      db.messages[roomId] = [];
+      store.save();
+      broadcastEvent('rooms_updated', { room });
+      sendJson(res, 201, { ok: true, room, discordCreated: false });
       return;
     }
 

@@ -84,6 +84,10 @@ export interface ChannelSidebarProps {
   onOpenRingModal?: () => void;
   onOpenServerEvents?: () => void;
   onOpenInviteModal?: () => void;
+  currentUserId?: string;
+  ownDiscordId?: string;
+  ownDisplayName?: string;
+  ownAvatarUrl?: string;
 }
 
 const VOICE_LOUNGE_ROOM: MatrixRoom = {
@@ -115,6 +119,10 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
   onOpenRingModal,
   onOpenServerEvents,
   onOpenInviteModal,
+  currentUserId,
+  ownDiscordId,
+  ownDisplayName,
+  ownAvatarUrl,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [dmScope, setDmScope] = useState<'all' | 'discord' | 'builtin'>('all');
@@ -1138,110 +1146,160 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                           </div>
                         </div>
 
-                        {/* Nested Live Discord Voice Channel Participants (always visible, including when in VC) */}
-                        {ch.activeCall &&
-                          ch.activeCall.participants.length > 0 && (
-                            <div className="mt-0.5 space-y-0.5 pb-1">
-                              {ch.activeCall.participants.map(p => (
-                                <div
-                                  key={p.userId}
-                                  className="pl-7 pr-2 py-1 flex items-center gap-2 rounded-md hover:bg-[var(--bg-item-hover)] text-[13px]"
-                                >
-                                  {p.avatarUrl ? (
-                                    <img
-                                      src={p.avatarUrl}
-                                      alt={p.username}
-                                      className="w-6 h-6 rounded-full object-cover flex-shrink-0"
-                                    />
-                                  ) : (
-                                    <div className="w-6 h-6 rounded-full bg-[var(--discord-blurple)] flex items-center justify-center text-white text-[10px] font-bold flex-shrink-0">
-                                      {p.username.slice(0, 2).toUpperCase()}
-                                    </div>
-                                  )}
-                                  <span className="truncate flex-1 text-[var(--text-normal)]">
-                                    {p.username}
-                                  </span>
-                                  <div className="flex items-center gap-1 flex-shrink-0">
-                                    {p.selfStream && (
-                                      <button
-                                        type="button"
-                                        onClick={e => {
-                                          e.stopPropagation();
-                                          setActiveStreamTarget({
-                                            userId: p.userId,
-                                            username: p.username,
-                                            avatarUrl: p.avatarUrl,
-                                            guildId: ch.discordGuildId,
-                                            channelId: ch.discordChannelId,
-                                            channelName: ch.name,
-                                          });
-                                        }}
-                                        title={`Preview & Watch ${p.username}'s Screen Share`}
-                                        className="px-1.5 py-0.2 rounded bg-[var(--status-dnd)] hover:bg-rose-500 text-white text-[9px] font-bold uppercase leading-tight cursor-pointer"
-                                      >
-                                        LIVE
-                                      </button>
-                                    )}
-                                    {p.selfMute && (
-                                      <MicOff className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                                    )}
-                                    {p.selfDeaf && (
-                                      <HeadphoneOff className="w-3.5 h-3.5 text-[var(--status-dnd)]" />
-                                    )}
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          )}
+                        {/* Nested Unified Voice Channel Participants (Discord + LiveKit deduplicated) */}
+                        {(() => {
+                          const normalizeName = (s?: string) => (s || '').trim().toLowerCase();
+                          const discordParticipants = (ch.activeCall?.participants || []).map(p =>
+                            resolveCallParticipant(p, ch.members)
+                          );
+                          const unified: Array<{
+                            key: string;
+                            username: string;
+                            avatarUrl?: string;
+                            isSpeaking: boolean;
+                            isMuted: boolean;
+                            isDeafened: boolean;
+                            hasScreenShare: boolean;
+                            streamTarget?: DiscordStreamTarget;
+                          }> = discordParticipants.map(p => ({
+                            key: `dc_${p.userId}`,
+                            username: p.username,
+                            avatarUrl:
+                              ownDiscordId && String(p.userId) === String(ownDiscordId)
+                                ? ownAvatarUrl || p.avatarUrl
+                                : p.avatarUrl,
+                            isSpeaking: false,
+                            isMuted: Boolean(p.selfMute),
+                            isDeafened: Boolean(p.selfDeaf),
+                            hasScreenShare: Boolean(p.selfStream),
+                            streamTarget: p.selfStream
+                              ? {
+                                  userId: p.userId,
+                                  username: p.username,
+                                  avatarUrl: p.avatarUrl,
+                                  guildId: ch.discordGuildId,
+                                  channelId: ch.discordChannelId,
+                                  channelName: ch.name,
+                                }
+                              : undefined,
+                          }));
 
-                        {/* Nested Voice Participants */}
-                        {isVoiceActive && voiceParticipants.length > 0 && (
-                          <div className="mt-0.5 space-y-0.5 pb-1">
-                            {voiceParticipants.map(participant => {
-                              const initials = (participant.name || 'U')
-                                .slice(0, 2)
-                                .toUpperCase();
-                              const isTalking = participant.isSpeaking && !participant.isMuted;
-
-                              return (
-                                <div
-                                  key={participant.identity}
-                                  className="pl-7 pr-2 py-1 flex items-center gap-2 rounded-md hover:bg-[var(--bg-item-hover)] text-[13px]"
-                                >
-                                  <div
-                                    className={`w-6 h-6 rounded-full bg-[var(--discord-blurple)] flex items-center justify-center text-white text-[10px] font-bold flex-shrink-0 transition-shadow ${
-                                      isTalking ? 'ring-2 ring-[var(--status-online)]' : ''
-                                    }`}
-                                  >
-                                    {initials}
-                                  </div>
-                                  <span
-                                    className={`truncate flex-1 ${
-                                      isTalking
-                                        ? 'text-[var(--text-header)] font-medium'
-                                        : 'text-[var(--text-muted)]'
-                                    }`}
-                                  >
-                                    {participant.name}
-                                  </span>
-                                  <div className="flex items-center gap-1 flex-shrink-0">
-                                    {participant.hasScreenShare && (
-                                      <span className="px-1 py-0.2 rounded bg-[var(--status-dnd)] text-white text-[9px] font-bold uppercase leading-tight">
-                                        LIVE
-                                      </span>
-                                    )}
-                                    {participant.isMuted && (
-                                      <MicOff className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                                    )}
-                                    {participant.isDeafened && (
-                                      <HeadphoneOff className="w-3.5 h-3.5 text-[var(--status-dnd)]" />
-                                    )}
-                                  </div>
-                                </div>
+                          if (isVoiceActive && voiceParticipants.length > 0) {
+                            for (const vp of voiceParticipants) {
+                              const isLocalSelf = Boolean(
+                                currentUserId && vp.identity === currentUserId
                               );
-                            })}
-                          </div>
-                        )}
+                              const vpNameNorm = normalizeName(
+                                isLocalSelf ? ownDisplayName || vp.name : vp.name
+                              );
+                              const matchIdx = unified.findIndex(u => {
+                                const rawDcId = u.key.replace(/^dc_/, '');
+                                if (isLocalSelf && ownDiscordId && rawDcId === String(ownDiscordId)) {
+                                  return true;
+                                }
+                                if (
+                                  vp.identity === `@dc_${rawDcId}:discord.bridge` ||
+                                  vp.identity === rawDcId
+                                ) {
+                                  return true;
+                                }
+                                return Boolean(vpNameNorm && normalizeName(u.username) === vpNameNorm);
+                              });
+                              const talking = Boolean(vp.isSpeaking && !vp.isMuted);
+                              if (matchIdx >= 0) {
+                                const existing = unified[matchIdx];
+                                unified[matchIdx] = {
+                                  ...existing,
+                                  isSpeaking: talking,
+                                  isMuted: Boolean(existing.isMuted || vp.isMuted),
+                                  isDeafened: Boolean(existing.isDeafened || vp.isDeafened),
+                                  hasScreenShare: Boolean(existing.hasScreenShare || vp.hasScreenShare),
+                                  avatarUrl:
+                                    existing.avatarUrl || (isLocalSelf ? ownAvatarUrl : undefined),
+                                };
+                              } else {
+                                unified.push({
+                                  key: `lk_${vp.identity}`,
+                                  username: isLocalSelf ? ownDisplayName || vp.name : vp.name,
+                                  avatarUrl: isLocalSelf ? ownAvatarUrl : undefined,
+                                  isSpeaking: talking,
+                                  isMuted: Boolean(vp.isMuted),
+                                  isDeafened: Boolean(vp.isDeafened),
+                                  hasScreenShare: Boolean(vp.hasScreenShare),
+                                });
+                              }
+                            }
+                          }
+
+                          if (unified.length === 0) return null;
+
+                          return (
+                            <div className="mt-0.5 space-y-0.5 pb-1">
+                              {unified.map(u => {
+                                const initials = (u.username || 'U').slice(0, 2).toUpperCase();
+                                return (
+                                  <div
+                                    key={u.key}
+                                    className="pl-7 pr-2 py-1 flex items-center gap-2 rounded-md hover:bg-[var(--bg-item-hover)] text-[13px]"
+                                  >
+                                    {u.avatarUrl ? (
+                                      <img
+                                        src={u.avatarUrl}
+                                        alt={u.username}
+                                        className={`w-6 h-6 rounded-full object-cover flex-shrink-0 transition-shadow ${
+                                          u.isSpeaking ? 'ring-2 ring-[var(--status-online)]' : ''
+                                        }`}
+                                      />
+                                    ) : (
+                                      <div
+                                        className={`w-6 h-6 rounded-full bg-[var(--discord-blurple)] flex items-center justify-center text-white text-[10px] font-bold flex-shrink-0 transition-shadow ${
+                                          u.isSpeaking ? 'ring-2 ring-[var(--status-online)]' : ''
+                                        }`}
+                                      >
+                                        {initials}
+                                      </div>
+                                    )}
+                                    <span
+                                      className={`truncate flex-1 ${
+                                        u.isSpeaking
+                                          ? 'text-[var(--text-header)] font-medium'
+                                          : 'text-[var(--text-normal)]'
+                                      }`}
+                                    >
+                                      {u.username}
+                                    </span>
+                                    <div className="flex items-center gap-1 flex-shrink-0">
+                                      {u.hasScreenShare &&
+                                        (u.streamTarget ? (
+                                          <button
+                                            type="button"
+                                            onClick={e => {
+                                              e.stopPropagation();
+                                              setActiveStreamTarget(u.streamTarget!);
+                                            }}
+                                            title={`Preview & Watch ${u.username}'s Screen Share`}
+                                            className="px-1.5 py-0.2 rounded bg-[var(--status-dnd)] hover:bg-rose-500 text-white text-[9px] font-bold uppercase leading-tight cursor-pointer"
+                                          >
+                                            LIVE
+                                          </button>
+                                        ) : (
+                                          <span className="px-1 py-0.2 rounded bg-[var(--status-dnd)] text-white text-[9px] font-bold uppercase leading-tight">
+                                            LIVE
+                                          </span>
+                                        ))}
+                                      {u.isMuted && (
+                                        <MicOff className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                                      )}
+                                      {u.isDeafened && (
+                                        <HeadphoneOff className="w-3.5 h-3.5 text-[var(--status-dnd)]" />
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          );
+                        })()}
                       </div>
                     );
                   })}

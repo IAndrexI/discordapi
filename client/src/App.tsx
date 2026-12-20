@@ -258,12 +258,51 @@ function getInitialHydration(): {
   }
 
   const cached = matrix.getCachedRooms();
-  const initialRoomId = cached.rooms[0]?.id || null;
-  const initialGuildId =
-    cached.rooms[0]?.guildId ||
-    cached.guilds.find(g => g.channels.some(c => c.id === initialRoomId))?.id ||
-    cached.guilds[0]?.id ||
-    null;
+  let savedGuild: string | null = null;
+  let savedRoom: string | null = null;
+  try {
+    savedGuild = localStorage.getItem('protutech_last_guild_id');
+    savedRoom = localStorage.getItem('protutech_last_room_id');
+  } catch {
+    // Ignore storage read errors
+  }
+
+  let initialGuildId: string | null = null;
+  let initialRoomId: string | null = null;
+
+  if (savedGuild === '__dms__') {
+    initialGuildId = null;
+    const dmMatch = savedRoom ? cached.rooms.find(r => r.id === savedRoom) : undefined;
+    initialRoomId =
+      dmMatch?.id ||
+      cached.rooms.find(r => r.isDirect || r.isGroupChat)?.id ||
+      cached.rooms[0]?.id ||
+      null;
+  } else if (savedGuild && cached.guilds.some(g => g.id === savedGuild)) {
+    initialGuildId = savedGuild;
+    const g = cached.guilds.find(gd => gd.id === savedGuild)!;
+    const roomInGuild = savedRoom ? g.channels.find(c => c.id === savedRoom) : undefined;
+    initialRoomId =
+      roomInGuild?.id ||
+      g.channels.find(c => !c.isVoice && c.id !== 'livekit_lounge')?.id ||
+      g.channels[0]?.id ||
+      null;
+  } else if (savedRoom && cached.rooms.some(r => r.id === savedRoom)) {
+    const rm = cached.rooms.find(r => r.id === savedRoom)!;
+    initialRoomId = rm.id;
+    initialGuildId =
+      rm.guildId ||
+      cached.guilds.find(g => g.channels.some(c => c.id === rm.id))?.id ||
+      null;
+  } else {
+    initialRoomId = cached.rooms[0]?.id || null;
+    initialGuildId =
+      cached.rooms[0]?.guildId ||
+      cached.guilds.find(g => g.channels.some(c => c.id === initialRoomId))?.id ||
+      cached.guilds[0]?.id ||
+      null;
+  }
+
   const initialMessages = initialRoomId ? matrix.getCachedMessages(initialRoomId) : [];
 
   return {
@@ -388,6 +427,24 @@ export const App: React.FC = () => {
   useEffect(() => {
     activeRoomIdRef.current = activeRoomId;
   }, [activeRoomId]);
+
+  useEffect(() => {
+    if (!isAuthenticated || isGuestMode) return;
+    if (rooms.length === 0 && guilds.length === 0) return;
+    try {
+      const guildKey = activeGuildId ?? '__dms__';
+      localStorage.setItem('protutech_last_guild_id', guildKey);
+      if (activeRoomId) {
+        localStorage.setItem('protutech_last_room_id', activeRoomId);
+        const rawMap = localStorage.getItem('protutech_last_guild_rooms');
+        const map: Record<string, string> = rawMap ? JSON.parse(rawMap) : {};
+        map[guildKey] = activeRoomId;
+        localStorage.setItem('protutech_last_guild_rooms', JSON.stringify(map));
+      }
+    } catch {
+      // Ignore storage write errors
+    }
+  }, [activeGuildId, activeRoomId, isAuthenticated, isGuestMode, rooms.length, guilds.length]);
 
   useEffect(() => {
     roomsRef.current = rooms;
@@ -729,6 +786,12 @@ export const App: React.FC = () => {
             setActiveRoomId(foundGuild.channels[0].id);
           }
         } else {
+          const targetRoom = data.rooms.find(r => r.id === targetId);
+          if (targetRoom && (targetRoom.isGroupChat || targetRoom.isDirect || !targetRoom.guildId)) {
+            setActiveGuildId(null);
+          } else if (targetRoom?.guildId) {
+            setActiveGuildId(targetRoom.guildId);
+          }
           setActiveRoomId(targetId);
         }
       } else {
@@ -737,31 +800,69 @@ export const App: React.FC = () => {
             ? data.guilds.filter(isProprietaryGuild)
             : data.guilds;
 
-        setActiveGuildId(prevGuildId => {
-          if (prevGuildId && visibleGuilds.some(g => g.id === prevGuildId)) {
-            return prevGuildId;
+        let savedGuild: string | null = null;
+        let savedRoom: string | null = null;
+        try {
+          savedGuild = localStorage.getItem('protutech_last_guild_id');
+          savedRoom = localStorage.getItem('protutech_last_room_id');
+        } catch {
+          // Ignore storage read errors
+        }
+
+        if (savedGuild === '__dms__') {
+          setActiveGuildId(null);
+          const dmValid =
+            (activeRoomIdRef.current && data.rooms.some(r => r.id === activeRoomIdRef.current)) ||
+            (savedRoom && data.rooms.some(r => r.id === savedRoom));
+          if (dmValid) {
+            const targetDm =
+              (savedRoom && data.rooms.find(r => r.id === savedRoom)?.id) ||
+              activeRoomIdRef.current;
+            if (targetDm) setActiveRoomId(targetDm);
+          } else {
+            const firstDm = data.rooms.find(r => r.isDirect || r.isGroupChat) || data.rooms[0];
+            if (firstDm) setActiveRoomId(firstDm.id);
           }
-          return visibleGuilds[0]?.id || null;
-        });
+        } else {
+          const preferredGuildId =
+            savedGuild && visibleGuilds.some(g => g.id === savedGuild)
+              ? savedGuild
+              : null;
 
-        const currentActiveRoomValid =
-          activeRoomIdRef.current &&
-          data.rooms.some(r => r.id === activeRoomIdRef.current) &&
-          (effectiveMode !== 'proprietary' ||
-            (() => {
-              const r = data.rooms.find(rm => rm.id === activeRoomIdRef.current);
-              if (!r?.guildId) return true;
-              const g = data.guilds.find(gd => gd.id === r.guildId);
-              return g ? isProprietaryGuild(g) : true;
-            })());
+          setActiveGuildId(prevGuildId => {
+            if (preferredGuildId) return preferredGuildId;
+            if (prevGuildId && visibleGuilds.some(g => g.id === prevGuildId)) {
+              return prevGuildId;
+            }
+            return visibleGuilds[0]?.id || null;
+          });
 
-        if (!currentActiveRoomValid) {
-          const firstVisibleChannel =
-            visibleGuilds[0]?.channels.find(c => !c.isVoice && c.id !== 'livekit_lounge') ||
-            visibleGuilds[0]?.channels[0] ||
-            data.rooms[0];
-          if (firstVisibleChannel) {
-            setActiveRoomId(firstVisibleChannel.id);
+          const targetGuildId = preferredGuildId || visibleGuilds[0]?.id || null;
+          const currentActiveRoomValid =
+            activeRoomIdRef.current &&
+            data.rooms.some(r => r.id === activeRoomIdRef.current) &&
+            (effectiveMode !== 'proprietary' ||
+              (() => {
+                const r = data.rooms.find(rm => rm.id === activeRoomIdRef.current);
+                if (!r?.guildId) return true;
+                const g = data.guilds.find(gd => gd.id === r.guildId);
+                return g ? isProprietaryGuild(g) : true;
+              })());
+
+          if (!currentActiveRoomValid) {
+            const savedRoomObj = savedRoom ? data.rooms.find(r => r.id === savedRoom) : undefined;
+            if (savedRoomObj && (!targetGuildId || savedRoomObj.guildId === targetGuildId)) {
+              setActiveRoomId(savedRoomObj.id);
+            } else {
+              const targetGuild = visibleGuilds.find(g => g.id === targetGuildId) || visibleGuilds[0];
+              const firstVisibleChannel =
+                targetGuild?.channels.find(c => !c.isVoice && c.id !== 'livekit_lounge') ||
+                targetGuild?.channels[0] ||
+                data.rooms[0];
+              if (firstVisibleChannel) {
+                setActiveRoomId(firstVisibleChannel.id);
+              }
+            }
           }
         }
       }
@@ -1558,13 +1659,28 @@ export const App: React.FC = () => {
   const handleSelectGuild = useCallback(
     (id: string | null) => {
       setActiveGuildId(id);
+      let lastForGuild: string | undefined;
+      try {
+        const rawMap = localStorage.getItem('protutech_last_guild_rooms');
+        const map: Record<string, string> = rawMap ? JSON.parse(rawMap) : {};
+        lastForGuild = map[id ?? '__dms__'];
+      } catch {
+        // Ignore storage read errors
+      }
       if (id === null) {
-        const firstDM = rooms.find(r => r.isDirect || r.isGroupChat);
+        const savedDm = lastForGuild
+          ? rooms.find(r => r.id === lastForGuild && (r.isDirect || r.isGroupChat))
+          : undefined;
+        const firstDM = savedDm || rooms.find(r => r.isDirect || r.isGroupChat);
         if (firstDM) selectRoom(firstDM.id);
       } else {
         const guild = guilds.find(g => g.id === id);
         if (guild && guild.channels.length > 0) {
+          const savedCh = lastForGuild
+            ? guild.channels.find(c => c.id === lastForGuild)
+            : undefined;
           const firstText =
+            savedCh ||
             guild.channels.find(c => !c.isVoice && c.id !== 'livekit_lounge') ||
             guild.channels[0];
           selectRoom(firstText.id);
@@ -1974,6 +2090,10 @@ export const App: React.FC = () => {
                 onOpenAddModal={handleOpenAddModal}
                 onOpenVoiceProxy={() => setIsVoiceProxyOpen(true)}
                 voiceParticipants={voiceParticipants}
+                currentUserId={effectiveUserId}
+                ownDiscordId={userProfile.discordId}
+                ownDisplayName={effectiveDisplayName}
+                ownAvatarUrl={userProfile.avatarUrl.trim() || undefined}
                 onOpenDiscordHub={tab => openDiscordHub(tab || 'quests')}
                 onOpenEquicord={() => setIsEquicordOpen(true)}
                 onOpenScripts={() => setIsScriptsOpen(true)}
@@ -2007,6 +2127,7 @@ export const App: React.FC = () => {
               displayName={effectiveDisplayName}
               avatarUrl={userProfile.avatarUrl.trim() || undefined}
               onOpenSettings={() => openSettingsTab('themes')}
+              onOpenVoiceSettings={() => openSettingsTab('voice')}
               onOpenProfile={() => openSettingsTab('profile')}
               onViewOwnProfile={() =>
                 setSelectedProfileUser({
@@ -2154,18 +2275,61 @@ export const App: React.FC = () => {
           {/* 4. Right Member Sidebar */}
           {showMemberList && (
             <MemberList
-              members={(activeGuild && activeGuildMembers.length > 0 ? activeGuildMembers : currentRoom.members).map(m =>
-                m.userId === effectiveUserId || (userProfile.discordId && m.discordId === userProfile.discordId)
-                  ? {
-                      ...m,
-                      displayName: effectiveDisplayName,
-                      avatarUrl: userProfile.avatarUrl.trim() || m.avatarUrl,
-                      avatarDecorationUrl: userProfile.avatarDecorationUrl || m.avatarDecorationUrl,
-                      guildTag: userProfile.guildTag || m.guildTag,
-                      presence: userProfile.presence || m.presence,
+              members={(() => {
+                const raw =
+                  activeGuild && activeGuildMembers.length > 0
+                    ? activeGuildMembers
+                    : currentRoom.members;
+                const ownDcId = userProfile.discordId ? String(userProfile.discordId) : '';
+                const deduped: MatrixUser[] = [];
+                const seen = new Set<string>();
+                let mergedSelf: MatrixUser | null = null;
+                for (const m of raw) {
+                  if (!m) continue;
+                  const isSelf =
+                    m.userId === effectiveUserId ||
+                    (ownDcId !== '' &&
+                      (String(m.discordId || '') === ownDcId ||
+                        m.userId === `@dc_${ownDcId}:discord.bridge`));
+                  if (isSelf) {
+                    if (mergedSelf === null) {
+                      mergedSelf = { ...m };
+                    } else {
+                      const prev: MatrixUser = mergedSelf;
+                      mergedSelf = {
+                        ...prev,
+                        ...m,
+                        roleName: m.roleName || prev.roleName,
+                        roleColor: m.roleColor || prev.roleColor,
+                        rolePosition: Math.max(
+                          m.rolePosition ?? 0,
+                          prev.rolePosition ?? 0
+                        ),
+                        isOwner: Boolean(m.isOwner || prev.isOwner),
+                        discordId: m.discordId || prev.discordId || ownDcId || undefined,
+                      };
                     }
-                  : m
-              )}
+                    continue;
+                  }
+                  const key = m.discordId ? `dc:${m.discordId}` : `uid:${m.userId}`;
+                  if (seen.has(key)) continue;
+                  seen.add(key);
+                  deduped.push(m);
+                }
+                if (mergedSelf) {
+                  deduped.unshift(
+                    Object.assign({}, mergedSelf, {
+                      displayName: effectiveDisplayName,
+                      avatarUrl: userProfile.avatarUrl.trim() || mergedSelf.avatarUrl,
+                      avatarDecorationUrl:
+                        userProfile.avatarDecorationUrl || mergedSelf.avatarDecorationUrl,
+                      guildTag: userProfile.guildTag || mergedSelf.guildTag,
+                      presence: userProfile.presence || mergedSelf.presence,
+                    })
+                  );
+                }
+                return deduped;
+              })()}
               onSelectUser={user => setSelectedProfileUser(user)}
               onRingUser={activeGuild ? (user) => void handleRingUser(user) : undefined}
               currentUserId={effectiveUserId}

@@ -30,8 +30,21 @@ export const MemberList: React.FC<MemberListProps> = React.memo(({
   onJoinVoiceById,
   guildOwnerId,
 }) => {
-  const onlineMembers = members.filter(m => m.presence !== 'offline');
-  const offlineMembers = members.filter(m => m.presence === 'offline');
+  const dedupedMembers = React.useMemo(() => {
+    const out: MatrixUser[] = [];
+    const seen = new Set<string>();
+    for (const m of members) {
+      if (!m) continue;
+      const key = m.discordId ? `dc:${m.discordId}` : `uid:${m.userId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(m);
+    }
+    return out;
+  }, [members]);
+
+  const onlineMembers = dedupedMembers.filter(m => m.presence !== 'offline');
+  const offlineMembers = dedupedMembers.filter(m => m.presence === 'offline');
 
   // Group online members by hoisted role (Owner / Role Groups / Online)
   const groupedOnline = React.useMemo(() => {

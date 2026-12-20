@@ -265,6 +265,80 @@ export class DiscordSyncService {
       return {};
     }
   }
+
+  public async getDiscordFriends(): Promise<{
+    ok: boolean;
+    connected: boolean;
+    friends: Array<{
+      id: string;
+      username: string;
+      displayName: string;
+      avatarUrl?: string | null;
+      presence?: string;
+    }>;
+  }> {
+    try {
+      const res = await fetchDiscordEndpoint('/api/discord/friends');
+      if (!res.ok) return { ok: false, connected: false, friends: [] };
+      const data = (await res.json()) as {
+        ok?: boolean;
+        connected?: boolean;
+        friends?: Array<{
+          id: string;
+          username: string;
+          displayName: string;
+          avatarUrl?: string | null;
+          presence?: string;
+        }>;
+      };
+      return {
+        ok: Boolean(data.ok),
+        connected: Boolean(data.connected),
+        friends: Array.isArray(data.friends) ? data.friends : [],
+      };
+    } catch {
+      return { ok: false, connected: false, friends: [] };
+    }
+  }
+
+  public async createGroupChat(payload: {
+    name: string;
+    topic?: string;
+    recipientIds: string[];
+    createOnDiscord?: boolean;
+  }): Promise<{
+    ok: boolean;
+    room?: { id: string; name: string };
+    discordCreated?: boolean;
+    discordChannelId?: string;
+    error?: string;
+  }> {
+    try {
+      const res = await fetchDiscordEndpoint('/api/discord/group-dm', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        room?: { id: string; name: string };
+        discordCreated?: boolean;
+        discordChannelId?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.ok) {
+        return { ok: false, error: data.error || `Request failed (${res.status})` };
+      }
+      return {
+        ok: true,
+        room: data.room,
+        discordCreated: Boolean(data.discordCreated),
+        discordChannelId: data.discordChannelId,
+      };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
 }
 
 export const discordSync = new DiscordSyncService();

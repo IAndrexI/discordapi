@@ -74,6 +74,15 @@ export const AddConversationModal: React.FC<AddConversationModalProps> = ({
   const [groupMode, setGroupMode] = useState<'create' | 'sync'>('create');
   const [groupName, setGroupName] = useState('');
   const [groupTopic, setGroupTopic] = useState('');
+  const [createGroupOnDiscord, setCreateGroupOnDiscord] = useState(true);
+  const [discordFriends, setDiscordFriends] = useState<
+    Array<{ id: string; username: string; displayName: string; avatarUrl?: string | null; presence?: string }>
+  >([]);
+  const [discordFriendsConnected, setDiscordFriendsConnected] = useState(false);
+  const [loadingFriends, setLoadingFriends] = useState(false);
+  const [friendSearch, setFriendSearch] = useState('');
+  const [selectedFriendIds, setSelectedFriendIds] = useState<string[]>([]);
+  const [manualFriendId, setManualFriendId] = useState('');
   const [availableDMs, setAvailableDMs] = useState<DiscordAvailableDM[]>([]);
   const [selectedGroupDMId, setSelectedGroupDMId] = useState<string | null>(null);
   const [loadingDMs, setLoadingDMs] = useState(false);
@@ -108,6 +117,21 @@ export const AddConversationModal: React.FC<AddConversationModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     let cancelled = false;
+
+    if (activeTab === 'group' && groupMode === 'create' && discordFriends.length === 0) {
+      void Promise.resolve().then(async () => {
+        if (cancelled) return;
+        setLoadingFriends(true);
+        const res = await discordSync.getDiscordFriends();
+        if (cancelled) return;
+        setDiscordFriends(res.friends);
+        setDiscordFriendsConnected(res.connected);
+        if (!res.connected && res.friends.length === 0) {
+          setCreateGroupOnDiscord(false);
+        }
+        setLoadingFriends(false);
+      });
+    }
 
     if (activeTab === 'server' && serverMode === 'sync' && guilds.length === 0) {
       void Promise.resolve().then(async () => {
@@ -257,25 +281,55 @@ export const AddConversationModal: React.FC<AddConversationModalProps> = ({
         }, 1000);
       } else if (activeTab === 'group') {
         if (groupMode === 'create') {
-          if (!groupName.trim()) throw new Error('Please enter a group chat name.');
+          if (!groupName.trim() && (!createGroupOnDiscord || selectedFriendIds.length === 0)) {
+            throw new Error('Please enter a group chat name.');
+          }
 
-          const room = await matrix.createNativeRoom({
-            name: groupName.trim(),
-            topic: groupTopic.trim(),
-            isGroupChat: true,
-          });
+          if (createGroupOnDiscord) {
+            if (selectedFriendIds.length === 0) {
+              throw new Error(
+                'Select at least 1 Discord friend to create a Discord Group Chat (or uncheck "Also create on Discord").'
+              );
+            }
+            const res = await discordSync.createGroupChat({
+              name: groupName.trim(),
+              topic: groupTopic.trim(),
+              recipientIds: selectedFriendIds,
+              createOnDiscord: true,
+            });
+            if (!res.ok || !res.room) {
+              throw new Error(res.error || 'Failed to create Discord group chat.');
+            }
+            await matrix.loadInitialRooms();
+            setStatusMessage({
+              type: 'ok',
+              text: res.discordCreated
+                ? 'Group chat created in Protutech & Discord!'
+                : 'Group chat created successfully!',
+            });
+            setTimeout(() => {
+              onSuccess(res.room!.id);
+              onClose();
+            }, 900);
+          } else {
+            const room = await matrix.createNativeRoom({
+              name: groupName.trim(),
+              topic: groupTopic.trim(),
+              isGroupChat: true,
+            });
 
-          if (!room) throw new Error('Failed to create group chat.');
+            if (!room) throw new Error('Failed to create group chat.');
 
-          setStatusMessage({
-            type: 'ok',
-            text: 'Group chat created successfully!',
-          });
+            setStatusMessage({
+              type: 'ok',
+              text: 'Group chat created successfully!',
+            });
 
-          setTimeout(() => {
-            onSuccess(room.id);
-            onClose();
-          }, 1000);
+            setTimeout(() => {
+              onSuccess(room.id);
+              onClose();
+            }, 900);
+          }
         } else {
           // Sync existing Group Chat
           if (!selectedGroupDMId) throw new Error('Please select a group chat to sync.');
@@ -877,6 +931,150 @@ export const AddConversationModal: React.FC<AddConversationModalProps> = ({
                       onChange={e => setGroupTopic(e.target.value)}
                       className="w-full bg-[var(--bg-message-input)] border border-[var(--border-subtle)] rounded-xl px-4 py-2.5 text-sm text-[var(--text-header)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--discord-blurple)]"
                     />
+                  </div>
+
+                  {/* Also Create on Discord Toggle & Friend Picker */}
+                  <div className="border border-[var(--border-subtle)] rounded-xl p-3 bg-[var(--bg-userpanel)] space-y-3">
+                    <label className="flex items-center justify-between gap-3 cursor-pointer">
+                      <div>
+                        <div className="text-xs font-bold text-[var(--text-header)]">
+                          Also create Group Chat on Discord
+                        </div>
+                        <div className="text-[11px] text-[var(--text-muted)]">
+                          {discordFriendsConnected
+                            ? 'Pick 2+ Discord friends for a named Discord Group DM (1 friend opens a DM).'
+                            : 'Connect Discord in Settings to create on Discord simultaneously.'}
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={createGroupOnDiscord}
+                        onChange={e => setCreateGroupOnDiscord(e.target.checked)}
+                        className="w-4 h-4 rounded border-[var(--border-subtle)] cursor-pointer accent-[var(--discord-blurple)]"
+                      />
+                    </label>
+
+                    {createGroupOnDiscord && (
+                      <div className="space-y-2 pt-2 border-t border-[var(--border-subtle)]">
+                        {selectedFriendIds.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {selectedFriendIds.map(fid => {
+                              const f = discordFriends.find(x => x.id === fid);
+                              return (
+                                <span
+                                  key={fid}
+                                  className="inline-flex items-center gap-1.5 px-2 py-1 rounded-full bg-[var(--discord-blurple)]/20 border border-[var(--discord-blurple)]/40 text-xs text-[var(--text-header)]"
+                                >
+                                  <span>{f?.displayName || `User ${fid.slice(-4)}`}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setSelectedFriendIds(prev => prev.filter(id => id !== fid))
+                                    }
+                                    className="hover:text-rose-400 cursor-pointer"
+                                    aria-label={`Remove ${f?.displayName || fid}`}
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                </span>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            placeholder="Search Discord friends..."
+                            value={friendSearch}
+                            onChange={e => setFriendSearch(e.target.value)}
+                            className="flex-1 bg-[var(--bg-message-input)] border border-[var(--border-subtle)] rounded-lg px-3 py-1.5 text-xs text-[var(--text-header)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--discord-blurple)]"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Or paste Discord User ID"
+                            value={manualFriendId}
+                            onChange={e => setManualFriendId(e.target.value)}
+                            onKeyDown={e => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                const clean = manualFriendId.trim();
+                                if (/^\d{15,22}$/.test(clean) && !selectedFriendIds.includes(clean)) {
+                                  setSelectedFriendIds(prev => [...prev, clean]);
+                                  setManualFriendId('');
+                                }
+                              }
+                            }}
+                            className="w-40 bg-[var(--bg-message-input)] border border-[var(--border-subtle)] rounded-lg px-2.5 py-1.5 text-xs text-[var(--text-header)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--discord-blurple)]"
+                          />
+                        </div>
+
+                        <div className="max-h-40 overflow-y-auto divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-channels)]">
+                          {loadingFriends ? (
+                            <div className="py-4 flex items-center justify-center gap-2 text-xs text-[var(--text-muted)]">
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                              <span>Loading Discord friends...</span>
+                            </div>
+                          ) : (
+                            discordFriends
+                              .filter(f => {
+                                const q = friendSearch.trim().toLowerCase();
+                                if (!q) return true;
+                                return (
+                                  f.displayName.toLowerCase().includes(q) ||
+                                  f.username.toLowerCase().includes(q) ||
+                                  f.id.includes(q)
+                                );
+                              })
+                              .map(f => {
+                                const checked = selectedFriendIds.includes(f.id);
+                                return (
+                                  <label
+                                    key={f.id}
+                                    className={`flex items-center justify-between px-3 py-2 cursor-pointer text-xs transition-colors ${
+                                      checked
+                                        ? 'bg-[var(--bg-item-active)] text-[var(--text-header)]'
+                                        : 'hover:bg-[var(--bg-item-hover)] text-[var(--text-normal)]'
+                                    }`}
+                                  >
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      {f.avatarUrl ? (
+                                        <img
+                                          src={f.avatarUrl}
+                                          alt={f.displayName}
+                                          className="w-6 h-6 rounded-full object-cover flex-shrink-0"
+                                        />
+                                      ) : (
+                                        <div className="w-6 h-6 rounded-full bg-[var(--discord-blurple)] flex items-center justify-center text-white text-[10px] font-bold flex-shrink-0">
+                                          {f.displayName.slice(0, 2).toUpperCase()}
+                                        </div>
+                                      )}
+                                      <div className="min-w-0">
+                                        <div className="font-medium truncate">{f.displayName}</div>
+                                        {f.username && (
+                                          <div className="text-[10px] text-[var(--text-muted)] truncate">
+                                            @{f.username}
+                                          </div>
+                                        )}
+                                      </div>
+                                    </div>
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() =>
+                                        setSelectedFriendIds(prev =>
+                                          checked ? prev.filter(id => id !== f.id) : [...prev, f.id]
+                                        )
+                                      }
+                                      className="rounded border-[var(--border-subtle)] cursor-pointer"
+                                    />
+                                  </label>
+                                );
+                              })
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               ) : (

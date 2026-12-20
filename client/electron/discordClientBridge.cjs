@@ -504,6 +504,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
   let gatewayStatus = 'disconnected'; // 'disconnected' | 'connecting' | 'connected' | 'error'
   let lastError = null;
   let currentUser = null;
+  let ownSessionId = '';
   let currentPresence = {
     status: 'online', // 'online' | 'idle' | 'dnd' | 'offline'
     customStatusText: '',
@@ -886,6 +887,27 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       localUser.presence = currentPresence.status;
       localUser.statusMsg = currentPresence.customStatusText;
     }
+    if (currentUser?.id) {
+      const ownKey = String(currentUser.id);
+      const ownMxid = `@dc_${ownKey}:discord.bridge`;
+      for (const gMap of guildMembersMap.values()) {
+        const gm = gMap.get(ownKey);
+        if (gm) {
+          gm.presence = currentPresence.status;
+          gm.statusMsg = currentPresence.customStatusText;
+        }
+      }
+      if (store.db.guildMembers) {
+        for (const arr of Object.values(store.db.guildMembers)) {
+          if (!Array.isArray(arr)) continue;
+          const gm = arr.find((m) => String(m.discordId || '') === ownKey || m.userId === ownMxid);
+          if (gm) {
+            gm.presence = currentPresence.status;
+            gm.statusMsg = currentPresence.customStatusText;
+          }
+        }
+      }
+    }
     store.save();
     if (shouldBroadcast) {
       broadcastEvent('discord_user_status', { ...currentPresence });
@@ -894,6 +916,14 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
         presence: currentPresence.status,
         statusMsg: currentPresence.customStatusText,
       });
+      if (currentUser?.id) {
+        broadcastEvent('presence', {
+          userId: `@dc_${currentUser.id}:discord.bridge`,
+          discordId: String(currentUser.id),
+          presence: currentPresence.status,
+          statusMsg: currentPresence.customStatusText,
+        });
+      }
     }
   }
 
@@ -1348,6 +1378,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
     if (eventName === 'READY') {
       gatewayStatus = 'connected';
       lastError = null;
+      ownSessionId = String(d.session_id || '');
       if (d.user) {
         currentUser = {
           id: String(d.user.id),
@@ -1388,7 +1419,10 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       // Sync YOUR real Discord status & custom status from Gateway READY (Protobuf v10 + legacy fallback)
       const protoStatus = decodeUserSettingsProtoStatus(d.user_settings_proto);
       const settingsStatus = protoStatus?.status || d.user_settings?.status;
-      const sessionStatus = Array.isArray(d.sessions) && d.sessions[0]?.status ? d.sessions[0].status : undefined;
+      const extSession = Array.isArray(d.sessions)
+        ? d.sessions.find((s) => s && s.session_id !== ownSessionId && s.status) || d.sessions[0]
+        : null;
+      const sessionStatus = extSession?.status;
       const cs = d.user_settings?.custom_status;
       applyOwnDiscordStatus({
         status: settingsStatus || sessionStatus || currentPresence.status,
@@ -1405,6 +1439,24 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
               ? String(cs.emoji_name || '')
               : currentPresence.customStatusEmoji,
       });
+      if (ws && ws.readyState === 1) {
+        try {
+          const dcStatus = currentPresence.status === 'offline' ? 'invisible' : currentPresence.status;
+          ws.send(
+            JSON.stringify({
+              op: 3,
+              d: {
+                since: dcStatus === 'idle' ? Date.now() : 0,
+                activities: [],
+                status: dcStatus,
+                afk: dcStatus === 'idle',
+              },
+            })
+          );
+        } catch {
+          // Ignore transient WS send error
+        }
+      }
 
       // Sync friends' & DM contacts' real Discord presences from Gateway READY
       const ingestPresenceList = (list) => {
@@ -1594,17 +1646,43 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
 
     if (eventName === 'SESSIONS_REPLACE') {
       const sessions = Array.isArray(d) ? d : [];
-      if (sessions.length > 0) {
+      const externalSessions = sessions.filter((s) => s && s.session_id !== ownSessionId);
+      const pool = externalSessions.length > 0 ? externalSessions : sessions;
+      if (pool.length > 0) {
         const prio = { dnd: 4, online: 3, idle: 2, invisible: 1, offline: 0 };
-        const best = [...sessions].sort((a, b) => (prio[b?.status] || 0) - (prio[a?.status] || 0))[0];
+        const best = [...pool].sort((a, b) => (prio[b?.status] || 0) - (prio[a?.status] || 0))[0];
         const customAct = Array.isArray(best?.activities)
           ? best.activities.find((a) => a && a.type === 4)
           : null;
         applyOwnDiscordStatus({
           ...(best?.status ? { status: best.status } : {}),
-          customStatusText: customAct ? String(customAct.state || '') : '',
-          customStatusEmoji: customAct ? String(customAct.emoji?.name || '') : '',
+          ...(customAct
+            ? {
+                customStatusText: String(customAct.state || ''),
+                customStatusEmoji: String(customAct.emoji?.name || ''),
+              }
+            : externalSessions.length > 0
+              ? { customStatusText: '', customStatusEmoji: '' }
+              : {}),
         });
+        if (externalSessions.length > 0 && best?.status && ws && ws.readyState === 1) {
+          try {
+            const dcStatus = best.status === 'offline' ? 'invisible' : best.status;
+            ws.send(
+              JSON.stringify({
+                op: 3,
+                d: {
+                  since: dcStatus === 'idle' ? Date.now() : 0,
+                  activities: customAct ? [customAct] : [],
+                  status: dcStatus,
+                  afk: dcStatus === 'idle',
+                },
+              })
+            );
+          } catch {
+            // Ignore
+          }
+        }
       }
       return;
     }
@@ -2281,38 +2359,53 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
     }
 
     // 2. Persist status + custom_status via modern Protobuf settings-proto/1 (with legacy fallback)
-    let protoRes = { ok: false };
+    const hasCustomUpdate = customStatusText !== undefined || customStatusEmoji !== undefined;
+    let protoRes = { ok: false, status: 0 };
     try {
       const encoded = encodeUserSettingsProtoStatus({
         status: discordStatus,
-        customStatusText: currentPresence.customStatusText,
-        customStatusEmoji: currentPresence.customStatusEmoji,
+        ...(hasCustomUpdate
+          ? {
+              customStatusText: currentPresence.customStatusText,
+              customStatusEmoji: currentPresence.customStatusEmoji,
+            }
+          : {}),
       });
       protoRes = await api('/users/@me/settings-proto/1', {
         method: 'PATCH',
         body: { settings: encoded },
       });
     } catch {
-      protoRes = { ok: false };
+      protoRes = { ok: false, status: 0 };
     }
     if (protoRes.ok) {
-      return { ok: true, presence: { ...currentPresence } };
+      return { ok: true, protoOk: true, protoStatus: protoRes.status, presence: { ...currentPresence } };
     }
     const settingsPayload = {
       status: discordStatus,
-      custom_status:
-        currentPresence.customStatusText || currentPresence.customStatusEmoji
-          ? {
-              text: currentPresence.customStatusText || null,
-              emoji_name: currentPresence.customStatusEmoji || null,
-            }
-          : null,
+      ...(hasCustomUpdate
+        ? {
+            custom_status:
+              currentPresence.customStatusText || currentPresence.customStatusEmoji
+                ? {
+                    text: currentPresence.customStatusText || null,
+                    emoji_name: currentPresence.customStatusEmoji || null,
+                  }
+                : null,
+          }
+        : {}),
     };
     const res = await api('/users/@me/settings', {
       method: 'PATCH',
       body: settingsPayload,
     });
-    return { ok: res.ok || (ws && ws.readyState === 1), presence: { ...currentPresence } };
+    return {
+      ok: res.ok || (ws && ws.readyState === 1),
+      protoOk: false,
+      protoStatus: protoRes.status,
+      legacyOk: res.ok,
+      presence: { ...currentPresence },
+    };
   }
 
   function sendVoiceStateUpdate(guildId, channelId, selfMute = false, selfDeaf = false) {
