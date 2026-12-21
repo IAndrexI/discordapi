@@ -942,7 +942,7 @@ export const AddConversationModal: React.FC<AddConversationModalProps> = ({
                         </div>
                         <div className="text-[11px] text-[var(--text-muted)]">
                           {discordFriendsConnected
-                            ? 'Pick 2+ Discord friends for a named Discord Group DM (1 friend opens a DM).'
+                            ? 'Pick up to 25 Discord friends for a named Discord Group DM.'
                             : 'Connect Discord in Settings to create on Discord simultaneously.'}
                         </div>
                       </div>
@@ -1062,9 +1062,11 @@ export const AddConversationModal: React.FC<AddConversationModalProps> = ({
                                       type="checkbox"
                                       checked={checked}
                                       onChange={() =>
-                                        setSelectedFriendIds(prev =>
-                                          checked ? prev.filter(id => id !== f.id) : [...prev, f.id]
-                                        )
+                                        setSelectedFriendIds(prev => {
+                                          if (checked) return prev.filter(id => id !== f.id);
+                                          if (prev.length >= 25) return prev;
+                                          return [...prev, f.id];
+                                        })
                                       }
                                       className="rounded border-[var(--border-subtle)] cursor-pointer"
                                     />

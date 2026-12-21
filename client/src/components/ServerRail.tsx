@@ -26,9 +26,29 @@ interface ServerFolder {
 }
 
 const FOLDERS_STORAGE_KEY = 'protutech_server_folders_v1';
+const SERVER_ORDER_KEY = 'protutech_server_order_v1';
 const PINNED_SERVERS_KEY = 'protutech_pinned_servers_v1';
 const MAX_PINNED_SERVERS = 20;
 const FOLDER_COLORS = ['#5865F2', '#06b6d4', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6'];
+
+function loadServerOrder(): string[] {
+  try {
+    const raw = localStorage.getItem(SERVER_ORDER_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveServerOrder(order: string[]): void {
+  try {
+    localStorage.setItem(SERVER_ORDER_KEY, JSON.stringify(order));
+  } catch {
+    // Ignore
+  }
+}
 
 function loadPinnedServers(): string[] | null {
   try {
@@ -104,6 +124,7 @@ export const ServerRail: React.FC<ServerRailProps> = ({
 }) => {
   const [appIcon, setAppIcon] = useState(() => appIconService.getIcon());
   const [folders, setFolders] = useState<ServerFolder[]>(() => loadFolders());
+  const [serverOrder, setServerOrder] = useState<string[]>(() => loadServerOrder());
   const [draggedGuildId, setDraggedGuildId] = useState<string | null>(null);
   const [dropTargetId, setDropTargetId] = useState<string | null>(null);
   const [showBridgeDrawer, setShowBridgeDrawer] = useState(false);
@@ -148,14 +169,40 @@ export const ServerRail: React.FC<ServerRailProps> = ({
       ? guilds.filter(g => !isDiscordBridgedGuild(g))
       : guilds;
 
-  const guildById = new Map(visibleGuilds.map(g => [g.id, g]));
-  const folderedGuildIds = new Set(folders.flatMap(f => f.guildIds));
-  const standaloneGuilds = visibleGuilds.filter(g => !folderedGuildIds.has(g.id));
+  const reorderGuild = (sourceId: string, targetId: string) => {
+    if (!sourceId || !targetId || sourceId === targetId) return;
+    const baseIds = visibleGuilds.map(g => g.id);
+    const merged = [
+      ...serverOrder.filter(id => baseIds.includes(id)),
+      ...baseIds.filter(id => !serverOrder.includes(id)),
+    ];
+    const fromIdx = merged.indexOf(sourceId);
+    const toIdx = merged.indexOf(targetId);
+    if (fromIdx === -1 || toIdx === -1) return;
+    merged.splice(fromIdx, 1);
+    merged.splice(toIdx, 0, sourceId);
+    setServerOrder(merged);
+    saveServerOrder(merged);
+  };
 
-  // Auto-initialize pinned servers (up to 10 by default, prioritizing Polar Ice Caps & live streams)
+  const orderedGuilds = React.useMemo(() => {
+    if (serverOrder.length === 0) return visibleGuilds;
+    const rank = new Map(serverOrder.map((id, idx) => [id, idx]));
+    return [...visibleGuilds].sort((a, b) => {
+      const ra = rank.has(a.id) ? rank.get(a.id)! : 99999;
+      const rb = rank.has(b.id) ? rank.get(b.id)! : 99999;
+      return ra - rb;
+    });
+  }, [visibleGuilds, serverOrder]);
+
+  const guildById = new Map(orderedGuilds.map(g => [g.id, g]));
+  const folderedGuildIds = new Set(folders.flatMap(f => f.guildIds));
+  const standaloneGuilds = orderedGuilds.filter(g => !folderedGuildIds.has(g.id));
+
+  // Auto-initialize pinned servers (up to 10 by default, prioritizing Protutech Hub & live streams)
   const effectivePinnedIds = React.useMemo(() => {
     if (pinnedIds !== null) return pinnedIds;
-    const bridged = visibleGuilds.filter(isDiscordBridgedGuild);
+    const bridged = orderedGuilds.filter(isDiscordBridgedGuild);
     const priority = bridged.filter(
       g =>
         /polar\s*ice/i.test(g.name) ||
@@ -292,11 +339,15 @@ export const ServerRail: React.FC<ServerRailProps> = ({
           const sourceId = draggedGuildId || e.dataTransfer.getData('text/plain');
           setDraggedGuildId(null);
           if (!sourceId || sourceId === guild.id) return;
-          const existingFolder = folders.find(f => f.guildIds.includes(guild.id));
-          if (existingFolder) {
-            moveGuildToFolder(sourceId, existingFolder.id);
+          if (e.shiftKey) {
+            const existingFolder = folders.find(f => f.guildIds.includes(guild.id));
+            if (existingFolder) {
+              moveGuildToFolder(sourceId, existingFolder.id);
+            } else {
+              createFolderWithGuilds([guild.id, sourceId], `${guild.name.slice(0, 14)} Folder`);
+            }
           } else {
-            createFolderWithGuilds([guild.id, sourceId], `${guild.name.slice(0, 14)} Folder`);
+            reorderGuild(sourceId, guild.id);
           }
         }}
         onDragEnd={() => {

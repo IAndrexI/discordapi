@@ -1231,7 +1231,23 @@ async function applyOtaBundleUpdate() {
     const stagingAssets = path.join(stagingDir, 'assets');
     fs.mkdirSync(stagingAssets, { recursive: true });
 
+    const bundledDistDir = path.join(__dirname, '../dist');
+    const bundledAssetsDir = path.join(bundledDistDir, 'assets');
     for (const fileName of uniqueAssets) {
+      if (
+        fileName.endsWith('.wasm') &&
+        fs.existsSync(path.join(bundledAssetsDir, fileName))
+      ) {
+        try {
+          fs.copyFileSync(
+            path.join(bundledAssetsDir, fileName),
+            path.join(stagingAssets, fileName)
+          );
+          continue;
+        } catch {
+          // Fall through to remote fetch
+        }
+      }
       const aRes = await fetch(`${bestSource.assetsBaseUrl}/${fileName}`, { cache: 'no-store' });
       if (!aRes.ok) {
         try { fs.rmSync(stagingDir, { recursive: true, force: true }); } catch {}
@@ -1242,8 +1258,6 @@ async function applyOtaBundleUpdate() {
     }
 
     // Copy local WASM, mediapipe, vad, updater.js, and icon.png from bundled dist so offline AI/voice models work
-    const bundledDistDir = path.join(__dirname, '../dist');
-    const bundledAssetsDir = path.join(bundledDistDir, 'assets');
     if (fs.existsSync(bundledAssetsDir)) {
       for (const f of fs.readdirSync(bundledAssetsDir)) {
         if (f.endsWith('.wasm') && !fs.existsSync(path.join(stagingAssets, f))) {
@@ -1318,6 +1332,18 @@ async function applyOtaBundleUpdate() {
 
 ipcMain.handle('download-and-install-update', async (_, downloadUrl) => {
   try {
+    const isMsStore =
+      Boolean(process.windowsStore) ||
+      process.execPath.toLowerCase().includes('windowsapps');
+    if (isMsStore) {
+      return {
+        ok: true,
+        mode: 'microsoft-store',
+        storeUrl: 'ms-windows-store://downloadsandupdates',
+        version: currentEffective,
+      };
+    }
+
     // 1. Try instant OTA bundle update first (GitHub /ota-bundle primary, never downgrades)
     const otaRes = await applyOtaBundleUpdate();
     if (otaRes.ok) return otaRes;

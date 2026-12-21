@@ -1228,7 +1228,8 @@ class WebcamBackgroundService {
         const nowMs = Math.max(this.lastSegVideoTime + 1, Math.round(performance.now()));
         this.lastSegVideoTime = nowMs;
         const result = this.segmenter.segmentForVideo(video, nowMs);
-        const confMask = result.confidenceMasks?.[0];
+        const masks = result.confidenceMasks || [];
+        const confMask = masks.length >= 2 ? masks[1] : masks[0];
 
         if (confMask) {
           const mw = confMask.width;
@@ -1239,15 +1240,26 @@ class WebcamBackgroundService {
           }
           const mCtx = this.maskCanvas.getContext('2d');
           if (mCtx) {
-            const floatData = confMask.getAsFloat32Array();
-            if (!this.prevMask || this.prevMask.length !== floatData.length) {
-              this.prevMask = new Float32Array(floatData);
+            const rawFloat = confMask.getAsFloat32Array();
+            // Auto-detect inverted background-vs-person polarity (corners > center => invert!)
+            const cornerAvg =
+              (rawFloat[0] +
+                rawFloat[mw - 1] +
+                rawFloat[(mh - 1) * mw] +
+                rawFloat[mh * mw - 1]) /
+              4;
+            const centerVal = rawFloat[Math.floor(mh / 2) * mw + Math.floor(mw / 2)];
+            const shouldInvert = cornerAvg > 0.72 && centerVal < 0.28;
+            if (!this.prevMask || this.prevMask.length !== rawFloat.length) {
+              this.prevMask = new Float32Array(rawFloat.length);
+              for (let i = 0; i < rawFloat.length; i += 1) {
+                this.prevMask[i] = shouldInvert ? 1 - rawFloat[i] : rawFloat[i];
+              }
             }
             const smoothed = this.prevMask;
-            for (let i = 0; i < floatData.length; i += 1) {
-              const cur = floatData[i];
+            for (let i = 0; i < rawFloat.length; i += 1) {
+              const cur = shouldInvert ? 1 - rawFloat[i] : rawFloat[i];
               const diff = Math.abs(cur - smoothed[i]);
-              // Motion-adaptive EMA: fast motion snaps immediately (no ghosting), steady pixels smooth flicker
               const w = diff > 0.25 ? 0.85 : 0.55;
               smoothed[i] = smoothed[i] * (1 - w) + cur * w;
             }

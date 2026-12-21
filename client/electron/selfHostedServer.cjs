@@ -308,16 +308,16 @@ function createSeedDatabase() {
   ];
 
   const rooms = [
-    // Proprietary Server: Protutech HQ
+    // Proprietary Server: Protutech Main Hub (replaces legacy Polar Ice Caps seed)
     {
       id: '!proto_general:local.protutech',
       name: 'general',
-      topic: 'Protutech HQ — Self-Hosted Node v24 chat, slash commands (/ping, /roll, /mc, /poll), and real-time SSE',
+      topic: 'Protutech Main Hub — Self-Hosted Node v24 chat, slash commands (/ping, /roll, /mc, /poll), and real-time SSE',
       isDirect: false,
       isGroupChat: false,
       isVoice: false,
-      guildId: 'guild_polar_ice_caps',
-      guildName: 'Polar Ice Caps',
+      guildId: 'guild_protutech_hub',
+      guildName: 'Protutech',
       isSynced: false,
       syncSource: 'matrix',
       serverKind: 'proprietary',
@@ -332,8 +332,8 @@ function createSeedDatabase() {
       isDirect: false,
       isGroupChat: false,
       isVoice: false,
-      guildId: 'guild_polar_ice_caps',
-      guildName: 'Polar Ice Caps',
+      guildId: 'guild_protutech_hub',
+      guildName: 'Protutech',
       isSynced: false,
       syncSource: 'matrix',
       serverKind: 'proprietary',
@@ -348,8 +348,8 @@ function createSeedDatabase() {
       isDirect: false,
       isGroupChat: false,
       isVoice: false,
-      guildId: 'guild_polar_ice_caps',
-      guildName: 'Polar Ice Caps',
+      guildId: 'guild_protutech_hub',
+      guildName: 'Protutech',
       isSynced: false,
       syncSource: 'matrix',
       serverKind: 'proprietary',
@@ -364,8 +364,8 @@ function createSeedDatabase() {
       isDirect: false,
       isGroupChat: false,
       isVoice: false,
-      guildId: 'guild_polar_ice_caps',
-      guildName: 'Polar Ice Caps',
+      guildId: 'guild_protutech_hub',
+      guildName: 'Protutech',
       isSynced: false,
       syncSource: 'matrix',
       serverKind: 'proprietary',
@@ -380,8 +380,8 @@ function createSeedDatabase() {
       isDirect: false,
       isGroupChat: false,
       isVoice: false,
-      guildId: 'guild_polar_ice_caps',
-      guildName: 'Polar Ice Caps',
+      guildId: 'guild_protutech_hub',
+      guildName: 'Protutech',
       isSynced: false,
       syncSource: 'matrix',
       serverKind: 'proprietary',
@@ -396,8 +396,8 @@ function createSeedDatabase() {
       isDirect: false,
       isGroupChat: false,
       isVoice: true,
-      guildId: 'guild_polar_ice_caps',
-      guildName: 'Polar Ice Caps',
+      guildId: 'guild_protutech_hub',
+      guildName: 'Protutech',
       isSynced: false,
       syncSource: 'matrix',
       serverKind: 'proprietary',
@@ -416,8 +416,8 @@ function createSeedDatabase() {
       isDirect: false,
       isGroupChat: false,
       isVoice: true,
-      guildId: 'guild_polar_ice_caps',
-      guildName: 'Polar Ice Caps',
+      guildId: 'guild_protutech_hub',
+      guildName: 'Protutech',
       isSynced: false,
       syncSource: 'matrix',
       serverKind: 'proprietary',
@@ -436,8 +436,8 @@ function createSeedDatabase() {
       isDirect: false,
       isGroupChat: false,
       isVoice: true,
-      guildId: 'guild_polar_ice_caps',
-      guildName: 'Polar Ice Caps',
+      guildId: 'guild_protutech_hub',
+      guildName: 'Protutech',
       isSynced: false,
       syncSource: 'matrix',
       serverKind: 'proprietary',
@@ -453,9 +453,10 @@ function createSeedDatabase() {
 
   const guilds = [
     {
-      id: 'guild_polar_ice_caps',
-      name: 'Polar Ice Caps',
-      shortName: 'PIC',
+      id: 'guild_protutech_hub',
+      name: 'Protutech',
+      shortName: 'PT',
+      isMainHub: true,
       hasVoice: true,
       isAlwaysSynced: false,
       isProprietary: true,
@@ -991,7 +992,43 @@ function createDatabaseStore(dataDir) {
         }
       }
     }
+    if (Array.isArray(db.guilds)) {
+      const beforeG = db.guilds.length;
+      db.guilds = db.guilds.filter((g) => g && g.id !== 'guild_polar_ice_caps');
+      if (db.guilds.length !== beforeG) changed = true;
+      let ptIdx = db.guilds.findIndex(
+        (g) => g.id === 'guild_protutech_hub' || String(g.name || '').toLowerCase() === 'protutech'
+      );
+      if (ptIdx === -1) {
+        db.guilds.unshift({
+          id: 'guild_protutech_hub',
+          name: 'Protutech',
+          shortName: 'PT',
+          isMainHub: true,
+          serverKind: 'proprietary',
+          isProprietary: true,
+          ownerId: '@andrex:local.protutech',
+          channels: [],
+        });
+        changed = true;
+      } else {
+        db.guilds[ptIdx].isMainHub = true;
+        db.guilds[ptIdx].shortName = db.guilds[ptIdx].shortName || 'PT';
+        if (ptIdx > 0) {
+          const [pt] = db.guilds.splice(ptIdx, 1);
+          db.guilds.unshift(pt);
+          changed = true;
+        }
+      }
+    }
     if (Array.isArray(db.rooms)) {
+      for (const r of db.rooms) {
+        if (r && r.guildId === 'guild_polar_ice_caps') {
+          r.guildId = 'guild_protutech_hub';
+          r.guildName = 'Protutech';
+          changed = true;
+        }
+      }
       const guildRoomCounts = new Map();
       for (const r of db.rooms) {
         if (r?.discordGuildId) {
@@ -4995,6 +5032,18 @@ startQr();
       const friendMap = new Map();
       const ownDcId = String(discordBridge.getStatus?.().user?.id || db.settings?.discordUserId || '');
       const activeToken = discordToken || discordBridge.getStatus?.().token;
+      const livePresences =
+        typeof discordBridge.getFriendPresences === 'function' ? discordBridge.getFriendPresences() : {};
+      const appFriends = Array.isArray(db.appFriends) ? db.appFriends : [];
+      const hasAppAccountForDiscord = (uid, uname) => {
+        if (appFriends.some((af) => String(af.discordId || '') === uid || (uname && af.username?.toLowerCase() === uname.toLowerCase()))) {
+          return true;
+        }
+        return Object.values(db.users || {}).some(
+          (u) => u && String(u.discordId || '') === uid && !String(u.userId || '').startsWith('@dc_')
+        );
+      };
+
       if (activeToken) {
         try {
           const relRes = await fetchDiscordApi('/users/@me/relationships', activeToken);
@@ -5007,12 +5056,17 @@ startQr();
               const avatarUrl = u.avatar
                 ? `https://cdn.discordapp.com/avatars/${uid}/${u.avatar}.${String(u.avatar).startsWith('a_') ? 'gif' : 'png'}?size=64`
                 : null;
+              const lp = livePresences[uid];
+              const hasApp = hasAppAccountForDiscord(uid, u.username);
               friendMap.set(uid, {
                 id: uid,
                 username: String(u.username || ''),
                 displayName: String(rel.nickname || u.global_name || u.username || uid),
                 avatarUrl,
-                presence: 'offline',
+                presence: lp?.presence || 'offline',
+                playingGame: lp?.activity?.name || '',
+                hasProtutechApp: hasApp,
+                friendTypes: hasApp ? ['discord', 'app'] : ['discord'],
               });
             }
           }
@@ -5025,16 +5079,28 @@ startQr();
         for (const m of r.members || []) {
           const uid = String(m?.discordId || '');
           if (!uid || uid === ownDcId) continue;
+          const lp = livePresences[uid];
+          const hasApp = hasAppAccountForDiscord(uid, m.username);
           if (!friendMap.has(uid)) {
             friendMap.set(uid, {
               id: uid,
               username: String(m.username || ''),
               displayName: String(m.displayName || m.username || r.name || uid),
               avatarUrl: m.avatarUrl || null,
-              presence: m.presence || 'offline',
+              presence: lp?.presence || m.presence || 'offline',
+              playingGame: lp?.activity?.name || '',
+              hasProtutechApp: hasApp,
+              friendTypes: hasApp ? ['discord', 'app'] : ['discord'],
             });
-          } else if (m.presence && m.presence !== 'offline') {
-            friendMap.get(uid).presence = m.presence;
+          } else {
+            const existing = friendMap.get(uid);
+            if (lp?.presence || (m.presence && m.presence !== 'offline')) {
+              existing.presence = lp?.presence || m.presence;
+            }
+            if (hasApp) {
+              existing.hasProtutechApp = true;
+              existing.friendTypes = ['discord', 'app'];
+            }
           }
         }
       }
@@ -5059,7 +5125,7 @@ startQr();
             .map((id) => String(id || '').trim())
             .filter((id) => /^\d{15,22}$/.test(id) && id !== ownDcId)
         )
-      );
+      ).slice(0, 25);
 
       const activeToken = discordToken || discordBridge.getStatus?.().token;
       if (createOnDiscord && activeToken) {
@@ -7048,6 +7114,371 @@ startQr();
       }
       store.save();
       sendJson(res, 200, { ok: true, adminConfig: cur });
+      return;
+    }
+
+    // ---------------------------------------------------------
+    // 12. Instant Voice Leave, App Friends, Custom Discord Channels, Mini Notepad, Co-Browse Share URL & Polls
+    // ---------------------------------------------------------
+    if (pathname === '/api/voice/leave-fast' && method === 'POST') {
+      const ownDcId = String(discordBridge.getStatus?.().user?.id || db.settings?.discordUserId || '');
+      let cleared = 0;
+      for (const r of db.rooms || []) {
+        if (!r?.activeCall?.participants?.length) continue;
+        const before = r.activeCall.participants.length;
+        r.activeCall.participants = r.activeCall.participants.filter(
+          (p) =>
+            p &&
+            String(p.userId) !== ownDcId &&
+            p.userId !== '@andrex:local.protutech'
+        );
+        if (r.activeCall.participants.length !== before) {
+          cleared++;
+          if (r.activeCall.participants.length === 0) {
+            delete r.activeCall;
+          }
+          broadcastEvent('voice_state_delta', {
+            roomId: r.id,
+            activeCall: r.activeCall || null,
+          });
+        }
+      }
+      if (typeof discordBridge.sendVoiceStateUpdate === 'function') {
+        discordBridge.sendVoiceStateUpdate(null, null, false, false);
+      }
+      if (cleared > 0) store.save();
+      sendJson(res, 200, { ok: true, cleared });
+      return;
+    }
+
+    if (pathname === '/api/app/friends' && method === 'GET') {
+      if (!Array.isArray(db.appFriends)) db.appFriends = [];
+      sendJson(res, 200, { ok: true, friends: db.appFriends });
+      return;
+    }
+
+    if (pathname === '/api/app/friends' && method === 'POST') {
+      const body = await readJsonBody(req);
+      if (!Array.isArray(db.appFriends)) db.appFriends = [];
+      const username = String(body.username || body.displayName || '').trim();
+      if (!username) {
+        sendJson(res, 400, { ok: false, error: 'Username is required' });
+        return;
+      }
+      const discordId = body.discordId ? String(body.discordId).trim() : '';
+      const existing = db.appFriends.find(
+        (f) =>
+          f.username?.toLowerCase() === username.toLowerCase() ||
+          (discordId && f.discordId === discordId)
+      );
+      if (existing) {
+        if (discordId) existing.discordId = discordId;
+        if (body.displayName) existing.displayName = String(body.displayName).trim();
+        store.save();
+        sendJson(res, 200, { ok: true, friend: existing, friends: db.appFriends });
+        return;
+      }
+      const entry = {
+        id: `app_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
+        userId: `@${username.toLowerCase().replace(/[^a-z0-9_.-]/g, '')}:local.protutech`,
+        username,
+        displayName: String(body.displayName || username).trim(),
+        discordId: discordId || undefined,
+        avatarUrl: body.avatarUrl ? String(body.avatarUrl) : undefined,
+        status: 'online',
+        hasProtutechApp: true,
+        addedAt: Date.now(),
+      };
+      db.appFriends.push(entry);
+      store.save();
+      sendJson(res, 201, { ok: true, friend: entry, friends: db.appFriends });
+      return;
+    }
+
+    const delAppFriendMatch = pathname.match(/^\/api\/app\/friends\/([^/]+)$/);
+    if (delAppFriendMatch && method === 'DELETE') {
+      const fid = decodeURIComponent(delAppFriendMatch[1]);
+      if (!Array.isArray(db.appFriends)) db.appFriends = [];
+      db.appFriends = db.appFriends.filter((f) => f.id !== fid);
+      store.save();
+      sendJson(res, 200, { ok: true, friends: db.appFriends });
+      return;
+    }
+
+    if (pathname === '/api/discord/channels' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const rawGuildId = String(body.guildId || '').replace(/^dc_guild_/, '').trim();
+      const name = String(body.name || '').trim();
+      const type = Number(body.type ?? (body.isVoice ? 2 : 0));
+      const activeDcToken = discordToken || discordBridge.getToken?.();
+      if (!activeDcToken || !rawGuildId || !name) {
+        sendJson(res, 400, { ok: false, error: 'Missing Discord token, guildId, or channel name' });
+        return;
+      }
+      const createRes = await fetchDiscordApi(`/guilds/${rawGuildId}/channels`, activeDcToken, {
+        method: 'POST',
+        body: {
+          name: type === 2 ? name : name.toLowerCase().replace(/\s+/g, '-'),
+          type,
+          ...(body.topic ? { topic: String(body.topic) } : {}),
+          ...(body.nsfw !== undefined ? { nsfw: Boolean(body.nsfw) } : {}),
+        },
+      });
+      if (!createRes.ok || !createRes.data?.id) {
+        sendJson(res, createRes.status || 400, {
+          ok: false,
+          error: createRes.data?.message || 'Discord rejected channel creation (check Manage Channels permission).',
+        });
+        return;
+      }
+      const dcCh = createRes.data;
+      const roomId = `!dc_${dcCh.id}:discord.bridge`;
+      const localGuild = (db.guilds || []).find(
+        (g) => g.discordGuildId === rawGuildId || g.id === `dc_guild_${rawGuildId}`
+      );
+      const newRoom = {
+        id: roomId,
+        name: String(dcCh.name || name),
+        topic: String(dcCh.topic || ''),
+        isDirect: false,
+        isGroupChat: false,
+        isVoice: Number(dcCh.type) === 2 || Number(dcCh.type) === 13,
+        guildId: localGuild?.id || `dc_guild_${rawGuildId}`,
+        guildName: localGuild?.name || 'Discord Server',
+        discordGuildId: rawGuildId,
+        discordChannelId: String(dcCh.id),
+        isSynced: true,
+        syncSource: 'discord',
+        serverKind: 'discord',
+        members: [],
+        unreadCount: 0,
+        lastMessageTimestamp: Date.now(),
+      };
+      db.rooms.push(newRoom);
+      db.messages[roomId] = [];
+      store.save();
+      broadcastEvent('rooms_updated', { room: newRoom });
+      sendJson(res, 201, { ok: true, room: newRoom });
+      return;
+    }
+
+    // Mini Notepad CRUD
+    if (pathname === '/api/notepad' && method === 'GET') {
+      if (!Array.isArray(db.notepad)) db.notepad = [];
+      sendJson(res, 200, { ok: true, notes: db.notepad });
+      return;
+    }
+    if (pathname === '/api/notepad' && method === 'POST') {
+      const body = await readJsonBody(req);
+      if (!Array.isArray(db.notepad)) db.notepad = [];
+      const note = {
+        id: `note_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
+        title: String(body.title || 'Untitled Note').trim(),
+        content: String(body.content || ''),
+        pinned: Boolean(body.pinned),
+        updatedAt: Date.now(),
+      };
+      db.notepad.unshift(note);
+      store.save();
+      sendJson(res, 201, { ok: true, note, notes: db.notepad });
+      return;
+    }
+    const noteMatch = pathname.match(/^\/api\/notepad\/([^/]+)$/);
+    if (noteMatch && method === 'PATCH') {
+      const nid = decodeURIComponent(noteMatch[1]);
+      if (!Array.isArray(db.notepad)) db.notepad = [];
+      const note = db.notepad.find((n) => n.id === nid);
+      if (!note) {
+        sendJson(res, 404, { ok: false, error: 'Note not found' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      if (body.title !== undefined) note.title = String(body.title);
+      if (body.content !== undefined) note.content = String(body.content);
+      if (body.pinned !== undefined) note.pinned = Boolean(body.pinned);
+      note.updatedAt = Date.now();
+      store.save();
+      sendJson(res, 200, { ok: true, note, notes: db.notepad });
+      return;
+    }
+    if (noteMatch && method === 'DELETE') {
+      const nid = decodeURIComponent(noteMatch[1]);
+      if (!Array.isArray(db.notepad)) db.notepad = [];
+      db.notepad = db.notepad.filter((n) => n.id !== nid);
+      store.save();
+      sendJson(res, 200, { ok: true, notes: db.notepad });
+      return;
+    }
+
+    // Co-Browse Shareable URL & Host Per-User Controls
+    if (!db.coBrowseSessions || typeof db.coBrowseSessions !== 'object') {
+      db.coBrowseSessions = {};
+    }
+    if (pathname === '/api/cobrowse/session' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const sessionId = String(body.sessionId || `cb_${crypto.randomBytes(4).toString('hex')}`);
+      const existing = db.coBrowseSessions[sessionId];
+      const joinToken = existing?.joinToken || crypto.randomBytes(6).toString('hex');
+      const session = {
+        sessionId,
+        joinToken,
+        hostUserId: '@andrex:local.protutech',
+        url: String(body.url || existing?.url || 'https://www.youtube.com'),
+        title: String(body.title || existing?.title || 'Co-Browse'),
+        isPlaying: body.isPlaying !== undefined ? Boolean(body.isPlaying) : Boolean(existing?.isPlaying),
+        currentTime: Number(body.currentTime ?? existing?.currentTime ?? 0),
+        participants: existing?.participants || [
+          {
+            id: '@andrex:local.protutech',
+            name: 'Andrex (Host)',
+            role: 'host',
+            controls: { canNavigate: true, canClick: true, canMedia: true },
+          },
+        ],
+        updatedAt: Date.now(),
+      };
+      db.coBrowseSessions[sessionId] = session;
+      const host = req.headers.host || '127.0.0.1:4175';
+      sendJson(res, 200, {
+        ok: true,
+        session,
+        joinUrl: `http://${host}/cobrowse/${encodeURIComponent(sessionId)}?token=${encodeURIComponent(joinToken)}`,
+      });
+      return;
+    }
+    const cbMatch = pathname.match(/^\/api\/cobrowse\/session\/([^/]+)(?:\/(join|permissions))?$/);
+    if (cbMatch) {
+      const sid = decodeURIComponent(cbMatch[1]);
+      const sub = cbMatch[2] || '';
+      const session = db.coBrowseSessions[sid];
+      if (!session) {
+        sendJson(res, 404, { ok: false, error: 'Co-Browse session not found' });
+        return;
+      }
+      if (!sub && method === 'GET') {
+        sendJson(res, 200, { ok: true, session });
+        return;
+      }
+      if (sub === 'join' && method === 'POST') {
+        const body = await readJsonBody(req);
+        const guestName = String(body.name || 'Guest').trim().slice(0, 32);
+        const guestId = String(body.participantId || `guest_${crypto.randomBytes(3).toString('hex')}`);
+        let p = session.participants.find((x) => x.id === guestId);
+        if (!p) {
+          p = {
+            id: guestId,
+            name: guestName,
+            role: 'guest',
+            controls: { canNavigate: false, canClick: false, canMedia: true },
+          };
+          session.participants.push(p);
+        }
+        sendJson(res, 200, { ok: true, participant: p, session });
+        return;
+      }
+      if (sub === 'permissions' && method === 'PATCH') {
+        const body = await readJsonBody(req);
+        const pid = String(body.participantId || '');
+        if (body.kick) {
+          session.participants = session.participants.filter((x) => x.id !== pid || x.role === 'host');
+        } else {
+          const p = session.participants.find((x) => x.id === pid);
+          if (p && body.controls && typeof body.controls === 'object') {
+            p.controls = { ...p.controls, ...body.controls };
+          }
+        }
+        sendJson(res, 200, { ok: true, session });
+        return;
+      }
+    }
+    const cbPageMatch = pathname.match(/^\/cobrowse\/([^/]+)$/);
+    if (cbPageMatch && method === 'GET') {
+      const sid = decodeURIComponent(cbPageMatch[1]);
+      const session = db.coBrowseSessions[sid];
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(
+        `<!doctype html><html><head><meta charset="utf-8"/><title>Protutech Co-Browse</title><style>body{margin:0;background:#0e1015;color:#fff;font-family:system-ui,sans-serif;display:flex;flex-direction:column;height:100vh}header{padding:10px 16px;background:#161922;border-bottom:1px solid #2b2f3d;display:flex;justify-content:space-between;align-items:center}iframe{flex:1;border:0;width:100%;background:#000}</style></head><body><header><div><strong>Protutech Co-Browse</strong> — ${session ? session.title : 'Session'}</div><div id="perm">Synced</div></header><iframe id="frame" src="${session ? session.url : 'about:blank'}"></iframe><script>setInterval(async()=>{try{const r=await fetch('/api/cobrowse/session/${encodeURIComponent(sid)}');const d=await r.json();if(d.ok&&d.session&&d.session.url&&document.getElementById('frame').src!==d.session.url){document.getElementById('frame').src=d.session.url;}}catch{}},2500);</script></body></html>`
+      );
+      return;
+    }
+
+    // Easy Cross-Platform Social Auto-Detect & Discord Connections Import
+    if (pathname === '/api/social/auto-detect' && method === 'GET') {
+      const detected = { steam: null, epic: null, riot: null, discordConnections: [] };
+      try {
+        const vdfPath = 'C:\\Program Files (x86)\\Steam\\config\\loginusers.vdf';
+        if (fs.existsSync(vdfPath)) {
+          const vdf = fs.readFileSync(vdfPath, 'utf8');
+          const idMatch = vdf.match(/"(7656119\d{10})"/);
+          const nameMatch = vdf.match(/"PersonaName"\s+"([^"]+)"/);
+          if (idMatch) {
+            detected.steam = { accountId: idMatch[1], username: nameMatch ? nameMatch[1] : idMatch[1] };
+          }
+        }
+      } catch {
+        // Ignore
+      }
+      try {
+        const epicPath = path.join(
+          process.env.LOCALAPPDATA || '',
+          'EpicGamesLauncher',
+          'Saved',
+          'Config',
+          'WindowsEditor',
+          'GameUserSettings.ini'
+        );
+        if (fs.existsSync(epicPath)) {
+          detected.epic = { detected: true };
+        }
+      } catch {
+        // Ignore
+      }
+      try {
+        const riotPath = path.join(
+          process.env.LOCALAPPDATA || '',
+          'Riot Games',
+          'Riot Client',
+          'Data',
+          'RiotGamesPrivateSettings.yaml'
+        );
+        if (fs.existsSync(riotPath)) {
+          detected.riot = { detected: true };
+        }
+      } catch {
+        // Ignore
+      }
+      const conns = db.users['@andrex:local.protutech']?.connections;
+      if (Array.isArray(conns)) {
+        detected.discordConnections = conns
+          .filter((c) => ['steam', 'epicgames', 'riotgames', 'xbox', 'playstation', 'battlenet'].includes(String(c.type || '').toLowerCase()))
+          .map((c) => ({ type: String(c.type).toLowerCase(), id: String(c.id || ''), name: String(c.name || '') }));
+      }
+      sendJson(res, 200, { ok: true, detected });
+      return;
+    }
+
+    if (pathname === '/api/social/import-discord-connections' && method === 'POST') {
+      const links = ensureSocialLinks();
+      const conns = db.users['@andrex:local.protutech']?.connections || [];
+      let imported = 0;
+      const mapType = {
+        steam: 'steam',
+        epicgames: 'epic',
+        riotgames: 'riot',
+        xbox: 'xbox',
+        playstation: 'playstation',
+        battlenet: 'battlenet',
+      };
+      for (const c of conns) {
+        const key = mapType[String(c.type || '').toLowerCase()];
+        if (!key || !links[key]) continue;
+        links[key].enabled = true;
+        if (c.name) links[key].username = String(c.name);
+        if (c.id) links[key].accountId = String(c.id);
+        imported++;
+      }
+      store.save();
+      sendJson(res, 200, { ok: true, imported, platforms: sanitizeSocialPlatforms(links) });
       return;
     }
 

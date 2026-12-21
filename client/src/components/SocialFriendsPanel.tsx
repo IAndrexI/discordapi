@@ -267,6 +267,43 @@ export const SocialFriendsPanel: React.FC<{
       {/* Link Platforms & Track Friends Drawer */}
       {showLinkDrawer && (
         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-userpanel)] p-3 space-y-3">
+          <div className="flex flex-wrap items-center gap-2 pb-2 border-b border-[var(--border-subtle)]">
+            <button
+              type="button"
+              onClick={() => {
+                void fetch(`${apiBase()}/api/social/import-discord-connections`, { method: 'POST' })
+                  .then(r => r.json())
+                  .then((d: { ok?: boolean; imported?: number }) => {
+                    if (d.ok) {
+                      setSaveFeedback(`Imported ${d.imported || 0} accounts from Discord Connections!`);
+                      void loadSocialFriends();
+                    }
+                  });
+              }}
+              className="px-2.5 py-1 rounded-lg bg-[#5865F2] hover:bg-[#4752C4] text-white text-[11px] font-semibold cursor-pointer"
+            >
+              1-Click Import from Discord
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void fetch(`${apiBase()}/api/social/auto-detect`)
+                  .then(r => r.json())
+                  .then((d: { ok?: boolean; detected?: { steam?: { accountId: string; username: string } | null } }) => {
+                    if (d.ok && d.detected?.steam) {
+                      setLinkPlatform('steam');
+                      setLinkUsername(d.detected.steam.accountId || d.detected.steam.username);
+                      setSaveFeedback(`Auto-detected Steam: ${d.detected.steam.username}`);
+                    } else {
+                      setSaveFeedback('Checked local Steam/Epic/Riot configs.');
+                    }
+                  });
+              }}
+              className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold cursor-pointer"
+            >
+              Auto-Detect Local PC Accounts
+            </button>
+          </div>
           <div className="flex flex-wrap gap-1.5">
             {(['steam', 'epic', 'riot', 'xbox', 'playstation', 'battlenet'] as const).map(p => {
               const linked = platforms[p]?.enabled;

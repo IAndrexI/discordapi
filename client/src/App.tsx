@@ -41,6 +41,7 @@ const ClipsModal = lazy(() => import('./components/ClipsModal').then(m => ({ def
 const ClipperModal = lazy(() => import('./components/ClipperModal').then(m => ({ default: m.ClipperModal })));
 const AiAgentModal = lazy(() => import('./components/AiAgentModal').then(m => ({ default: m.AiAgentModal })));
 const AdminControlsModal = lazy(() => import('./components/AdminControlsModal').then(m => ({ default: m.AdminControlsModal })));
+const MiniNotepadDrawer = lazy(() => import('./components/MiniNotepadDrawer').then(m => ({ default: m.MiniNotepadDrawer })));
 const MusicAppsModal = lazy(() => import('./components/MusicAppsModal').then(m => ({ default: m.MusicAppsModal })));
 const ActivityModal = lazy(() => import('./components/ActivityModal').then(m => ({ default: m.ActivityModal })));
 const UserProfileModal = lazy(() => import('./components/UserProfileModal').then(m => ({ default: m.UserProfileModal })));
@@ -358,6 +359,9 @@ export const App: React.FC = () => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setIsQuickSwitcherOpen(prev => !prev);
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        setIsNotepadOpen(prev => !prev);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -383,6 +387,7 @@ export const App: React.FC = () => {
   const [isClipperOpen, setIsClipperOpen] = useState(false);
   const [isAiAgentOpen, setIsAiAgentOpen] = useState(false);
   const [isAdminModalOpen, setIsAdminModalOpen] = useState(false);
+  const [isNotepadOpen, setIsNotepadOpen] = useState(false);
   const [memberStreamTarget, setMemberStreamTarget] = useState<DiscordStreamTarget | null>(null);
   const [coBrowseInitialQuery, setCoBrowseInitialQuery] = useState<string | undefined>(undefined);
 
@@ -1543,6 +1548,20 @@ export const App: React.FC = () => {
     };
   }, [activeVoiceRoom, activeGuildId, guilds, rooms]);
 
+  const canUseProtutechFastTransport = useCallback(
+    (room: MatrixRoom) => {
+      const ownDcId = userProfile.discordId ? String(userProfile.discordId) : '';
+      const remoteMembers = (room.members || []).filter(
+        m =>
+          m.userId !== effectiveUserId &&
+          (!ownDcId || String(m.discordId || '') !== ownDcId)
+      );
+      if (remoteMembers.length === 0) return !room.discordChannelId;
+      return remoteMembers.every(m => m.hasProtutechApp === true);
+    },
+    [effectiveUserId, userProfile.discordId]
+  );
+
   const handleJoinVoice = async (room: MatrixRoom, _options?: { silent?: boolean }) => {
     if (
       room.userLimit &&
@@ -1551,6 +1570,10 @@ export const App: React.FC = () => {
       voiceParticipants.length >= room.userLimit
     ) {
       window.alert(`Voice channel "${room.name}" is full (${room.userLimit}/${room.userLimit} members).`);
+      return;
+    }
+    if (room.discordChannelId && !canUseProtutechFastTransport(room)) {
+      await executeJoinDiscordCall(room);
       return;
     }
     if (room.bitrate) {
@@ -1601,6 +1624,29 @@ export const App: React.FC = () => {
   };
 
   const handleDisconnectVoice = async () => {
+    const ownDcId = userProfile.discordId ? String(userProfile.discordId) : '';
+    setActiveVoiceRoom(null);
+    setVoiceParticipants([]);
+    setRooms(prev =>
+      prev.map(r => {
+        if (!r.activeCall?.participants?.length) return r;
+        const filtered = r.activeCall.participants.filter(
+          p => p.userId !== effectiveUserId && (!ownDcId || String(p.userId) !== ownDcId)
+        );
+        if (filtered.length === r.activeCall.participants.length) return r;
+        return {
+          ...r,
+          activeCall: filtered.length > 0 ? { ...r.activeCall, participants: filtered } : undefined,
+        };
+      })
+    );
+    const base = (matrix.getCustomServerUrl() || 'http://127.0.0.1:4175').replace(/\/+$/, '');
+    const token = matrix.getAccessToken();
+    void fetch(`${base}/api/voice/leave-fast`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    }).catch(() => {});
+
     if (activeDiscordVoiceGuildRef.current !== undefined) {
       const gid = activeDiscordVoiceGuildRef.current;
       activeDiscordVoiceGuildRef.current = undefined;
@@ -2339,6 +2385,9 @@ export const App: React.FC = () => {
               currentUserId={effectiveUserId}
               activeVoiceByUserId={activeVoiceByUserId}
               guildOwnerId={activeGuild?.ownerId}
+              roomOwnerId={(currentRoom as { ownerId?: string }).ownerId}
+              isGroupChat={Boolean(currentRoom.isGroupChat)}
+              onInvitePeople={() => setIsInviteModalOpen(true)}
               activeGuildDiscordId={activeGuild?.id?.replace(/^dc_guild_/, '')}
               onWatchStream={t => setMemberStreamTarget(t)}
               onJoinVoiceById={(rid) => {
@@ -2650,6 +2699,13 @@ export const App: React.FC = () => {
         target={memberStreamTarget}
         onClose={() => setMemberStreamTarget(null)}
       />
+
+      {isNotepadOpen && (
+        <MiniNotepadDrawer
+          isOpen={isNotepadOpen}
+          onClose={() => setIsNotepadOpen(false)}
+        />
+      )}
 
       {pendingDiscordCallRoom && (
         <DiscordCallWarningModal

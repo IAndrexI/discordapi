@@ -20,6 +20,9 @@ export interface MemberListProps {
   activeVoiceByUserId?: Map<string, ActiveVoiceInfo>;
   onJoinVoiceById?: (roomId: string) => void;
   guildOwnerId?: string;
+  roomOwnerId?: string;
+  isGroupChat?: boolean;
+  onInvitePeople?: () => void;
   activeGuildDiscordId?: string;
   onWatchStream?: (target: DiscordStreamTarget) => void;
 }
@@ -32,6 +35,9 @@ export const MemberList: React.FC<MemberListProps> = React.memo(({
   activeVoiceByUserId,
   onJoinVoiceById,
   guildOwnerId,
+  roomOwnerId,
+  isGroupChat,
+  onInvitePeople,
   activeGuildDiscordId,
   onWatchStream,
 }) => {
@@ -85,9 +91,10 @@ export const MemberList: React.FC<MemberListProps> = React.memo(({
   const groupedOnline = React.useMemo(() => {
     const groups = new Map<string, { label: string; position: number; items: MatrixUser[] }>();
     for (const m of onlineMembers) {
-      const isOwner = Boolean(m.isOwner || (guildOwnerId && m.discordId === guildOwnerId));
+      const effectiveOwnerId = guildOwnerId || roomOwnerId;
+      const isOwner = Boolean(m.isOwner || (effectiveOwnerId && (m.discordId === effectiveOwnerId || m.userId === effectiveOwnerId)));
       const key = isOwner ? '__owner__' : m.roleName ? `role_${m.roleName}` : '__online__';
-      const label = isOwner ? 'Server Owner' : m.roleName || 'Online';
+      const label = isOwner ? (isGroupChat ? 'Group Owner' : 'Server Owner') : m.roleName || 'Online';
       const pos = isOwner ? 999999 : m.rolePosition ?? 0;
       if (!groups.has(key)) groups.set(key, { label, position: pos, items: [] });
       groups.get(key)!.items.push(m);
@@ -119,7 +126,12 @@ export const MemberList: React.FC<MemberListProps> = React.memo(({
               <MemberItem
                 key={user.userId}
                 user={user}
-                isOwner={Boolean(user.isOwner || (guildOwnerId && user.discordId === guildOwnerId))}
+                isOwner={Boolean(
+                  user.isOwner ||
+                    ((guildOwnerId || roomOwnerId) &&
+                      (user.discordId === (guildOwnerId || roomOwnerId) ||
+                        user.userId === (guildOwnerId || roomOwnerId)))
+                )}
                 voiceInfo={resolveVoice(user)}
                 onJoinVoice={onJoinVoiceById}
                 onSelect={() => onSelectUser?.(user)}
@@ -164,6 +176,17 @@ export const MemberList: React.FC<MemberListProps> = React.memo(({
               />
             ))}
           </div>
+        </div>
+      )}
+      {isGroupChat && onInvitePeople && (
+        <div className="mt-auto pt-3 border-t border-[var(--border-subtle)] px-1">
+          <button
+            type="button"
+            onClick={onInvitePeople}
+            className="w-full py-2 px-3 rounded-lg bg-[var(--discord-blurple)] hover:bg-[var(--discord-blurple-hover)] text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+          >
+            <span>Invite People</span>
+          </button>
         </div>
       )}
       {hoverStream && (
