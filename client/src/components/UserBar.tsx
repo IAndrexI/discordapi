@@ -19,6 +19,8 @@ import {
   User,
   ChevronDown,
   Sliders,
+  Shield,
+  EyeOff,
 } from 'lucide-react';
 import { livekit } from '../services/livekit';
 import { matrix } from '../services/matrix';
@@ -40,6 +42,7 @@ export interface UserBarProps {
   avatarUrl?: string;
   onOpenSettings: () => void;
   onOpenVoiceSettings?: () => void;
+  onOpenAdminPanel?: () => void;
   onOpenMinecraftConsole?: () => void;
   onOpenProfile?: () => void;
   onViewOwnProfile?: () => void;
@@ -55,6 +58,7 @@ export const UserBar: React.FC<UserBarProps> = ({
   avatarUrl,
   onOpenSettings,
   onOpenVoiceSettings,
+  onOpenAdminPanel,
   onOpenMinecraftConsole,
   onOpenProfile,
   onViewOwnProfile,
@@ -447,8 +451,35 @@ export const UserBar: React.FC<UserBarProps> = ({
                       : 'bg-zinc-500'
                   }`}
                 />
-                <span>Proxmox Discord RPC</span>
               </span>
+              <div className="text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-wider flex items-center gap-1">
+                {onOpenAdminPanel && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowStatusPicker(false);
+                      onOpenAdminPanel();
+                    }}
+                    className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 hover:bg-amber-500/30 flex items-center gap-1 cursor-pointer mr-1"
+                    title="Admin Styles, Stealth & Special Perms"
+                  >
+                    <Shield className="w-2.5 h-2.5" />
+                    <span>Admin</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleStatusChange(presence === 'offline' ? 'online' : 'offline')}
+                  className={`px-1.5 py-0.5 rounded flex items-center gap-1 cursor-pointer mr-1 ${
+                    presence === 'offline' ? 'bg-zinc-600 text-white' : 'bg-[var(--bg-card)] text-[var(--text-muted)]'
+                  }`}
+                  title="Hide Status Completely (Stealth)"
+                >
+                  <EyeOff className="w-2.5 h-2.5" />
+                  <span>Stealth</span>
+                </button>
+                <span>Proxmox Discord RPC</span>
+              </div>
               <button
                 type="button"
                 onClick={() => proxmoxRpc.setEnabled(!rpcSnap.enabled)}

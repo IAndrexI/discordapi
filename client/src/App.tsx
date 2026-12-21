@@ -40,6 +40,7 @@ const DiscordNativeEmbed = lazy(() => import('./components/DiscordNativeEmbed').
 const ClipsModal = lazy(() => import('./components/ClipsModal').then(m => ({ default: m.ClipsModal })));
 const ClipperModal = lazy(() => import('./components/ClipperModal').then(m => ({ default: m.ClipperModal })));
 const AiAgentModal = lazy(() => import('./components/AiAgentModal').then(m => ({ default: m.AiAgentModal })));
+const AdminControlsModal = lazy(() => import('./components/AdminControlsModal').then(m => ({ default: m.AdminControlsModal })));
 const MusicAppsModal = lazy(() => import('./components/MusicAppsModal').then(m => ({ default: m.MusicAppsModal })));
 const ActivityModal = lazy(() => import('./components/ActivityModal').then(m => ({ default: m.ActivityModal })));
 const UserProfileModal = lazy(() => import('./components/UserProfileModal').then(m => ({ default: m.UserProfileModal })));
@@ -381,6 +382,7 @@ export const App: React.FC = () => {
   const [isCoBrowseOpen, setIsCoBrowseOpen] = useState(false);
   const [isClipperOpen, setIsClipperOpen] = useState(false);
   const [isAiAgentOpen, setIsAiAgentOpen] = useState(false);
+  const [isAdminModalOpen, setIsAdminModalOpen] = useState(false);
   const [coBrowseInitialQuery, setCoBrowseInitialQuery] = useState<string | undefined>(undefined);
 
   // Layout Format, Zoom, Soundboard, & Voice Stage Display States
@@ -2128,6 +2130,7 @@ export const App: React.FC = () => {
               avatarUrl={userProfile.avatarUrl.trim() || undefined}
               onOpenSettings={() => openSettingsTab('themes')}
               onOpenVoiceSettings={() => openSettingsTab('voice')}
+              onOpenAdminPanel={() => setIsAdminModalOpen(true)}
               onOpenProfile={() => openSettingsTab('profile')}
               onViewOwnProfile={() =>
                 setSelectedProfileUser({
@@ -2632,6 +2635,13 @@ export const App: React.FC = () => {
           void loadData(targetId);
         }}
       />
+
+      {isAdminModalOpen && (
+        <AdminControlsModal
+          isOpen={isAdminModalOpen}
+          onClose={() => setIsAdminModalOpen(false)}
+        />
+      )}
 
       {pendingDiscordCallRoom && (
         <DiscordCallWarningModal

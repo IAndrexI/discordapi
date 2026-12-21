@@ -932,6 +932,19 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
     const key = String(discordUserId);
     const mappedStatus = normalizePresenceStatus(rawStatus);
     const customAct = Array.isArray(activities) ? activities.find((a) => a && a.type === 4) : null;
+    const gameAct = Array.isArray(activities)
+      ? activities.find((a) => a && (a.type === 0 || a.type === 1 || a.type === 2 || a.type === 3) && a.name)
+      : null;
+    const activity = gameAct
+      ? {
+          name: String(gameAct.name),
+          type: Number(gameAct.type || 0),
+          details: gameAct.details ? String(gameAct.details) : undefined,
+          state: gameAct.state ? String(gameAct.state) : undefined,
+        }
+      : Array.isArray(activities)
+        ? null
+        : undefined;
     const statusMsg = customAct
       ? [customAct.emoji?.name, customAct.state].filter(Boolean).join(' ').trim()
       : undefined;
@@ -946,10 +959,13 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
     const changed =
       !prevFp ||
       prevFp.presence !== mappedStatus ||
-      (statusMsg !== undefined && prevFp.statusMsg !== statusMsg);
+      (statusMsg !== undefined && prevFp.statusMsg !== statusMsg) ||
+      (activity !== undefined && prevFp.activity?.name !== activity?.name);
     friendPresenceMap.set(key, {
       presence: mappedStatus,
       statusMsg: statusMsg !== undefined ? statusMsg : prevFp?.statusMsg,
+      platform: platform || prevFp?.platform,
+      activity: activity !== undefined ? activity : prevFp?.activity || null,
     });
     const targetMxid = `@dc_${key}:discord.bridge`;
     for (const gMap of guildMembersMap.values()) {
@@ -2449,6 +2465,21 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
     return { ok: res.ok, status: res.status, data: res.data };
   }
 
+  const streamPreviewHintTimestamps = new Map();
+  function requestStreamPreviewHint(streamKey) {
+    const key = String(streamKey || '').trim();
+    if (!key || !ws || ws.readyState !== 1) return false;
+    const last = streamPreviewHintTimestamps.get(key) || 0;
+    if (Date.now() - last < 15_000) return false;
+    streamPreviewHintTimestamps.set(key, Date.now());
+    try {
+      ws.send(JSON.stringify({ op: 18, d: { stream_key: key } }));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   return {
     api,
     connect,
@@ -2464,7 +2495,9 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
     syncGuildMembers,
     syncAllGuildEmojis,
     upsertDiscordGuildFromGateway,
+    requestStreamPreviewHint,
     getFriendPresence: (discordUserId) => friendPresenceMap.get(String(discordUserId)) || null,
+    getFriendPresences: () => Object.fromEntries(friendPresenceMap.entries()),
     getVoiceStatesForChannel: (channelId) =>
       Array.from((voiceStatesByChannel.get(String(channelId)) || new Map()).values()),
   };

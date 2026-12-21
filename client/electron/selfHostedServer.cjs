@@ -4006,13 +4006,15 @@ startQr();
     if (pathname === '/api/discord/stream-preview' && method === 'GET') {
       const activeDcToken = discordToken || discordBridge.getToken();
       const rawKey = parsedUrl.searchParams.get('streamKey') || '';
-      const guildId = parsedUrl.searchParams.get('guildId') || '';
-      const channelId = parsedUrl.searchParams.get('channelId') || '';
+      const rawGuildId = parsedUrl.searchParams.get('guildId') || '';
+      const rawChannelId = parsedUrl.searchParams.get('channelId') || '';
       const userId = parsedUrl.searchParams.get('userId') || '';
+      const guildId = rawGuildId.replace(/^dc_guild_/, '').trim();
+      const channelId = rawChannelId.replace(/^!disc_/, '').replace(/:.*$/, '').trim();
       if (guildId && channelId && typeof discordBridge.subscribeGuildForLiveEvents === 'function') {
         discordBridge.subscribeGuildForLiveEvents(guildId, channelId);
       }
-      const cleanUid = userId.replace(/^@(?:_discord_|dc_)(\d+):.*$/, '$1');
+      const cleanUid = userId.replace(/^@(?:_discord_|dc_)(\d+):.*$/, '$1').trim();
       const liveState =
         channelId && typeof discordBridge.getVoiceStatesForChannel === 'function'
           ? discordBridge.getVoiceStatesForChannel(channelId).find((v) => String(v.userId) === cleanUid)
@@ -4027,6 +4029,7 @@ startQr();
                 ? `guild:${guildId}:${channelId}:${cleanUid}`
                 : `call:${channelId}:${cleanUid}`
               : '',
+            channelId && cleanUid ? `call:${channelId}:${cleanUid}` : '',
           ].filter(Boolean)
         )
       );
@@ -4043,11 +4046,32 @@ startQr();
       try {
         let rawUrl = '';
         let usedKey = streamKey;
-        for (const key of candidateKeys) {
-          const previewRes = await discordBridge.api(
-            `/streams/${encodeURIComponent(key)}/preview?version=${Date.now()}`,
+        const tryFetchPreview = async (key) => {
+          const ts = Date.now();
+          let previewRes = await discordBridge.api(
+            `/streams/${encodeURIComponent(key)}/preview?version=${ts}`,
             { token: activeDcToken }
           );
+          if (!previewRes.ok) {
+            previewRes = await discordBridge.api(
+              `/streams/${key}/preview?version=${ts + 1}`,
+              { token: activeDcToken }
+            );
+          }
+          return previewRes;
+        };
+
+        for (const key of candidateKeys) {
+          let previewRes = await tryFetchPreview(key);
+          if (
+            !previewRes.ok &&
+            previewRes.status === 404 &&
+            typeof discordBridge.requestStreamPreviewHint === 'function' &&
+            discordBridge.requestStreamPreviewHint(key)
+          ) {
+            await new Promise((r) => setTimeout(r, 450));
+            previewRes = await tryFetchPreview(key);
+          }
           if (previewRes.ok && previewRes.data?.url) {
             rawUrl = String(previewRes.data.url);
             usedKey = key;
@@ -6685,6 +6709,313 @@ startQr();
       store.save();
       broadcastEvent('discord_game_activity', entry);
       sendJson(res, 200, { ok: true, activity: entry });
+      return;
+    }
+
+    // ---------------------------------------------------------
+    // 10. Cross-Platform Social Friends & Game Activity (Steam, Epic, Riot, Xbox, PSN, Battle.net)
+    // ---------------------------------------------------------
+    const ensureSocialLinks = () => {
+      if (!db.socialLinks || typeof db.socialLinks !== 'object') {
+        db.socialLinks = {};
+      }
+      for (const p of ['steam', 'epic', 'riot', 'xbox', 'playstation', 'battlenet']) {
+        if (!db.socialLinks[p] || typeof db.socialLinks[p] !== 'object') {
+          db.socialLinks[p] = {
+            enabled: false,
+            username: '',
+            accountId: '',
+            region: p === 'riot' ? 'na1' : '',
+            apiKey: '',
+            customFriends: [],
+          };
+        }
+        if (!Array.isArray(db.socialLinks[p].customFriends)) {
+          db.socialLinks[p].customFriends = [];
+        }
+      }
+      return db.socialLinks;
+    };
+
+    const sanitizeSocialPlatforms = (links) => {
+      const out = {};
+      for (const [k, v] of Object.entries(links || {})) {
+        out[k] = {
+          enabled: Boolean(v.enabled),
+          username: String(v.username || ''),
+          accountId: String(v.accountId || ''),
+          region: String(v.region || ''),
+          hasApiKey: Boolean(v.apiKey),
+          customFriends: Array.isArray(v.customFriends) ? v.customFriends : [],
+        };
+      }
+      return out;
+    };
+
+    if (pathname === '/api/social/platforms' && method === 'GET') {
+      const links = ensureSocialLinks();
+      sendJson(res, 200, { ok: true, platforms: sanitizeSocialPlatforms(links) });
+      return;
+    }
+
+    if (pathname === '/api/social/platforms' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const platform = String(body.platform || '').toLowerCase().trim();
+      const links = ensureSocialLinks();
+      if (!links[platform]) {
+        sendJson(res, 400, { ok: false, error: 'Unsupported platform' });
+        return;
+      }
+      const cur = links[platform];
+      if (body.enabled !== undefined) cur.enabled = Boolean(body.enabled);
+      if (body.username !== undefined) cur.username = String(body.username || '').trim();
+      if (body.accountId !== undefined) cur.accountId = String(body.accountId || '').trim();
+      if (body.region !== undefined) cur.region = String(body.region || '').trim();
+      if (body.apiKey !== undefined && String(body.apiKey).trim() !== '') {
+        cur.apiKey = String(body.apiKey).trim();
+      }
+      if (body.unlink) {
+        cur.enabled = false;
+        cur.username = '';
+        cur.accountId = '';
+        cur.apiKey = '';
+      }
+      // Resolve Steam vanity URL -> SteamID64 if apiKey is present
+      if (platform === 'steam' && cur.enabled && cur.apiKey && cur.username && !/^\d{17}$/.test(cur.accountId || '')) {
+        if (/^\d{17}$/.test(cur.username)) {
+          cur.accountId = cur.username;
+        } else {
+          try {
+            const vRes = await fetch(
+              `https://api.steampowered.com/ISteamUser/ResolveVanityURL/v1/?key=${encodeURIComponent(cur.apiKey)}&vanityurl=${encodeURIComponent(cur.username)}`,
+              { signal: AbortSignal.timeout(4000) }
+            );
+            const vData = await vRes.json().catch(() => null);
+            if (vData?.response?.success === 1 && vData.response.steamid) {
+              cur.accountId = String(vData.response.steamid);
+            }
+          } catch {
+            // Keep manual username
+          }
+        }
+      }
+      if (body.addFriend && typeof body.addFriend === 'object') {
+        const fname = String(body.addFriend.displayName || body.addFriend.handle || '').trim();
+        const fhandle = String(body.addFriend.handle || fname).trim();
+        if (fname) {
+          cur.customFriends.push({
+            id: `${platform}_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
+            displayName: fname,
+            handle: fhandle,
+            platform,
+          });
+          cur.enabled = true;
+        }
+      }
+      if (body.removeFriendId) {
+        const rid = String(body.removeFriendId);
+        cur.customFriends = cur.customFriends.filter((f) => f.id !== rid);
+      }
+      store.save();
+      sendJson(res, 200, { ok: true, platforms: sanitizeSocialPlatforms(links) });
+      return;
+    }
+
+    if (pathname === '/api/social/friends' && method === 'GET') {
+      const links = ensureSocialLinks();
+      const friends = [];
+      const livePresences =
+        typeof discordBridge.getFriendPresences === 'function' ? discordBridge.getFriendPresences() : {};
+      const seenDc = new Set();
+      const ownDcId = String(discordBridge.getStatus?.().user?.id || db.settings?.discordUserId || '');
+
+      const addDiscordFriend = (uid, displayName, username, avatarUrl, fallbackPresence) => {
+        if (!uid || uid === ownDcId || seenDc.has(uid)) return;
+        seenDc.add(uid);
+        const lp = livePresences[uid];
+        const act = lp?.activity || null;
+        friends.push({
+          id: `discord:${uid}`,
+          platform: 'discord',
+          displayName: displayName || username || `User ${uid.slice(-4)}`,
+          username: username || '',
+          avatarUrl: avatarUrl || null,
+          status: lp?.presence || fallbackPresence || 'offline',
+          inGame: Boolean(act && act.name),
+          gameName: act?.name || '',
+          gameDetails: [act?.details, act?.state].filter(Boolean).join(' • '),
+          activityType: act?.type ?? 0,
+        });
+      };
+
+      const activeDcToken = discordToken || discordBridge.getToken?.();
+      if (activeDcToken) {
+        try {
+          const relRes = await fetchDiscordApi('/users/@me/relationships', activeDcToken);
+          if (relRes.ok && Array.isArray(relRes.data)) {
+            for (const rel of relRes.data) {
+              if (!rel || Number(rel.type) !== 1) continue;
+              const u = rel.user || {};
+              const uid = String(u.id || rel.id || '');
+              const avatarUrl = u.avatar
+                ? `https://cdn.discordapp.com/avatars/${uid}/${u.avatar}.${String(u.avatar).startsWith('a_') ? 'gif' : 'png'}?size=64`
+                : null;
+              addDiscordFriend(uid, rel.nickname || u.global_name || u.username, u.username, avatarUrl, 'offline');
+            }
+          }
+        } catch {
+          // Fallback to DM contacts
+        }
+      }
+      for (const r of db.rooms || []) {
+        if (!r.isDirect || r.isGroupChat) continue;
+        for (const m of r.members || []) {
+          if (m?.discordId) {
+            addDiscordFriend(String(m.discordId), m.displayName || m.username, m.username, m.avatarUrl, m.presence);
+          }
+        }
+      }
+
+      // Live Steam Friends (when SteamID64 + API key are linked)
+      const steamCfg = links.steam;
+      if (steamCfg?.enabled && steamCfg.apiKey && /^\d{17}$/.test(steamCfg.accountId || '')) {
+        try {
+          const flRes = await fetch(
+            `https://api.steampowered.com/ISteamUser/GetFriendList/v1/?key=${encodeURIComponent(steamCfg.apiKey)}&steamid=${encodeURIComponent(steamCfg.accountId)}&relationship=friend`,
+            { signal: AbortSignal.timeout(4500) }
+          );
+          const flData = await flRes.json().catch(() => null);
+          const steamIds = Array.isArray(flData?.friendslist?.friends)
+            ? flData.friendslist.friends.slice(0, 60).map((f) => String(f.steamid))
+            : [];
+          if (steamIds.length > 0) {
+            const sumRes = await fetch(
+              `https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/?key=${encodeURIComponent(steamCfg.apiKey)}&steamids=${steamIds.join(',')}`,
+              { signal: AbortSignal.timeout(4500) }
+            );
+            const sumData = await sumRes.json().catch(() => null);
+            const players = Array.isArray(sumData?.response?.players) ? sumData.response.players : [];
+            for (const p of players) {
+              const pState = Number(p.personastate || 0);
+              const status = pState === 0 ? 'offline' : pState === 3 || pState === 4 ? 'idle' : pState === 2 ? 'dnd' : 'online';
+              const gameName = p.gameextrainfo ? String(p.gameextrainfo) : '';
+              friends.push({
+                id: `steam:${p.steamid}`,
+                platform: 'steam',
+                displayName: String(p.personaname || p.steamid),
+                username: String(p.steamid),
+                avatarUrl: p.avatarfull || p.avatarmedium || null,
+                status,
+                inGame: Boolean(gameName),
+                gameName,
+                gameDetails: p.gameid ? `AppID ${p.gameid}` : '',
+                activityType: 0,
+              });
+            }
+          }
+        } catch {
+          // Ignore transient Steam API failure
+        }
+      }
+
+      // Epic, Riot, Xbox, PlayStation, Battle.net & custom Steam tracked friends (cross-matched with live Discord activity)
+      for (const plat of ['steam', 'epic', 'riot', 'xbox', 'playstation', 'battlenet']) {
+        const cfg = links[plat];
+        if (!cfg) continue;
+        for (const cf of cfg.customFriends || []) {
+          const handleNorm = String(cf.handle || cf.displayName || '').toLowerCase();
+          const dcMatch = friends.find(
+            (f) =>
+              f.platform === 'discord' &&
+              (f.displayName.toLowerCase() === handleNorm || f.username.toLowerCase() === handleNorm)
+          );
+          friends.push({
+            id: cf.id,
+            platform: plat,
+            displayName: cf.displayName,
+            username: cf.handle,
+            avatarUrl: dcMatch?.avatarUrl || null,
+            status: dcMatch?.status || 'online',
+            inGame: Boolean(dcMatch?.inGame),
+            gameName: dcMatch?.gameName || '',
+            gameDetails: dcMatch?.gameDetails || '',
+            activityType: 0,
+          });
+        }
+      }
+
+      friends.sort((a, b) => {
+        if (a.inGame !== b.inGame) return a.inGame ? -1 : 1;
+        const pOrder = { online: 3, dnd: 2, idle: 1, offline: 0 };
+        return (pOrder[b.status] || 0) - (pOrder[a.status] || 0);
+      });
+
+      sendJson(res, 200, { ok: true, platforms: sanitizeSocialPlatforms(links), friends });
+      return;
+    }
+
+    // ---------------------------------------------------------
+    // 11. Admin Account Config (Admin Styles, Stealth Mode, Special Perms)
+    // ---------------------------------------------------------
+    const ensureAdminConfig = () => {
+      if (!db.settings.adminConfig || typeof db.settings.adminConfig !== 'object') {
+        db.settings.adminConfig = {
+          isAdmin: true,
+          adminStyle: 'obsidian_gold',
+          showAdminBadge: true,
+          adminBadgeText: 'ADMIN',
+          stealthMode: false,
+          hideTypingIndicator: false,
+          hideVoiceActivity: false,
+          hideGameActivity: false,
+          permissions: {
+            administrator: true,
+            manageServer: true,
+            manageChannels: true,
+            manageRoles: true,
+            kickMembers: true,
+            banMembers: true,
+            muteMembers: true,
+            deafenMembers: true,
+            moveMembers: true,
+            deleteAnyMessage: true,
+            bypassSlowmode: true,
+            viewHiddenChannels: true,
+            forceRing: true,
+            customBadges: true,
+          },
+        };
+      }
+      return db.settings.adminConfig;
+    };
+
+    if (pathname === '/api/admin/config' && method === 'GET') {
+      sendJson(res, 200, { ok: true, adminConfig: ensureAdminConfig() });
+      return;
+    }
+
+    if (pathname === '/api/admin/config' && method === 'PATCH') {
+      const body = await readJsonBody(req);
+      const cur = ensureAdminConfig();
+      if (body.isAdmin !== undefined) cur.isAdmin = Boolean(body.isAdmin);
+      if (body.adminStyle !== undefined) cur.adminStyle = String(body.adminStyle);
+      if (body.showAdminBadge !== undefined) cur.showAdminBadge = Boolean(body.showAdminBadge);
+      if (body.adminBadgeText !== undefined) cur.adminBadgeText = String(body.adminBadgeText || 'ADMIN').slice(0, 12);
+      if (body.stealthMode !== undefined) cur.stealthMode = Boolean(body.stealthMode);
+      if (body.hideTypingIndicator !== undefined) cur.hideTypingIndicator = Boolean(body.hideTypingIndicator);
+      if (body.hideVoiceActivity !== undefined) cur.hideVoiceActivity = Boolean(body.hideVoiceActivity);
+      if (body.hideGameActivity !== undefined) cur.hideGameActivity = Boolean(body.hideGameActivity);
+      if (body.permissions && typeof body.permissions === 'object') {
+        cur.permissions = { ...cur.permissions, ...body.permissions };
+      }
+      if (cur.stealthMode) {
+        if (db.users['@andrex:local.protutech']) {
+          db.users['@andrex:local.protutech'].presence = 'offline';
+        }
+        void discordBridge.updateDiscordPresence({ status: 'offline' });
+      }
+      store.save();
+      sendJson(res, 200, { ok: true, adminConfig: cur });
       return;
     }
 

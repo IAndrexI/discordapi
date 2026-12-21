@@ -33,6 +33,7 @@ import { voiceProxy } from '../services/voiceProxy';
 import { matrix } from '../services/matrix';
 import {
   DiscordStreamViewerModal,
+  StreamHoverPreviewCard,
   type DiscordStreamTarget,
 } from './DiscordStreamViewerModal';
 
@@ -75,7 +76,7 @@ export interface ChannelSidebarProps {
   onOpenAddModal?: (tab?: 'server' | 'group' | 'dm') => void;
   onOpenVoiceProxy?: () => void;
   voiceParticipants?: VoiceParticipant[];
-  onOpenDiscordHub?: (tab?: 'quests' | 'friends' | 'nitro' | 'inbox' | 'discover') => void;
+  onOpenDiscordHub?: (tab?: 'quests' | 'friends' | 'social' | 'nitro' | 'inbox' | 'discover') => void;
   onOpenEquicord?: () => void;
   onOpenScripts?: () => void;
   onEditChannel?: (channel: MatrixRoom) => void;
@@ -127,6 +128,36 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [dmScope, setDmScope] = useState<'all' | 'discord' | 'builtin'>('all');
   const [activeStreamTarget, setActiveStreamTarget] = useState<DiscordStreamTarget | null>(null);
+  const [hoverStream, setHoverStream] = useState<{
+    target: DiscordStreamTarget;
+    rect: { top: number; left: number; right: number; bottom: number };
+  } | null>(null);
+  const hoverTimerRef = useRef<number | null>(null);
+  const closeHoverTimerRef = useRef<number | null>(null);
+
+  const scheduleHoverOpen = (target: DiscordStreamTarget, el: HTMLElement) => {
+    if (closeHoverTimerRef.current) {
+      window.clearTimeout(closeHoverTimerRef.current);
+      closeHoverTimerRef.current = null;
+    }
+    if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
+    const r = el.getBoundingClientRect();
+    const rect = { top: r.top, left: r.left, right: r.right, bottom: r.bottom };
+    hoverTimerRef.current = window.setTimeout(() => {
+      setHoverStream({ target, rect });
+    }, 200);
+  };
+
+  const scheduleHoverClose = () => {
+    if (hoverTimerRef.current) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    if (closeHoverTimerRef.current) window.clearTimeout(closeHoverTimerRef.current);
+    closeHoverTimerRef.current = window.setTimeout(() => {
+      setHoverStream(null);
+    }, 180);
+  };
   const [joiningDiscordId, setJoiningDiscordId] = useState<string | null>(null);
   const [serverMenuState, setServerMenuState] = useState<{ guildId: string | null; open: boolean }>({
     guildId: activeGuild?.id ?? null,
@@ -1240,6 +1271,14 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                                 return (
                                   <div
                                     key={u.key}
+                                    onMouseEnter={e => {
+                                      if (u.streamTarget) {
+                                        scheduleHoverOpen(u.streamTarget, e.currentTarget);
+                                      }
+                                    }}
+                                    onMouseLeave={() => {
+                                      if (u.streamTarget) scheduleHoverClose();
+                                    }}
                                     className="pl-7 pr-2 py-1 flex items-center gap-2 rounded-md hover:bg-[var(--bg-item-hover)] text-[13px]"
                                   >
                                     {u.avatarUrl ? (
@@ -1309,6 +1348,25 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
           </>
         )}
       </div>
+      {/* Hover-to-Preview Floating Card */}
+      {hoverStream && (
+        <StreamHoverPreviewCard
+          target={hoverStream.target}
+          anchorRect={hoverStream.rect}
+          placement="right"
+          onMouseEnter={() => {
+            if (closeHoverTimerRef.current) {
+              window.clearTimeout(closeHoverTimerRef.current);
+              closeHoverTimerRef.current = null;
+            }
+          }}
+          onMouseLeave={scheduleHoverClose}
+          onWatch={t => {
+            setHoverStream(null);
+            setActiveStreamTarget(t);
+          }}
+        />
+      )}
       {/* Discord Screen Share Live Preview & Viewer Modal */}
       <DiscordStreamViewerModal
         target={activeStreamTarget}

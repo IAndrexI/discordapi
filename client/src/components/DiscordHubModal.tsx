@@ -21,6 +21,7 @@ import {
   BellOff,
   Server,
 } from 'lucide-react';
+import { SocialFriendsPanel } from './SocialFriendsPanel';
 import {
   userProfileService,
   AVATAR_DECORATIONS,
@@ -32,7 +33,7 @@ import { vencord } from '../services/vencord';
 import { matrix } from '../services/matrix';
 import { livekit } from '../services/livekit';
 
-export type DiscordHubTab = 'quests' | 'friends' | 'nitro' | 'inbox' | 'discover';
+export type DiscordHubTab = 'quests' | 'friends' | 'social' | 'nitro' | 'inbox' | 'discover';
 
 export interface DiscordHubModalProps {
   isOpen: boolean;
@@ -1064,6 +1065,16 @@ export const DiscordHubModal: React.FC<DiscordHubModalProps> = ({
           )}
 
           {/* 2. FRIENDS & ACTIVE NOW TAB */}
+          {activeTab === 'social' && (
+            <SocialFriendsPanel
+              onMessageFriend={f => {
+                if (onSelectChannelByName) {
+                  onSelectChannelByName(f.displayName);
+                }
+              }}
+            />
+          )}
+
           {activeTab === 'friends' && (
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
               <div className="lg:col-span-2 space-y-4">

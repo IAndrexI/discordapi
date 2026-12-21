@@ -134,6 +134,123 @@ export const DiscordStreamPreviewCard: React.FC<{
 };
 
 /**
+ * Floating Hover-to-Preview Card for Discord Screen Shares (used in ChannelSidebar & MemberList).
+ */
+export const StreamHoverPreviewCard: React.FC<{
+  target: DiscordStreamTarget;
+  anchorRect: { top: number; left: number; right: number; bottom: number };
+  placement?: 'right' | 'left';
+  onWatch: (target: DiscordStreamTarget) => void;
+  onMouseEnter?: () => void;
+  onMouseLeave?: () => void;
+}> = ({ target, anchorRect, placement = 'right', onWatch, onMouseEnter, onMouseLeave }) => {
+  const [previewSrc, setPreviewSrc] = useState<string>('');
+  const [loading, setLoading] = useState<boolean>(true);
+  const [errorText, setErrorText] = useState<string>('');
+
+  const fetchOnce = useCallback(async () => {
+    const base = resolveApiBase();
+    try {
+      const res = await fetch(buildPreviewEndpoint(target), { cache: 'no-store' });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        previewUrl?: string;
+        rawUrl?: string;
+        error?: string;
+      };
+      const chosen = data.previewUrl || data.rawUrl || '';
+      if (data.ok && chosen) {
+        setPreviewSrc(resolvePreviewUrl(chosen, base));
+        setErrorText('');
+      } else {
+        setErrorText(data.error || 'Preview frame unavailable — click Watch Stream');
+      }
+    } catch {
+      setErrorText('Preview unavailable');
+    } finally {
+      setLoading(false);
+    }
+  }, [target]);
+
+  useEffect(() => {
+    setPreviewSrc('');
+    setLoading(true);
+    setErrorText('');
+    void fetchOnce();
+    const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      void fetchOnce();
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [fetchOnce]);
+
+  const cardWidth = 288;
+  const top = Math.max(12, Math.min(window.innerHeight - 230, anchorRect.top - 16));
+  const left =
+    placement === 'left'
+      ? Math.max(12, anchorRect.left - cardWidth - 10)
+      : Math.min(window.innerWidth - cardWidth - 12, anchorRect.right + 10);
+
+  return (
+    <div
+      style={{ top, left, width: cardWidth }}
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
+      className="fixed z-[9850] rounded-xl overflow-hidden bg-[#111319] border border-rose-500/60 shadow-2xl animate-fadeIn select-none"
+    >
+      <div className="relative w-full aspect-video bg-black flex items-center justify-center overflow-hidden">
+        {previewSrc ? (
+          <img
+            src={previewSrc}
+            alt={`${target.username}'s Screen Share`}
+            className="w-full h-full object-contain"
+          />
+        ) : (
+          <div className="flex flex-col items-center justify-center gap-1.5 px-3 text-center text-[11px] text-[var(--text-muted)]">
+            <Monitor className={`w-6 h-6 text-rose-400 ${loading ? 'animate-pulse' : ''}`} />
+            <span>{loading ? 'Loading screen preview...' : errorText || 'Click Watch Stream'}</span>
+          </div>
+        )}
+        <div className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9px] font-extrabold uppercase flex items-center gap-1 shadow">
+          <Radio className="w-2.5 h-2.5 animate-pulse" />
+          <span>LIVE</span>
+        </div>
+        <button
+          type="button"
+          onClick={e => {
+            e.stopPropagation();
+            void fetchOnce();
+          }}
+          title="Refresh Preview"
+          className="absolute top-2 right-2 p-1 rounded bg-black/60 hover:bg-black/85 text-white/80 hover:text-white cursor-pointer"
+        >
+          <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
+        </button>
+      </div>
+      <div className="p-2.5 flex items-center justify-between gap-2 bg-[#161922]">
+        <div className="min-w-0">
+          <div className="text-xs font-bold text-white truncate">{target.username}</div>
+          <div className="text-[10px] text-[var(--text-muted)] truncate">
+            {target.channelName ? `Streaming in ${target.channelName}` : 'Sharing Screen'}
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={e => {
+            e.stopPropagation();
+            onWatch(target);
+          }}
+          className="px-2.5 py-1 rounded-md bg-[var(--discord-blurple)] hover:bg-[var(--discord-blurple-hover)] text-white text-[11px] font-semibold flex items-center gap-1 flex-shrink-0 cursor-pointer"
+        >
+          <Play className="w-3 h-3" />
+          <span>Watch</span>
+        </button>
+      </div>
+    </div>
+  );
+};
+
+/**
  * Full Interactive Discord Screen Share Preview & Live Viewer Modal
  */
 export const DiscordStreamViewerModal: React.FC<{
