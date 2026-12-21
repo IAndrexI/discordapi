@@ -35,7 +35,19 @@
     },
     "files": [
       "dist/**/*",
-      "electron/**/*"
+      "electron/**/*",
+      "!electron/installer.nsh",
+      "!node_modules/@capacitor/**/*",
+      "!node_modules/@mediapipe/**/*",
+      "!node_modules/@ricky0123/**/*",
+      "!node_modules/denoise-voice-clarity/**/*",
+      "!node_modules/livekit-client/**/*",
+      "!node_modules/lucide-react/**/*",
+      "!node_modules/react/**/*",
+      "!node_modules/react-dom/**/*",
+      "!node_modules/onnxruntime-web/**/*",
+      "!node_modules/onnxruntime-common/**/*",
+      "!node_modules/@ionic/**/*"
     ],
     "win": {
       "icon": "electron/icon.ico",
@@ -59,6 +71,11 @@
       "oneClick": true,
       "perMachine": false,
       "allowToChangeInstallationDirectory": false,
+      "deleteAppDataOnUninstall": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "runAfterFinish": true,
+      "include": "electron/installer.nsh",
       "artifactName": "ProtutechChat-Setup.exe"
     },
     "portable": {

@@ -29,6 +29,11 @@ if (!gotSingleInstanceLock) {
 
 app.on('second-instance', (_event, argv) => {
   const args = Array.isArray(argv) ? argv.map(a => String(a).toLowerCase()) : [];
+  if (args.includes('--quit')) {
+    isQuitting = true;
+    app.quit();
+    return;
+  }
   if (args.includes('--minimized') || args.includes('--hidden')) return;
   if (mainWindow && !mainWindow.isDestroyed()) {
     if (mainWindow.isMinimized()) mainWindow.restore();
