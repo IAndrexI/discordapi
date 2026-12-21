@@ -4002,7 +4002,7 @@ startQr();
       return;
     }
 
-    // Fetch live Discord Go Live screen share preview thumbnail & watch URL
+    // Fetch live Discord Go Live screen share preview thumbnail & watch URL (matches Discord Web v9)
     if (pathname === '/api/discord/stream-preview' && method === 'GET') {
       const activeDcToken = discordToken || discordBridge.getToken();
       const rawKey = parsedUrl.searchParams.get('streamKey') || '';
@@ -4011,87 +4011,118 @@ startQr();
       const userId = parsedUrl.searchParams.get('userId') || '';
       const guildId = rawGuildId.replace(/^dc_guild_/, '').trim();
       const channelId = rawChannelId.replace(/^!disc_/, '').replace(/:.*$/, '').trim();
-      if (guildId && channelId && typeof discordBridge.subscribeGuildForLiveEvents === 'function') {
-        discordBridge.subscribeGuildForLiveEvents(guildId, channelId);
-      }
       const cleanUid = userId.replace(/^@(?:_discord_|dc_)(\d+):.*$/, '$1').trim();
       const liveState =
         channelId && typeof discordBridge.getVoiceStatesForChannel === 'function'
           ? discordBridge.getVoiceStatesForChannel(channelId).find((v) => String(v.userId) === cleanUid)
           : null;
-      const candidateKeys = Array.from(
-        new Set(
-          [
-            rawKey,
-            liveState?.streamKey || '',
-            channelId && cleanUid
-              ? guildId
-                ? `guild:${guildId}:${channelId}:${cleanUid}`
-                : `call:${channelId}:${cleanUid}`
-              : '',
-            channelId && cleanUid ? `call:${channelId}:${cleanUid}` : '',
-          ].filter(Boolean)
-        )
-      );
-      const streamKey = candidateKeys[0] || '';
+      const streamKey =
+        rawKey ||
+        liveState?.streamKey ||
+        (channelId && cleanUid
+          ? guildId
+            ? `guild:${guildId}:${channelId}:${cleanUid}`
+            : `call:${channelId}:${cleanUid}`
+          : '');
       const watchUrl = channelId
         ? `https://discord.com/channels/${encodeURIComponent(guildId || '@me')}/${encodeURIComponent(channelId)}`
         : 'https://discord.com/channels/@me';
 
-      if (!activeDcToken || candidateKeys.length === 0) {
+      if (!activeDcToken || !streamKey) {
         sendJson(res, 400, { ok: false, error: 'Missing Discord token or streamKey', watchUrl });
         return;
       }
 
-      try {
-        let rawUrl = '';
-        let usedKey = streamKey;
-        const tryFetchPreview = async (key) => {
-          const ts = Date.now();
-          let previewRes = await discordBridge.api(
-            `/streams/${encodeURIComponent(key)}/preview?version=${ts}`,
-            { token: activeDcToken }
-          );
-          if (!previewRes.ok) {
-            previewRes = await discordBridge.api(
-              `/streams/${key}/preview?version=${ts + 1}`,
-              { token: activeDcToken }
-            );
-          }
-          return previewRes;
-        };
+      const superProps = Buffer.from(
+        JSON.stringify({
+          os: 'Windows',
+          browser: 'Chrome',
+          device: '',
+          system_locale: 'en-US',
+          browser_user_agent:
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          browser_version: '131.0.0.0',
+          os_version: '10',
+          release_channel: 'stable',
+          client_build_number: 350000,
+          client_event_source: null,
+        })
+      ).toString('base64');
 
-        for (const key of candidateKeys) {
-          let previewRes = await tryFetchPreview(key);
-          if (
-            !previewRes.ok &&
-            previewRes.status === 404 &&
-            typeof discordBridge.requestStreamPreviewHint === 'function' &&
-            discordBridge.requestStreamPreviewHint(key)
-          ) {
-            await new Promise((r) => setTimeout(r, 450));
-            previewRes = await tryFetchPreview(key);
+      const dcHeaders = {
+        Authorization: activeDcToken,
+        'X-Super-Properties': superProps,
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        Origin: 'https://discord.com',
+        Referer: `https://discord.com/channels/${encodeURIComponent(guildId || '@me')}/${encodeURIComponent(channelId || '')}`,
+        Accept: '*/*',
+      };
+
+      try {
+        const dcRes = await fetch(
+          `https://discord.com/api/v9/streams/${encodeURIComponent(streamKey)}/preview?version=${Date.now()}`,
+          { headers: dcHeaders, signal: AbortSignal.timeout(4500) }
+        );
+        const ct = (dcRes.headers.get('content-type') || '').toLowerCase();
+        let rawUrl = '';
+        let previewUrl = '';
+        let discordError = '';
+
+        if (dcRes.ok && ct.startsWith('image/')) {
+          const buf = Buffer.from(await dcRes.arrayBuffer());
+          previewUrl = `data:${ct.split(';')[0]};base64,${buf.toString('base64')}`;
+          rawUrl = previewUrl;
+        } else {
+          const bodyText = await dcRes.text().catch(() => '');
+          let parsed = null;
+          try {
+            parsed = bodyText ? JSON.parse(bodyText) : null;
+          } catch {
+            parsed = null;
           }
-          if (previewRes.ok && previewRes.data?.url) {
-            rawUrl = String(previewRes.data.url);
-            usedKey = key;
-            break;
+          if (dcRes.ok && parsed) {
+            const candidate = parsed.url || parsed.preview_url || '';
+            if (typeof candidate === 'string' && candidate.startsWith('data:')) {
+              rawUrl = candidate;
+              previewUrl = candidate;
+            } else if (typeof candidate === 'string' && /^https?:\/\//i.test(candidate)) {
+              rawUrl = candidate;
+              try {
+                const imgRes = await fetch(candidate, {
+                  headers: {
+                    'User-Agent': dcHeaders['User-Agent'],
+                    Referer: 'https://discord.com/',
+                  },
+                  signal: AbortSignal.timeout(4000),
+                });
+                const imgCt = (imgRes.headers.get('content-type') || 'image/jpeg').split(';')[0];
+                if (imgRes.ok) {
+                  const buf = Buffer.from(await imgRes.arrayBuffer());
+                  previewUrl = `data:${imgCt};base64,${buf.toString('base64')}`;
+                } else {
+                  previewUrl = candidate;
+                }
+              } catch {
+                previewUrl = candidate;
+              }
+            } else if (parsed.thumbnail_hash) {
+              rawUrl = `https://cdn.discordapp.com/streams/${encodeURIComponent(streamKey)}/${parsed.thumbnail_hash}.png`;
+              previewUrl = rawUrl;
+            }
+          } else {
+            discordError = parsed?.message || bodyText.slice(0, 160) || `HTTP ${dcRes.status}`;
           }
         }
-        const host = req.headers.host || '127.0.0.1:4175';
-        const previewUrl = rawUrl
-          ? rawUrl.startsWith('data:') ||
-            rawUrl.startsWith('https://cdn.discordapp.com/') ||
-            rawUrl.startsWith('https://media.discordapp.net/')
-            ? rawUrl
-            : `http://${host}/api/discord/media?url=${encodeURIComponent(rawUrl)}`
-          : '';
+
         sendJson(res, 200, {
-          ok: Boolean(rawUrl),
-          streamKey: usedKey,
+          ok: Boolean(previewUrl),
+          streamKey,
           previewUrl,
           rawUrl,
           watchUrl,
+          discordStatus: dcRes.status,
+          discordError: discordError || undefined,
           updatedAt: Date.now(),
         });
       } catch (err) {
@@ -4100,7 +4131,8 @@ startQr();
           streamKey,
           previewUrl: '',
           watchUrl,
-          error: err instanceof Error ? err.message : 'Preview unavailable',
+          discordStatus: 0,
+          discordError: err instanceof Error ? err.message : 'Preview unavailable',
         });
       }
       return;

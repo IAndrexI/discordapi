@@ -3,6 +3,7 @@ import { PhoneCall, Crown, Monitor, Smartphone, Globe, Volume2, Video } from 'lu
 import type { MatrixUser } from '../types';
 import { DiscordGuildTagBadge } from './DiscordMessageFormat';
 import { normalizeDiscordAssetUrl } from '../services/userProfile';
+import { StreamHoverPreviewCard, type DiscordStreamTarget } from './DiscordStreamViewerModal';
 
 export interface ActiveVoiceInfo {
   roomId: string;
@@ -19,6 +20,8 @@ export interface MemberListProps {
   activeVoiceByUserId?: Map<string, ActiveVoiceInfo>;
   onJoinVoiceById?: (roomId: string) => void;
   guildOwnerId?: string;
+  activeGuildDiscordId?: string;
+  onWatchStream?: (target: DiscordStreamTarget) => void;
 }
 
 export const MemberList: React.FC<MemberListProps> = React.memo(({
@@ -29,7 +32,39 @@ export const MemberList: React.FC<MemberListProps> = React.memo(({
   activeVoiceByUserId,
   onJoinVoiceById,
   guildOwnerId,
+  activeGuildDiscordId,
+  onWatchStream,
 }) => {
+  const [hoverStream, setHoverStream] = React.useState<{
+    target: DiscordStreamTarget;
+    rect: { top: number; left: number; right: number; bottom: number };
+  } | null>(null);
+  const hoverTimerRef = React.useRef<number | null>(null);
+  const closeHoverTimerRef = React.useRef<number | null>(null);
+
+  const scheduleHoverOpen = (target: DiscordStreamTarget, el: HTMLElement) => {
+    if (closeHoverTimerRef.current) {
+      window.clearTimeout(closeHoverTimerRef.current);
+      closeHoverTimerRef.current = null;
+    }
+    if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
+    const r = el.getBoundingClientRect();
+    const rect = { top: r.top, left: r.left, right: r.right, bottom: r.bottom };
+    hoverTimerRef.current = window.setTimeout(() => {
+      setHoverStream({ target, rect });
+    }, 200);
+  };
+
+  const scheduleHoverClose = () => {
+    if (hoverTimerRef.current) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    if (closeHoverTimerRef.current) window.clearTimeout(closeHoverTimerRef.current);
+    closeHoverTimerRef.current = window.setTimeout(() => {
+      setHoverStream(null);
+    }, 180);
+  };
   const dedupedMembers = React.useMemo(() => {
     const out: MatrixUser[] = [];
     const seen = new Set<string>();
@@ -89,6 +124,23 @@ export const MemberList: React.FC<MemberListProps> = React.memo(({
                 onJoinVoice={onJoinVoiceById}
                 onSelect={() => onSelectUser?.(user)}
                 onRing={onRingUser && user.userId !== currentUserId ? () => onRingUser(user) : undefined}
+                onHoverStreamStart={
+                  user.discordId
+                    ? (el, vInfo) =>
+                        scheduleHoverOpen(
+                          {
+                            userId: user.discordId!,
+                            username: user.displayName,
+                            avatarUrl: user.avatarUrl,
+                            guildId: activeGuildDiscordId,
+                            channelId: vInfo.roomId.replace(/^!dc_/, '').replace(/:.*$/, ''),
+                            channelName: vInfo.roomName,
+                          },
+                          el
+                        )
+                    : undefined
+                }
+                onHoverStreamEnd={scheduleHoverClose}
               />
             ))}
           </div>
@@ -114,6 +166,24 @@ export const MemberList: React.FC<MemberListProps> = React.memo(({
           </div>
         </div>
       )}
+      {hoverStream && (
+        <StreamHoverPreviewCard
+          target={hoverStream.target}
+          anchorRect={hoverStream.rect}
+          placement="left"
+          onMouseEnter={() => {
+            if (closeHoverTimerRef.current) {
+              window.clearTimeout(closeHoverTimerRef.current);
+              closeHoverTimerRef.current = null;
+            }
+          }}
+          onMouseLeave={scheduleHoverClose}
+          onWatch={t => {
+            setHoverStream(null);
+            onWatchStream?.(t);
+          }}
+        />
+      )}
     </aside>
   );
 });
@@ -126,6 +196,8 @@ const MemberItem: React.FC<{
   onJoinVoice?: (roomId: string) => void;
   onSelect?: () => void;
   onRing?: () => void;
+  onHoverStreamStart?: (el: HTMLElement, vInfo: ActiveVoiceInfo) => void;
+  onHoverStreamEnd?: () => void;
 }> = ({
   user,
   isOffline,
@@ -134,6 +206,8 @@ const MemberItem: React.FC<{
   onJoinVoice,
   onSelect,
   onRing,
+  onHoverStreamStart,
+  onHoverStreamEnd,
 }) => {
   const isBot = Boolean(user.isBot) || user.userId.includes('bot') || user.userId.includes('discordbot');
 
@@ -141,6 +215,16 @@ const MemberItem: React.FC<{
     <button
       type="button"
       onClick={onSelect}
+      onMouseEnter={e => {
+        if (voiceInfo?.hasStream && onHoverStreamStart) {
+          onHoverStreamStart(e.currentTarget, voiceInfo);
+        }
+      }}
+      onMouseLeave={() => {
+        if (voiceInfo?.hasStream && onHoverStreamEnd) {
+          onHoverStreamEnd();
+        }
+      }}
       aria-label={`${user.displayName}${isOffline ? ' (Offline)' : ''}`}
       className="w-full text-left flex items-center gap-3 px-2 py-1.5 rounded-md hover:bg-[var(--bg-item-hover)] focus-visible:bg-[var(--bg-item-hover)] cursor-pointer group transition-colors"
     >

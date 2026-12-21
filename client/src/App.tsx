@@ -383,6 +383,7 @@ export const App: React.FC = () => {
   const [isClipperOpen, setIsClipperOpen] = useState(false);
   const [isAiAgentOpen, setIsAiAgentOpen] = useState(false);
   const [isAdminModalOpen, setIsAdminModalOpen] = useState(false);
+  const [memberStreamTarget, setMemberStreamTarget] = useState<DiscordStreamTarget | null>(null);
   const [coBrowseInitialQuery, setCoBrowseInitialQuery] = useState<string | undefined>(undefined);
 
   // Layout Format, Zoom, Soundboard, & Voice Stage Display States
@@ -2338,6 +2339,8 @@ export const App: React.FC = () => {
               currentUserId={effectiveUserId}
               activeVoiceByUserId={activeVoiceByUserId}
               guildOwnerId={activeGuild?.ownerId}
+              activeGuildDiscordId={activeGuild?.id?.replace(/^dc_guild_/, '')}
+              onWatchStream={t => setMemberStreamTarget(t)}
               onJoinVoiceById={(rid) => {
                 const r = rooms.find(x => x.id === rid);
                 if (r) void handleJoinVoice(r);
@@ -2642,6 +2645,11 @@ export const App: React.FC = () => {
           onClose={() => setIsAdminModalOpen(false)}
         />
       )}
+
+      <DiscordStreamViewerModal
+        target={memberStreamTarget}
+        onClose={() => setMemberStreamTarget(null)}
+      />
 
       {pendingDiscordCallRoom && (
         <DiscordCallWarningModal

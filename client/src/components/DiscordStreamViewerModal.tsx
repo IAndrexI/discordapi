@@ -156,6 +156,8 @@ export const StreamHoverPreviewCard: React.FC<{
         ok?: boolean;
         previewUrl?: string;
         rawUrl?: string;
+        discordStatus?: number;
+        discordError?: string;
         error?: string;
       };
       const chosen = data.previewUrl || data.rawUrl || '';
@@ -163,7 +165,13 @@ export const StreamHoverPreviewCard: React.FC<{
         setPreviewSrc(resolvePreviewUrl(chosen, base));
         setErrorText('');
       } else {
-        setErrorText(data.error || 'Preview frame unavailable — click Watch Stream');
+        setErrorText(
+          data.discordError ||
+            data.error ||
+            (data.discordStatus === 404
+              ? 'No preview frame yet — click Watch'
+              : 'Preview unavailable — click Watch')
+        );
       }
     } catch {
       setErrorText('Preview unavailable');
@@ -203,6 +211,7 @@ export const StreamHoverPreviewCard: React.FC<{
           <img
             src={previewSrc}
             alt={`${target.username}'s Screen Share`}
+            referrerPolicy="no-referrer"
             className="w-full h-full object-contain"
           />
         ) : (
