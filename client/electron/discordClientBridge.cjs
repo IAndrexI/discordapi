@@ -498,10 +498,14 @@ function normalizeDiscordMessage(raw, roomId, lookupCtx = null) {
 }
 
 function createDiscordClientBridge({ store, broadcastEvent }) {
+  const isOfficialBotToken = (t) => /^Bot\s+\S+/i.test(String(t || '').trim());
+  const USER_TOKEN_BLOCKED_MSG =
+    'Raw Discord user tokens are disabled to protect your account from anti-bot lockouts and forced password resets. Use Direct Discord Mode (official Discord client) or an official Discord Bot Token (prefixed with "Bot ").';
   let token = '';
   let ws = null;
   let heartbeatTimer = null;
   let reconnectTimer = null;
+  let reconnectAttempts = 0;
   let seq = null;
   let gatewayStatus = 'disconnected'; // 'disconnected' | 'connecting' | 'connected' | 'error'
   let lastError = null;
@@ -1058,6 +1062,13 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
   async function api(endpoint, options = {}, attempt = 0) {
     const activeToken = options.token || token;
     if (!activeToken) return { ok: false, status: 401, data: null };
+    if (!isOfficialBotToken(activeToken)) {
+      return {
+        ok: false,
+        status: 403,
+        data: { message: USER_TOKEN_BLOCKED_MSG, blockedUserToken: true },
+      };
+    }
     try {
       const res = await fetch(`${DISCORD_API_BASE}${endpoint}`, {
         method: options.method || 'GET',
@@ -1599,90 +1610,6 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       store.save();
       broadcastEvent('rooms_updated', { source: 'gateway_presences' });
       broadcastEvent('discord_status', getStatus());
-
-      // Auto-subscribe priority guilds (Polar Ice Caps, voice-active guilds, and top 20 guilds) via OP 14 so live streams & voice states flow immediately
-      void (async () => {
-        try {
-          const allGuilds = Array.isArray(store.db.guilds) ? store.db.guilds.filter((g) => g.discordGuildId) : [];
-          const priority = [];
-          const rest = [];
-          for (const g of allGuilds) {
-            if (/polar\s*ice/i.test(String(g.name || ''))) {
-              priority.push(g);
-            } else {
-              rest.push(g);
-            }
-          }
-          const toSubscribe = [...priority, ...rest].slice(0, 25);
-          for (const g of toSubscribe) {
-            if (!ws || ws.readyState !== 1) break;
-            subscribeGuildForLiveEvents(g.discordGuildId);
-            await new Promise((r) => setTimeout(r, 60));
-          }
-        } catch {
-          // Ignore subscription warmup errors
-        }
-      })();
-
-      // Auto-paginate /users/@me/guilds?limit=200 in background so 100% of servers (even lazy/unavailable ones) are ALWAYS synced!
-      void (async () => {
-        try {
-          if (!token) return;
-          let afterId = null;
-          let addedAny = false;
-          for (let page = 0; page < 10; page += 1) {
-            const qs = afterId
-              ? `/users/@me/guilds?limit=200&after=${encodeURIComponent(afterId)}`
-              : '/users/@me/guilds?limit=200';
-            const res = await api(qs, { token });
-            if (!res.ok || !Array.isArray(res.data) || res.data.length === 0) break;
-            for (const g of res.data) {
-              if (upsertDiscordGuildFromGateway(g)) addedAny = true;
-            }
-            if (res.data.length < 200) break;
-            afterId = res.data[res.data.length - 1]?.id;
-            if (!afterId) break;
-          }
-          if (addedAny) {
-            store.save();
-            broadcastEvent('rooms_updated', { source: 'auto_rest_guilds' });
-          }
-
-          // Hydrate channels for any Discord guild that still has 0 channels in store.db.rooms
-          const guildsMissingChannels = (store.db.guilds || []).filter(
-            (lg) =>
-              lg.discordGuildId &&
-              !(store.db.rooms || []).some((r) => String(r.discordGuildId || '') === String(lg.discordGuildId))
-          );
-          let syncedChannelsCount = 0;
-          for (const lg of guildsMissingChannels) {
-            if (!token) break;
-            try {
-              const chRes = await api(`/guilds/${encodeURIComponent(lg.discordGuildId)}/channels`, { token });
-              if (chRes.ok && Array.isArray(chRes.data)) {
-                upsertDiscordGuildFromGateway({ id: lg.discordGuildId, name: lg.name, channels: chRes.data });
-                syncedChannelsCount += 1;
-                if (syncedChannelsCount % 5 === 0) {
-                  store.save();
-                  broadcastEvent('rooms_updated', { source: 'auto_rest_channels' });
-                }
-              }
-            } catch {
-              // Ignore per-guild channel fetch errors
-            }
-            await new Promise((r) => setTimeout(r, 180));
-          }
-          if (syncedChannelsCount > 0) {
-            store.save();
-            broadcastEvent('rooms_updated', { source: 'auto_rest_channels_done' });
-          }
-
-          // Clone 100% of custom emojis (including Nitro animated) across all guilds
-          await syncAllGuildEmojis();
-        } catch (err) {
-          console.error('[DiscordBridge] Auto REST guild sync error:', err);
-        }
-      })();
       return;
     }
 
@@ -2306,7 +2233,10 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
   }
 
   function connectGateway(nextToken) {
-    if (!nextToken) return;
+    if (!nextToken || !isOfficialBotToken(nextToken)) {
+      gatewayStatus = 'disconnected';
+      return;
+    }
     if (typeof WebSocket === 'undefined') {
       gatewayStatus = 'error';
       lastError = 'WebSocket not available in this Node runtime.';
@@ -2375,11 +2305,11 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
               op: 2,
               d: {
                 token: nextToken,
-                capabilities: 16381,
+                intents: 32767,
                 properties: {
-                  os: 'Windows',
-                  browser: 'Chrome',
-                  device: '',
+                  os: process.platform,
+                  browser: 'protutech-bot',
+                  device: 'protutech-bot',
                 },
               },
             })
@@ -2393,14 +2323,19 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
 
       socket.addEventListener('close', (evt) => {
         clearTimers();
-        if (token && !manualDisconnect && evt.code !== 4004) {
+        const fatalCodes = new Set([4004, 4010, 4011, 4012, 4013, 4014]);
+        if (token && !manualDisconnect && !fatalCodes.has(evt.code) && reconnectAttempts < 3) {
+          reconnectAttempts += 1;
+          const delayMs = Math.min(60000, 5000 * Math.pow(2, reconnectAttempts - 1));
           gatewayStatus = 'disconnected';
           reconnectTimer = setTimeout(() => {
-            if (token && !manualDisconnect) connectGateway(token);
-          }, 3000);
-        } else if (evt.code === 4004) {
+            if (token && !manualDisconnect && isOfficialBotToken(token)) connectGateway(token);
+          }, delayMs);
+        } else if (fatalCodes.has(evt.code)) {
           gatewayStatus = 'error';
-          lastError = 'Invalid Discord token (4004).';
+          lastError = `Discord Gateway closed (${evt.code}).`;
+        } else {
+          gatewayStatus = 'disconnected';
         }
       });
 
@@ -2420,6 +2355,11 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       disconnect();
       return { ok: false, error: 'Token is required.' };
     }
+    if (!isOfficialBotToken(clean)) {
+      disconnect();
+      lastError = USER_TOKEN_BLOCKED_MSG;
+      return { ok: false, error: USER_TOKEN_BLOCKED_MSG, blockedUserToken: true };
+    }
     const meRes = await api('/users/@me', { token: clean });
     if (!meRes.ok || !meRes.data) {
       return {
@@ -2428,14 +2368,8 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       };
     }
     manualDisconnect = false;
+    reconnectAttempts = 0;
     token = clean;
-    if (sessionTokenFile) {
-      try {
-        fs.writeFileSync(sessionTokenFile, clean, { encoding: 'utf8', mode: 0o600 });
-      } catch {
-        // Ignore
-      }
-    }
     currentUser = {
       id: String(meRes.data.id),
       username: String(meRes.data.username || ''),
@@ -2603,16 +2537,11 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
   }
 
   if (sessionTokenFile) {
-    setTimeout(() => {
-      try {
-        if (!token && fs.existsSync(sessionTokenFile)) {
-          const savedTok = fs.readFileSync(sessionTokenFile, 'utf8').trim();
-          if (savedTok) void connect(savedTok);
-        }
-      } catch {
-        // Ignore
-      }
-    }, 400);
+    try {
+      if (fs.existsSync(sessionTokenFile)) fs.unlinkSync(sessionTokenFile);
+    } catch {
+      // Ignore
+    }
   }
 
   return {

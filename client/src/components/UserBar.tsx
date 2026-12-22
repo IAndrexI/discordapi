@@ -179,25 +179,7 @@ export const UserBar: React.FC<UserBarProps> = ({
     };
     window.addEventListener('protutech:discord-status-sync', onDiscordStatusSync);
 
-    const mirrorTimer = window.setTimeout(() => {
-      void userProfileService.mirrorFromDiscord(false);
-    }, 1200);
-
-    const pollDiscordStatus = () => {
-      void matrix.getDiscordStatus().then(res => {
-        if (res?.connected && res.presence) {
-          applyDiscordStatus(res.presence, true);
-        }
-      });
-    };
-    pollDiscordStatus();
-    const retryStatusTimer = window.setTimeout(pollDiscordStatus, 2500);
-    window.addEventListener('focus', pollDiscordStatus);
-
     return () => {
-      window.clearTimeout(mirrorTimer);
-      window.clearTimeout(retryStatusTimer);
-      window.removeEventListener('focus', pollDiscordStatus);
       unsubProfile();
       unsubRpc();
       unsubOverlay();

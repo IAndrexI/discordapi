@@ -339,7 +339,7 @@ export const DiscordConnectModal: React.FC<DiscordConnectModalProps> = ({
                 Connect Discord
               </h2>
               <p className="text-xs text-[#949ba4]">
-                Scan with Discord Mobile or sign in with 1 click — zero token copy-pasting needed
+                Use Direct Discord Mode (official Discord client) or an official Bot Token
               </p>
             </div>
           </div>
@@ -351,6 +351,34 @@ export const DiscordConnectModal: React.FC<DiscordConnectModalProps> = ({
           >
             <X className="h-4 w-4" />
           </button>
+        </div>
+
+        {/* Account Safety Banner */}
+        <div className="mx-5 mt-4 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs text-amber-100">
+          <div className="flex items-start gap-2.5">
+            <ShieldCheck className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+            <div className="flex-1 space-y-2">
+              <p className="font-semibold text-amber-200">
+                Raw Discord User-Token Syncing Disabled (Account Protection)
+              </p>
+              <p className="text-amber-100/85 leading-relaxed">
+                Automated user-token Gateway/REST requests can trigger Discord&apos;s anti-bot lockouts and forced password resets. Use <strong>Direct Discord Mode</strong> (official Discord web client inside Protutech) or an official <strong>Discord Bot Token</strong> (prefixed with <code>Bot </code>).
+              </p>
+              {onOpenNativeDiscord && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenNativeDiscord();
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--discord-blurple)] px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 transition"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Open Direct Discord Mode (Safe)
+                </button>
+              )}
+            </div>
+          </div>
         </div>
 
         <div className="p-5 overflow-y-auto space-y-4 text-xs">

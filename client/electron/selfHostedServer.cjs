@@ -1729,16 +1729,8 @@ function createRequestHandler(dataDir) {
 
     const pathname = parsedUrl.pathname;
     const method = (req.method || 'GET').toUpperCase();
-    const discordToken = String(req.headers['x-discord-token'] || '').trim();
-    if (
-      discordToken &&
-      typeof discordBridge.getStatus === 'function' &&
-      discordBridge.getStatus().gatewayStatus === 'disconnected' &&
-      Date.now() - (global.__ptLastDcAutoConnect || 0) > 15000
-    ) {
-      global.__ptLastDcAutoConnect = Date.now();
-      void discordBridge.connect(discordToken);
-    }
+    const rawDcHeader = String(req.headers['x-discord-token'] || '').trim();
+    const discordToken = /^Bot\s+\S+/i.test(rawDcHeader) ? rawDcHeader : '';
     const db = store.db;
 
     // ---------------------------------------------------------
@@ -3255,26 +3247,14 @@ function createRequestHandler(dataDir) {
       return;
     }
 
-    // Real Discord Remote Auth v2 QR Endpoints
+    // Real Discord Remote Auth v2 QR Endpoints (disabled to prevent user-token account lockouts)
     if (pathname === '/api/discord/qr/start' && method === 'POST') {
-      const session = await startDiscordRemoteAuthQrSession(db, store);
-      if (session.status === 'ready' && session.qrDataUrl) {
-        sendJson(res, 200, {
-          ok: true,
-          sessionId: session.id,
-          status: session.status,
-          qrUrl: session.qrUrl,
-          qrDataUrl: session.qrDataUrl,
-          expiresAt: session.expiresAt,
-        });
-      } else {
-        sendJson(res, 502, {
-          ok: false,
-          sessionId: session.id,
-          status: session.status,
-          error: session.error || 'Failed to generate Discord QR code',
-        });
-      }
+      sendJson(res, 403, {
+        ok: false,
+        blockedUserToken: true,
+        error:
+          'QR user-token extraction is disabled to protect your Discord account from anti-bot lockouts and forced password resets. Use Direct Discord Mode instead.',
+      });
       return;
     }
 
@@ -3460,14 +3440,8 @@ startQr();
       const forceResync = Boolean(reqBody?.force);
       const activeDcToken = discordToken || discordBridge.getToken();
       if (!activeDcToken) {
-        sendJson(res, 401, { ok: false, error: 'Discord token required to sync servers and DMs.' });
+        sendJson(res, 401, { ok: false, error: 'Discord Bot token required to sync.' });
         return;
-      }
-
-      // Ensure live gateway bridge is connected for real-time incoming server & DM messages
-      const bridgeStatus = discordBridge.getStatus?.();
-      if (!bridgeStatus?.connected && typeof discordBridge.connect === 'function') {
-        void discordBridge.connect(activeDcToken);
       }
 
       const snowflakeToMs = (snowflake) => {
@@ -4137,6 +4111,10 @@ startQr();
         Accept: '*/*',
       };
 
+      if (!/^Bot\s+\S+/i.test(String(activeDcToken || '').trim())) {
+        sendJson(res, 200, { ok: false, blockedUserToken: true, previewUrl: '', error: 'User-token stream preview polling is disabled.' });
+        return;
+      }
       try {
         const dcRes = await fetch(
           `https://discord.com/api/v9/streams/${encodeURIComponent(streamKey)}/preview?version=${Date.now()}`,

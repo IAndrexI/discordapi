@@ -1009,33 +1009,21 @@ export const App: React.FC = () => {
   }, [isAuthenticated, isGuestMode, loadData, handleInjectedMessage]);
 
   useEffect(() => {
-    if (!isAuthenticated || isGuestMode) return;
-    const ensureDiscordAlive = async () => {
-      try {
-        const st = await matrix.getDiscordStatus();
-        if (st && st.connected && st.gatewayStatus === 'connected') return;
-        const tok = localStorage.getItem('protutech_discord_token') || '';
-        if (!tok) return;
-        const base = (matrix.getCustomServerUrl() || 'http://127.0.0.1:4175').replace(/\/+$/, '');
-        const res = await fetch(`${base}/api/discord/connect`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ token: tok }),
-        });
-        if (res.ok) void loadData();
-      } catch {
-        // Ignore transient network errors
+    // Clear any legacy raw Discord user token so automated user-token requests never trigger account lockouts.
+    // Official Bot tokens (prefixed with "Bot ") are preserved.
+    try {
+      const saved = localStorage.getItem('protutech_discord_token') || '';
+      if (saved && !/^Bot\s+\S+/i.test(saved.trim())) {
+        localStorage.removeItem('protutech_discord_token');
       }
-    };
-    const initTimer = window.setTimeout(() => void ensureDiscordAlive(), 1500);
-    const iv = window.setInterval(() => void ensureDiscordAlive(), 45_000);
-    window.addEventListener('online', ensureDiscordAlive);
-    return () => {
-      window.clearTimeout(initTimer);
-      window.clearInterval(iv);
-      window.removeEventListener('online', ensureDiscordAlive);
-    };
-  }, [isAuthenticated, isGuestMode, loadData]);
+      const savedSync = localStorage.getItem('protutech_discord_sync_token') || '';
+      if (savedSync && !/^Bot\s+\S+/i.test(savedSync.trim())) {
+        localStorage.removeItem('protutech_discord_sync_token');
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
 
   // Refresh room messages from network when activeRoomId changes
   useEffect(() => {
