@@ -974,6 +974,10 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
         gm.presence = mappedStatus;
         if (statusMsg !== undefined) gm.statusMsg = statusMsg;
         if (platform) gm.platform = platform;
+        if (activity !== undefined) {
+          gm.activityName = activity?.name || '';
+          gm.activityType = activity?.type ?? 0;
+        }
       }
     }
     if (store.db.guildMembers) {
@@ -984,6 +988,10 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
           gm.presence = mappedStatus;
           if (statusMsg !== undefined) gm.statusMsg = statusMsg;
           if (platform) gm.platform = platform;
+          if (activity !== undefined) {
+            gm.activityName = activity?.name || '';
+            gm.activityType = activity?.type ?? 0;
+          }
         }
       }
     }
@@ -995,6 +1003,10 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
           m.presence = mappedStatus;
           if (statusMsg !== undefined) m.statusMsg = statusMsg;
           if (platform) m.platform = platform;
+          if (activity !== undefined) {
+            m.activityName = activity?.name || '';
+            m.activityType = activity?.type ?? 0;
+          }
         }
       }
     }

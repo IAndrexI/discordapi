@@ -7482,6 +7482,107 @@ startQr();
       return;
     }
 
+    // ---------------------------------------------------------
+    // 13. Discord Quest Completer & Nitro + Protutech Clone Shop
+    // ---------------------------------------------------------
+    if (pathname === '/api/discord/quests' && method === 'GET') {
+      const activeDcToken = discordToken || discordBridge.getToken?.();
+      let quests = [];
+      if (activeDcToken) {
+        try {
+          const qRes = await fetchDiscordApi('/quests/@me', activeDcToken);
+          if (qRes.ok && Array.isArray(qRes.data?.quests)) {
+            quests = qRes.data.quests.map((q) => ({
+              id: String(q.id),
+              title: q.config?.messages?.quest_name || 'Discord Quest',
+              game: q.config?.messages?.game_title || 'Discord',
+              enrolled: Boolean(q.user_status?.enrolled_at),
+              completed: Boolean(q.user_status?.completed_at),
+              progress: Number(q.user_status?.progress?.PLAY_ON_DESKTOP?.value || q.user_status?.progress?.STREAM_ON_DESKTOP?.value || 0),
+              target: Number(q.config?.task_config?.tasks?.PLAY_ON_DESKTOP?.target || q.config?.task_config?.tasks?.STREAM_ON_DESKTOP?.target || 900),
+              rewardLabel: q.config?.rewards_config?.rewards?.[0]?.messages?.name || 'Discord Orbs / Decoration',
+              source: 'discord',
+            }));
+          }
+        } catch {
+          // Fallback below
+        }
+      }
+      sendJson(res, 200, { ok: true, connected: Boolean(activeDcToken), quests });
+      return;
+    }
+
+    if (pathname.startsWith('/api/discord/quests/') && pathname.endsWith('/enroll') && method === 'POST') {
+      const qid = decodeURIComponent(pathname.split('/')[4] || '');
+      const activeDcToken = discordToken || discordBridge.getToken?.();
+      if (!activeDcToken) {
+        sendJson(res, 400, { ok: false, error: 'Discord not connected' });
+        return;
+      }
+      const r = await fetchDiscordApi(`/quests/${encodeURIComponent(qid)}/enroll`, activeDcToken, {
+        method: 'POST',
+        body: { location: 11, is_targeted: false },
+      });
+      sendJson(res, r.ok ? 200 : r.status || 400, { ok: r.ok, data: r.data });
+      return;
+    }
+
+    if (pathname.startsWith('/api/discord/quests/') && pathname.endsWith('/heartbeat') && method === 'POST') {
+      const qid = decodeURIComponent(pathname.split('/')[4] || '');
+      const body = await readJsonBody(req);
+      const activeDcToken = discordToken || discordBridge.getToken?.();
+      if (!activeDcToken) {
+        sendJson(res, 400, { ok: false, error: 'Discord not connected' });
+        return;
+      }
+      const r = await fetchDiscordApi(`/quests/${encodeURIComponent(qid)}/heartbeat`, activeDcToken, {
+        method: 'POST',
+        body: { stream_key: body.streamKey || `call:0:0`, terminal: Boolean(body.terminal) },
+      });
+      sendJson(res, r.ok ? 200 : r.status || 400, { ok: r.ok, data: r.data });
+      return;
+    }
+
+    if (pathname === '/api/discord/shop' && method === 'GET') {
+      const activeDcToken = discordToken || discordBridge.getToken?.();
+      let discordItems = [];
+      if (activeDcToken) {
+        try {
+          const sRes = await fetchDiscordApi('/collectibles-categories', activeDcToken);
+          if (sRes.ok && Array.isArray(sRes.data)) {
+            for (const cat of sRes.data.slice(0, 8)) {
+              for (const prod of (cat.products || []).slice(0, 6)) {
+                const item = prod.items?.[0];
+                discordItems.push({
+                  id: String(prod.sku_id || prod.id),
+                  name: String(prod.name || 'Nitro Collectible'),
+                  category: String(cat.name || 'Discord Shop'),
+                  type: Number(item?.type || 0) === 2 ? 'nameplate' : Number(item?.type || 0) === 1 ? 'effect' : 'decoration',
+                  assetUrl: item?.asset
+                    ? `https://cdn.discordapp.com/avatar-decoration-presets/${item.asset}.png?size=160`
+                    : undefined,
+                  priceLabel: prod.prices?.country_prices?.prices?.[0]?.amount
+                    ? `$${(prod.prices.country_prices.prices[0].amount / 100).toFixed(2)}`
+                    : 'Nitro',
+                  source: 'discord',
+                });
+              }
+            }
+          }
+        } catch {
+          // Fallback to Protutech Clone Shop
+        }
+      }
+      const protutechShop = [
+        { id: 'pt_cyber_ring', name: 'Cyber Neon Ring', category: 'Protutech Shop', type: 'decoration', decorationId: 'cyber_ring', priceLabel: 'Free (Protutech)', source: 'protutech' },
+        { id: 'pt_plasma_aura', name: 'Plasma Aura', category: 'Protutech Shop', type: 'decoration', decorationId: 'plasma_aura', priceLabel: 'Free (Protutech)', source: 'protutech' },
+        { id: 'pt_amethyst_plate', name: 'Cosmic Twilight Amethyst', category: 'Protutech Shop', type: 'nameplate', nameplateId: 'cosmic_twilight', priceLabel: 'Free (Protutech)', source: 'protutech' },
+        { id: 'pt_obsidian_gold', name: 'Obsidian Gold Admin', category: 'Protutech Shop', type: 'style', adminStyle: 'obsidian_gold', priceLabel: 'Free (Protutech)', source: 'protutech' },
+      ];
+      sendJson(res, 200, { ok: true, discordItems, protutechShop });
+      return;
+    }
+
     if (pathname === '/api/security/status' && method === 'GET') {
       const keyPath = path.join(dataDir, '.secret.key');
       if (!fs.existsSync(keyPath)) {
@@ -7495,9 +7596,8 @@ startQr();
       return;
     }
 
-    const questEnrollMatch = pathname.match(/^\/api\/discord\/quests\/([^/]+)\/enroll$/);
-    if (questEnrollMatch && method === 'POST') {
-      const qid = decodeURIComponent(questEnrollMatch[1]);
+    if (pathname.startsWith('/api/discord/quests/') && pathname.endsWith('/enroll') && method === 'POST') {
+      const qid = decodeURIComponent(pathname.split('/')[4] || '');
       const activeDcToken = discordToken || discordBridge.getToken();
       if (!activeDcToken) {
         sendJson(res, 401, { ok: false, error: 'Discord not connected' });

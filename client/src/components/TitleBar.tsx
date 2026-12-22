@@ -339,42 +339,6 @@ export const TitleBar: React.FC<TitleBarProps> = ({
           className="flex items-center h-full gap-1.5 pr-1 flex-shrink-0"
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         >
-          {/* Segmented Layout Switcher: Standard | TS3 */}
-          <div
-            className="inline-flex items-center bg-black/25 rounded p-0.5 border border-[var(--border-subtle)] flex-shrink-0"
-            role="group"
-            aria-label="Layout Format"
-          >
-            <button
-              type="button"
-              onClick={() => handleLayoutSwitch('discord')}
-              data-testid="layout-toggle-discord"
-              aria-pressed={layoutFormat === 'discord'}
-              title="Standard Layout"
-              className={`h-[18px] px-2 rounded-[3px] text-[10px] font-semibold transition-colors cursor-pointer ${
-                layoutFormat === 'discord'
-                  ? 'bg-[var(--discord-blurple)] text-white'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text-header)]'
-              }`}
-            >
-              Standard
-            </button>
-            <button
-              type="button"
-              onClick={() => handleLayoutSwitch('teamspeak')}
-              data-testid="layout-toggle-ts3"
-              aria-pressed={layoutFormat === 'teamspeak'}
-              title="TeamSpeak Layout"
-              className={`h-[18px] px-2 rounded-[3px] text-[10px] font-semibold transition-colors cursor-pointer ${
-                layoutFormat === 'teamspeak'
-                  ? 'bg-[var(--discord-blurple)] text-white'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text-header)]'
-              }`}
-            >
-              TeamSpeak
-            </button>
-          </div>
-
           {/* Compact Zoom Control: - | 100% | + */}
           <div
             className="inline-flex items-center bg-black/25 rounded border border-[var(--border-subtle)] h-[20px] flex-shrink-0"

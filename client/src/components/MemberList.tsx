@@ -144,8 +144,8 @@ export const MemberList: React.FC<MemberListProps> = React.memo(({
                             userId: user.discordId!,
                             username: user.displayName,
                             avatarUrl: user.avatarUrl,
-                            guildId: activeGuildDiscordId,
-                            channelId: vInfo.roomId.replace(/^!dc_/, '').replace(/:.*$/, ''),
+                            guildId: isGroupChat ? undefined : activeGuildDiscordId,
+                            channelId: vInfo.roomId.replace(/^!(?:dc|disc)_/, '').replace(/:.*$/, ''),
                             channelName: vInfo.roomName,
                           },
                           el

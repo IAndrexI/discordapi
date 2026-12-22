@@ -902,6 +902,31 @@ const ChatInputBar = React.memo<ChatInputBarProps>(
     const [isUploading, setIsUploading] = useState(false);
     const [showEmojiTray, setShowEmojiTray] = useState(false);
     const [showPlusMenu, setShowPlusMenu] = useState(false);
+    const [showToolbarMenu, setShowToolbarMenu] = useState(false);
+    const [headerPrefs, setHeaderPrefs] = useState<{
+      showAiButton: boolean;
+      showCoBrowseButton: boolean;
+      showPinsButton: boolean;
+    }>(() => {
+      try {
+        const raw = localStorage.getItem('protutech_header_toolbar_prefs_v1');
+        if (raw) return { showAiButton: true, showCoBrowseButton: true, showPinsButton: true, ...JSON.parse(raw) };
+      } catch {
+        // Ignore
+      }
+      return { showAiButton: true, showCoBrowseButton: true, showPinsButton: true };
+    });
+    const toggleHeaderPref = (key: 'showAiButton' | 'showCoBrowseButton' | 'showPinsButton') => {
+      setHeaderPrefs(prev => {
+        const next = { ...prev, [key]: !prev[key] };
+        try {
+          localStorage.setItem('protutech_header_toolbar_prefs_v1', JSON.stringify(next));
+        } catch {
+          // Ignore
+        }
+        return next;
+      });
+    };
     const [mentionQuery, setMentionQuery] = useState<string | null>(null);
     const [mentionIndex, setMentionIndex] = useState(0);
 
@@ -2133,35 +2158,8 @@ export const ChatArea: React.FC<ChatAreaProps> = React.memo(({
             <EyeOff className="w-[18px] h-[18px]" />
           </button>
 
-          {onOpenInviteModal && (
-            <button
-              type="button"
-              onClick={onOpenInviteModal}
-              aria-label="Invite People"
-              title="Invite Friends (Web & App Link)"
-              className="w-8 h-8 rounded hover:bg-[var(--bg-item-hover)] hover:text-[var(--text-header)] flex items-center justify-center transition-colors cursor-pointer"
-            >
-              <UserPlus className="w-[18px] h-[18px]" />
-            </button>
-          )}
-
-          {/* Notification Bell */}
-          <button
-            type="button"
-            onClick={() => setIsChannelMuted(m => !m)}
-            aria-label={isChannelMuted ? 'Unmute Channel' : 'Mute Channel'}
-            aria-pressed={isChannelMuted}
-            className="w-8 h-8 rounded hover:bg-[var(--bg-item-hover)] hover:text-[var(--text-header)] flex items-center justify-center transition-colors cursor-pointer"
-            title={isChannelMuted ? 'Unmute Channel' : 'Mute Channel'}
-          >
-            {isChannelMuted ? (
-              <BellOff className="w-[18px] h-[18px]" />
-            ) : (
-              <Bell className="w-[18px] h-[18px]" />
-            )}
-          </button>
-
           {/* Pinned Messages */}
+          {headerPrefs.showPinsButton && (
           <button
             ref={pinsButtonRef}
             type="button"
@@ -2184,6 +2182,7 @@ export const ChatArea: React.FC<ChatAreaProps> = React.memo(({
               </span>
             )}
           </button>
+          )}
 
           {/* Member List Toggle */}
           <button
@@ -2199,22 +2198,8 @@ export const ChatArea: React.FC<ChatAreaProps> = React.memo(({
             <Users className="w-[18px] h-[18px]" />
           </button>
 
-          {/* Large File Share */}
-          {onOpenLargeFileShare && (
-            <button
-              type="button"
-              onClick={onOpenLargeFileShare}
-              data-testid="chat-large-file-btn"
-              aria-label="Large Files"
-              className="w-8 h-8 rounded hover:bg-[var(--bg-item-hover)] hover:text-[var(--text-header)] flex items-center justify-center transition-colors cursor-pointer"
-              title="Large Files"
-            >
-              <Package className="w-[18px] h-[18px]" />
-            </button>
-          )}
-
           {/* Optional AI Agent (All APIs + Self-Hosted) */}
-          {onOpenAiAgent && (
+          {onOpenAiAgent && headerPrefs.showAiButton && (
             <button
               type="button"
               onClick={onOpenAiAgent}
@@ -2227,23 +2212,8 @@ export const ChatArea: React.FC<ChatAreaProps> = React.memo(({
             </button>
           )}
 
-          {/* Invite People from Chat */}
-          <button
-            type="button"
-            onClick={() => {
-              setInviteCopied(false);
-              setInviteSearch('');
-              setShowInviteModal(true);
-            }}
-            aria-label="Invite People"
-            className="w-8 h-8 rounded hover:bg-[var(--bg-item-hover)] hover:text-emerald-400 flex items-center justify-center transition-colors cursor-pointer"
-            title="Invite People to Chat / Call"
-          >
-            <UserPlus className="w-[18px] h-[18px]" />
-          </button>
-
           {/* Co-Browse */}
-          {onOpenCoBrowse && (
+          {onOpenCoBrowse && headerPrefs.showCoBrowseButton && (
             <button
               type="button"
               onClick={onOpenCoBrowse}
@@ -2260,7 +2230,10 @@ export const ChatArea: React.FC<ChatAreaProps> = React.memo(({
           <div className="relative" ref={toolsMenuRef}>
             <button
               type="button"
-              onClick={() => setShowToolsMenu(prev => !prev)}
+              onClick={() => {
+                setShowToolbarMenu(prev => !prev);
+                setShowToolsMenu(prev => !prev);
+              }}
               aria-label="Channel Tools"
               aria-expanded={showToolsMenu}
               aria-haspopup="menu"
