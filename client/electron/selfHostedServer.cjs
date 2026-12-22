@@ -4587,7 +4587,22 @@ startQr();
       if (mergedSelf) {
         deduped.unshift(mergedSelf);
       }
-      members = deduped;
+      members = deduped.map((m) => {
+        if (!m?.discordId || typeof discordBridge.getFriendPresence !== 'function') return m;
+        const fp = discordBridge.getFriendPresence(String(m.discordId));
+        if (!fp) return m;
+        return {
+          ...m,
+          presence: fp.presence || m.presence,
+          platform: fp.platform || m.platform,
+          statusMsg: fp.statusMsg !== undefined ? fp.statusMsg : m.statusMsg,
+          activityName: fp.activity?.name || m.activityName || '',
+          activityType: fp.activity?.type ?? m.activityType ?? 0,
+          activityDetails: fp.activity
+            ? [fp.activity.details, fp.activity.state].filter(Boolean).join(' — ')
+            : m.activityDetails || '',
+        };
+      });
 
       sendJson(res, 200, { ok: true, guildId: localGuild?.id || rawGuildId, members });
       return;

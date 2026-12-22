@@ -23,6 +23,9 @@ export interface MatrixUser {
   avatarUrl?: string;
   presence?: 'online' | 'idle' | 'dnd' | 'offline';
   statusMsg?: string;
+  activityName?: string;
+  activityType?: number;
+  activityDetails?: string;
   currentRoomId?: string;
   currentRoomName?: string;
   currentRoomType?: 'server' | 'group' | 'dm';

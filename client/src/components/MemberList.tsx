@@ -1,9 +1,10 @@
 import React from 'react';
-import { PhoneCall, Crown, Monitor, Smartphone, Globe, Volume2, Video } from 'lucide-react';
+import { PhoneCall, Crown, Monitor, Smartphone, Globe, Volume2, Video, Music, Gamepad2 } from 'lucide-react';
 import type { MatrixUser } from '../types';
 import { DiscordGuildTagBadge } from './DiscordMessageFormat';
 import { normalizeDiscordAssetUrl } from '../services/userProfile';
 import { StreamHoverPreviewCard, type DiscordStreamTarget } from './DiscordStreamViewerModal';
+import { DiscordStatusIcon } from './DiscordStatusIcon';
 
 export interface ActiveVoiceInfo {
   roomId: string;
@@ -249,6 +250,15 @@ const MemberItem: React.FC<{
         }
       }}
       aria-label={`${user.displayName}${isOffline ? ' (Offline)' : ''}`}
+      style={
+        !isOffline && user.nameplateUrl
+          ? {
+              backgroundImage: `linear-gradient(90deg, rgba(17,19,25,0.88) 0%, rgba(17,19,25,0.45) 100%), url("${normalizeDiscordAssetUrl(user.nameplateUrl)}")`,
+              backgroundSize: 'cover',
+              backgroundPosition: 'center',
+            }
+          : undefined
+      }
       className="w-full text-left flex items-center gap-3 px-2 py-1.5 rounded-md hover:bg-[var(--bg-item-hover)] focus-visible:bg-[var(--bg-item-hover)] cursor-pointer group transition-colors"
     >
       <div className="relative flex-shrink-0">
@@ -276,17 +286,14 @@ const MemberItem: React.FC<{
           />
         )}
 
-        <span
-          className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full ring-[3px] ring-[var(--bg-channels)] ${
-            isOffline
-              ? 'bg-[var(--status-offline)]'
-              : user.presence === 'idle'
-              ? 'bg-[var(--status-idle)]'
-              : user.presence === 'dnd'
-              ? 'bg-[var(--status-dnd)]'
-              : 'bg-[var(--status-online)]'
-          }`}
-        />
+        <span className="absolute -bottom-0.5 -right-0.5 z-10">
+          <DiscordStatusIcon
+            presence={isOffline ? 'offline' : user.presence || 'online'}
+            platform={isOffline ? undefined : user.platform}
+            size="sm"
+            ringClass="ring-[var(--bg-channels)]"
+          />
+        </span>
       </div>
 
       <div className="flex flex-col min-w-0 flex-1">
@@ -355,12 +362,40 @@ const MemberItem: React.FC<{
           </div>
         ) : null}
 
-        {/* Custom Activity or Status */}
-        {user.statusMsg && (
+        {/* Live Discord Activity (Spotify, Games, Streaming, Watching) or Custom Status */}
+        {!isOffline && user.activityName ? (
+          <div
+            className={`flex items-center gap-1 text-[11px] truncate ${
+              user.activityType === 2 ? 'text-emerald-400' : 'text-[var(--text-muted)]'
+            }`}
+            title={
+              user.activityDetails
+                ? `${user.activityName}: ${user.activityDetails}`
+                : user.activityName
+            }
+          >
+            {user.activityType === 2 ? (
+              <Music className="w-3 h-3 flex-shrink-0 text-emerald-400" />
+            ) : (
+              <Gamepad2 className="w-3 h-3 flex-shrink-0 text-[var(--text-muted)]" />
+            )}
+            <span className="truncate">
+              {user.activityType === 2
+                ? `Listening to ${user.activityName}`
+                : user.activityType === 1
+                  ? `Streaming ${user.activityName}`
+                  : user.activityType === 3
+                    ? `Watching ${user.activityName}`
+                    : user.activityType === 5
+                      ? `Competing in ${user.activityName}`
+                      : `Playing ${user.activityName}`}
+            </span>
+          </div>
+        ) : user.statusMsg ? (
           <div className="text-[11px] text-[var(--text-muted)] truncate">
             {user.statusMsg}
           </div>
-        )}
+        ) : null}
       </div>
       {onRing && (
         <span

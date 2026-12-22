@@ -655,7 +655,19 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       isBot,
       isVerifiedBot,
       guildTag: extractGuildTag(u) || existingMember?.guildTag || knownUsersMap.get(uid)?.guildTag,
+      avatarDecorationUrl: u.avatar_decoration_data?.asset
+        ? `https://cdn.discordapp.com/avatar-decoration-presets/${u.avatar_decoration_data.asset}.png?size=96`
+        : existingMember?.avatarDecorationUrl,
+      nameplateUrl: u.collectibles?.nameplate?.asset
+        ? `https://cdn.discordapp.com/assets/collectibles/${u.collectibles.nameplate.asset}static.png`
+        : existingMember?.nameplateUrl,
       platform: fp?.platform || existingMember?.platform,
+      statusMsg: fp?.statusMsg !== undefined ? fp.statusMsg : existingMember?.statusMsg,
+      activityName: fp?.activity?.name || existingMember?.activityName || '',
+      activityType: fp?.activity?.type ?? existingMember?.activityType ?? 0,
+      activityDetails: fp?.activity
+        ? [fp.activity.details, fp.activity.state].filter(Boolean).join(' — ')
+        : existingMember?.activityDetails || '',
       isOwner: Boolean(guildByDiscordIdMap.get(gid)?.ownerId && guildByDiscordIdMap.get(gid)?.ownerId === uid),
     };
     guildMembersMap.get(gid).set(uid, memberObj);
@@ -933,7 +945,12 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
     const mappedStatus = normalizePresenceStatus(rawStatus);
     const customAct = Array.isArray(activities) ? activities.find((a) => a && a.type === 4) : null;
     const gameAct = Array.isArray(activities)
-      ? activities.find((a) => a && (a.type === 0 || a.type === 1 || a.type === 2 || a.type === 3) && a.name)
+      ? activities.find(
+          (a) =>
+            a &&
+            (a.type === 0 || a.type === 1 || a.type === 2 || a.type === 3 || a.type === 5) &&
+            a.name
+        )
       : null;
     const activity = gameAct
       ? {
@@ -945,6 +962,9 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       : Array.isArray(activities)
         ? null
         : undefined;
+    const activityDetails = activity
+      ? [activity.details, activity.state].filter(Boolean).join(' — ')
+      : '';
     const statusMsg = customAct
       ? [customAct.emoji?.name, customAct.state].filter(Boolean).join(' ').trim()
       : undefined;
@@ -977,6 +997,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
         if (activity !== undefined) {
           gm.activityName = activity?.name || '';
           gm.activityType = activity?.type ?? 0;
+          gm.activityDetails = activityDetails;
         }
       }
     }
@@ -991,6 +1012,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
           if (activity !== undefined) {
             gm.activityName = activity?.name || '';
             gm.activityType = activity?.type ?? 0;
+            gm.activityDetails = activityDetails;
           }
         }
       }
