@@ -4595,6 +4595,7 @@ startQr();
           ...m,
           presence: fp.presence || m.presence,
           platform: fp.platform || m.platform,
+          platforms: Array.isArray(fp.platforms) ? fp.platforms : m.platforms || [],
           statusMsg: fp.statusMsg !== undefined ? fp.statusMsg : m.statusMsg,
           activityName: fp.activity?.name || m.activityName || '',
           activityType: fp.activity?.type ?? m.activityType ?? 0,

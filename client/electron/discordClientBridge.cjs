@@ -662,6 +662,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
         ? `https://cdn.discordapp.com/assets/collectibles/${u.collectibles.nameplate.asset}static.png`
         : existingMember?.nameplateUrl,
       platform: fp?.platform || existingMember?.platform,
+      platforms: fp?.platforms || existingMember?.platforms || [],
       statusMsg: fp?.statusMsg !== undefined ? fp.statusMsg : existingMember?.statusMsg,
       activityName: fp?.activity?.name || existingMember?.activityName || '',
       activityType: fp?.activity?.type ?? existingMember?.activityType ?? 0,
@@ -968,24 +969,31 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
     const statusMsg = customAct
       ? [customAct.emoji?.name, customAct.state].filter(Boolean).join(' ').trim()
       : undefined;
-    const platform = clientStatus?.mobile
-      ? 'mobile'
-      : clientStatus?.web
-        ? 'web'
-        : clientStatus?.desktop
-          ? 'desktop'
-          : undefined;
+    const platforms = [];
+    if (mappedStatus !== 'offline' && clientStatus && typeof clientStatus === 'object') {
+      if (clientStatus.desktop && clientStatus.desktop !== 'offline') platforms.push('desktop');
+      if (clientStatus.mobile && clientStatus.mobile !== 'offline') platforms.push('mobile');
+      if (clientStatus.web && clientStatus.web !== 'offline') platforms.push('web');
+    }
+    const platform =
+      mappedStatus === 'offline'
+        ? undefined
+        : platforms.includes('mobile')
+          ? 'mobile'
+          : platforms[0] || undefined;
     const prevFp = friendPresenceMap.get(key);
     const changed =
       !prevFp ||
       prevFp.presence !== mappedStatus ||
       (statusMsg !== undefined && prevFp.statusMsg !== statusMsg) ||
-      (activity !== undefined && prevFp.activity?.name !== activity?.name);
+      (activity !== undefined && prevFp.activity?.name !== activity?.name) ||
+      JSON.stringify(prevFp.platforms || []) !== JSON.stringify(platforms);
     friendPresenceMap.set(key, {
       presence: mappedStatus,
-      statusMsg: statusMsg !== undefined ? statusMsg : prevFp?.statusMsg,
-      platform: platform || prevFp?.platform,
-      activity: activity !== undefined ? activity : prevFp?.activity || null,
+      statusMsg: mappedStatus === 'offline' ? undefined : statusMsg !== undefined ? statusMsg : prevFp?.statusMsg,
+      platform,
+      platforms,
+      activity: mappedStatus === 'offline' ? null : activity !== undefined ? activity : prevFp?.activity || null,
     });
     const targetMxid = `@dc_${key}:discord.bridge`;
     for (const gMap of guildMembersMap.values()) {
@@ -1646,7 +1654,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
           if (!p || typeof p !== 'object') continue;
           const uid = p.user?.id || p.user_id;
           if (uid) {
-            applyFriendDiscordPresence(uid, p.status, p.activities, false);
+            applyFriendDiscordPresence(uid, p.status, p.activities, false, p.client_status);
             count += 1;
           }
         }
@@ -1981,6 +1989,16 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
         const items = Array.isArray(op?.items) ? op.items : op?.item ? [op.item] : [];
         for (const item of items) {
           if (item?.member) {
+            const mUid = item.member.user?.id || item.member.user_id;
+            if (mUid && item.member.presence) {
+              applyFriendDiscordPresence(
+                mUid,
+                item.member.presence.status,
+                item.member.presence.activities,
+                false,
+                item.member.presence.client_status
+              );
+            }
             upsertGuildMember(gid, item.member, item.member?.presence?.status);
             changed += 1;
           }
@@ -2008,7 +2026,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
 
     if (eventName === 'MESSAGE_CREATE') {
       if (d.guild_id && d.author?.id) {
-        upsertGuildMember(d.guild_id, { user: d.author, nick: d.member?.nick }, 'online');
+        upsertGuildMember(d.guild_id, { user: d.author, nick: d.member?.nick });
         applyGuildMembersToRooms(d.guild_id);
       }
       let room = findRoomByDiscordChannelId(d.channel_id);

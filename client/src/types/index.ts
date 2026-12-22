@@ -64,6 +64,7 @@ export interface MatrixUser {
   isVerifiedBot?: boolean;
   guildTag?: DiscordGuildTag;
   platform?: 'desktop' | 'mobile' | 'web';
+  platforms?: Array<'desktop' | 'mobile' | 'web'>;
   isOwner?: boolean;
   nameplate?: string;
   profileEffect?: string;

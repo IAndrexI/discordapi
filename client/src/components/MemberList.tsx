@@ -289,7 +289,13 @@ const MemberItem: React.FC<{
         <span className="absolute -bottom-0.5 -right-0.5 z-10">
           <DiscordStatusIcon
             presence={isOffline ? 'offline' : user.presence || 'online'}
-            platform={isOffline ? undefined : user.platform}
+            platform={
+              isOffline
+                ? undefined
+                : (user.platforms && user.platforms.includes('mobile')) || user.platform === 'mobile'
+                  ? 'mobile'
+                  : user.platforms?.[0] || user.platform
+            }
             size="sm"
             ringClass="ring-[var(--bg-channels)]"
           />
@@ -314,17 +320,35 @@ const MemberItem: React.FC<{
               <Crown className="w-3 h-3" />
             </span>
           )}
-          {!isOffline && user.platform && (
-            <span title={`Online on ${user.platform}`} className="text-[var(--text-muted)] flex-shrink-0">
-              {user.platform === 'mobile' ? (
-                <Smartphone className="w-3 h-3 text-emerald-400" />
-              ) : user.platform === 'web' ? (
-                <Globe className="w-3 h-3" />
-              ) : (
-                <Monitor className="w-3 h-3" />
-              )}
-            </span>
-          )}
+          {!isOffline &&
+            (() => {
+              const activeDevs =
+                user.platforms && user.platforms.length > 0
+                  ? user.platforms
+                  : user.platform
+                    ? [user.platform]
+                    : [];
+              if (activeDevs.length === 0) return null;
+              return (
+                <span className="inline-flex items-center gap-0.5 flex-shrink-0">
+                  {activeDevs.includes('desktop') && (
+                    <span title="Online on Desktop" className="text-[var(--text-muted)]">
+                      <Monitor className="w-3 h-3" />
+                    </span>
+                  )}
+                  {activeDevs.includes('mobile') && (
+                    <span title="Online on Mobile" className="text-emerald-400">
+                      <Smartphone className="w-3 h-3" />
+                    </span>
+                  )}
+                  {activeDevs.includes('web') && (
+                    <span title="Online on Web" className="text-sky-400">
+                      <Globe className="w-3 h-3" />
+                    </span>
+                  )}
+                </span>
+              );
+            })()}
           {isBot && (
             <span className="bg-[var(--discord-blurple)] text-white text-[10px] font-semibold px-1 py-0.2 rounded-[3px] uppercase leading-tight flex-shrink-0">
               APP
