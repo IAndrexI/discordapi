@@ -30,7 +30,6 @@ import pkg from '../../package.json';
 import { appIconService, DEFAULT_APP_ICON_FALLBACK } from '../services/appIcon';
 import { desktopBridge } from '../services/desktopBridge';
 import { overlayService, type OverlayConfig } from '../services/overlay';
-import { vencord } from '../services/vencord';
 import { MicrosoftStoreModal } from './MicrosoftStoreModal';
 
 export interface ElectronAPI {
@@ -122,8 +121,6 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   onOpenScripts,
   onOpenCoBrowse,
   isCoBrowsing = false,
-  layoutFormat = 'discord',
-  onToggleLayoutFormat,
   zoomLevel = 100,
   onZoomIn,
   onZoomOut,
@@ -205,15 +202,6 @@ export const TitleBar: React.FC<TitleBarProps> = ({
       onOpenMicrosoftStore();
     } else {
       setShowLocalStoreModal(true);
-    }
-  };
-
-  const handleLayoutSwitch = (format: 'discord' | 'teamspeak') => {
-    if (onToggleLayoutFormat) {
-      onToggleLayoutFormat(format);
-    } else {
-      const current = vencord.getTheme();
-      vencord.setTheme({ ...current, layoutFormat: format });
     }
   };
 

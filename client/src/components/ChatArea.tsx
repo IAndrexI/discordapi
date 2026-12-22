@@ -2,7 +2,6 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import {
   Hash,
   Search,
-  Bell,
   BellOff,
   Pin,
   Users,
@@ -902,31 +901,6 @@ const ChatInputBar = React.memo<ChatInputBarProps>(
     const [isUploading, setIsUploading] = useState(false);
     const [showEmojiTray, setShowEmojiTray] = useState(false);
     const [showPlusMenu, setShowPlusMenu] = useState(false);
-    const [showToolbarMenu, setShowToolbarMenu] = useState(false);
-    const [headerPrefs, setHeaderPrefs] = useState<{
-      showAiButton: boolean;
-      showCoBrowseButton: boolean;
-      showPinsButton: boolean;
-    }>(() => {
-      try {
-        const raw = localStorage.getItem('protutech_header_toolbar_prefs_v1');
-        if (raw) return { showAiButton: true, showCoBrowseButton: true, showPinsButton: true, ...JSON.parse(raw) };
-      } catch {
-        // Ignore
-      }
-      return { showAiButton: true, showCoBrowseButton: true, showPinsButton: true };
-    });
-    const toggleHeaderPref = (key: 'showAiButton' | 'showCoBrowseButton' | 'showPinsButton') => {
-      setHeaderPrefs(prev => {
-        const next = { ...prev, [key]: !prev[key] };
-        try {
-          localStorage.setItem('protutech_header_toolbar_prefs_v1', JSON.stringify(next));
-        } catch {
-          // Ignore
-        }
-        return next;
-      });
-    };
     const [mentionQuery, setMentionQuery] = useState<string | null>(null);
     const [mentionIndex, setMentionIndex] = useState(0);
 
@@ -1839,7 +1813,7 @@ export const ChatArea: React.FC<ChatAreaProps> = React.memo(({
   isGuestMode,
   onEditChannel,
   onSelectUser,
-  onOpenInviteModal,
+  onOpenInviteModal: _onOpenInviteModal,
 }) => {
   const [pinSearch, setPinSearch] = useState('');
   const [mPrefs, setMPrefs] = useState(() => mediaPrefs.getPrefs());
@@ -1898,8 +1872,31 @@ export const ChatArea: React.FC<ChatAreaProps> = React.memo(({
   const [isCompactMode, setIsCompactMode] = useState<boolean>(
     () => discordSettingsSync.getSettings().messageDisplayCompact
   );
-  const [isChannelMuted, setIsChannelMuted] = useState(false);
   const [showToolsMenu, setShowToolsMenu] = useState(false);
+  const [headerPrefs, setHeaderPrefs] = useState<{
+    showAiButton: boolean;
+    showCoBrowseButton: boolean;
+    showPinsButton: boolean;
+  }>(() => {
+    try {
+      const raw = localStorage.getItem('protutech_header_toolbar_prefs_v1');
+      if (raw) return { showAiButton: true, showCoBrowseButton: true, showPinsButton: true, ...JSON.parse(raw) };
+    } catch {
+      // Ignore
+    }
+    return { showAiButton: true, showCoBrowseButton: true, showPinsButton: true };
+  });
+  const toggleHeaderPref = (key: 'showAiButton' | 'showCoBrowseButton' | 'showPinsButton') => {
+    setHeaderPrefs(prev => {
+      const next = { ...prev, [key]: !prev[key] };
+      try {
+        localStorage.setItem('protutech_header_toolbar_prefs_v1', JSON.stringify(next));
+      } catch {
+        // Ignore
+      }
+      return next;
+    });
+  };
   const [pinnedByRoom, setPinnedByRoom] = useState<Record<string, string[]>>(loadPinnedMessages);
   const [pinsPopoverRoomId, setPinsPopoverRoomId] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -2230,10 +2227,7 @@ export const ChatArea: React.FC<ChatAreaProps> = React.memo(({
           <div className="relative" ref={toolsMenuRef}>
             <button
               type="button"
-              onClick={() => {
-                setShowToolbarMenu(prev => !prev);
-                setShowToolsMenu(prev => !prev);
-              }}
+              onClick={() => setShowToolsMenu(prev => !prev)}
               aria-label="Channel Tools"
               aria-expanded={showToolsMenu}
               aria-haspopup="menu"
@@ -2247,9 +2241,33 @@ export const ChatArea: React.FC<ChatAreaProps> = React.memo(({
 
             {showToolsMenu && (
               <div
-                className="absolute right-0 top-9 w-48 max-w-[calc(100vw/var(--app-zoom,1)-24px)] bg-[var(--bg-popout)] border border-[var(--border-subtle)] rounded-md shadow-2xl p-1.5 z-[9999] max-h-[calc(60vh/var(--app-zoom,1))] overflow-y-auto text-xs text-[var(--text-normal)]"
+                className="absolute right-0 top-9 w-52 max-w-[calc(100vw/var(--app-zoom,1)-24px)] bg-[var(--bg-popout)] border border-[var(--border-subtle)] rounded-md shadow-2xl p-1.5 z-[9999] max-h-[calc(60vh/var(--app-zoom,1))] overflow-y-auto text-xs text-[var(--text-normal)]"
                 role="menu"
               >
+                <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] border-b border-[var(--border-subtle)] mb-1">
+                  Customize Header Icons
+                </div>
+                {(
+                  [
+                    { key: 'showAiButton', label: 'AI Agent Button' },
+                    { key: 'showCoBrowseButton', label: 'Co-Browse Button' },
+                    { key: 'showPinsButton', label: 'Pinned Messages' },
+                  ] as const
+                ).map(item => (
+                  <label
+                    key={item.key}
+                    className="w-full flex items-center justify-between px-2.5 py-1 rounded hover:bg-[var(--bg-item-hover)] cursor-pointer text-[11px]"
+                  >
+                    <span>{item.label}</span>
+                    <input
+                      type="checkbox"
+                      checked={headerPrefs[item.key]}
+                      onChange={() => toggleHeaderPref(item.key)}
+                      className="accent-[var(--discord-blurple)] cursor-pointer"
+                    />
+                  </label>
+                ))}
+                <div className="my-1 border-t border-[var(--border-subtle)]" />
                 {onOpenLargeFileShare && (
                   <button
                     type="button"

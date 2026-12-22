@@ -10,7 +10,6 @@ import { SharedBrowserStage } from './components/SharedBrowserStage';
 import { MemberList } from './components/MemberList';
 import { ServerRingModal, IncomingServerRingBanner, type ServerRingEvent } from './components/ServerRingOverlay';
 import {
-  DiscordStreamPreviewCard,
   DiscordStreamViewerModal,
   InlineDiscordStreamPlayer,
   type DiscordStreamTarget,
@@ -477,8 +476,7 @@ export const App: React.FC = () => {
   // Subscribe to Vencord/Equicord theme & layout format switches
   useEffect(() => {
     const unsub = vencord.subscribe(() => {
-      const theme = vencord.getTheme();
-      setLayoutFormat(theme.layoutFormat === 'teamspeak' ? 'teamspeak' : 'discord');
+      // Layout is locked to Discord style
     });
     return unsub;
   }, []);
@@ -1836,32 +1834,6 @@ export const App: React.FC = () => {
     return Array.from(map.values());
   }, [rooms, activeGuildMembers, effectiveUserId]);
 
-  const activeDiscordStreamers = React.useMemo(() => {
-    const map = new Map<string, DiscordStreamTarget>();
-    const candidateRooms = [
-      ...(activeVoiceRoom ? rooms.filter(r => r.name === activeVoiceRoom || r.id === activeVoiceRoom) : []),
-      ...(activeRoomId ? rooms.filter(r => r.id === activeRoomId) : []),
-      ...(activeGuildId ? rooms.filter(r => r.guildId === activeGuildId && r.isVoice) : []),
-    ];
-    for (const r of candidateRooms) {
-      for (const p of r.activeCall?.participants || []) {
-        if (!p.selfStream) continue;
-        const uid = String(p.userId || '');
-        if (!uid || map.has(uid)) continue;
-        map.set(uid, {
-          userId: uid,
-          username: p.username || 'Discord User',
-          avatarUrl: p.avatarUrl,
-          guildId: p.guildId || r.discordGuildId,
-          channelId: p.channelId || r.discordChannelId,
-          channelName: r.name,
-          streamKey: p.streamKey,
-        });
-      }
-    }
-    return Array.from(map.values());
-  }, [rooms, activeVoiceRoom, activeRoomId, activeGuildId]);
-
   const [deviceSwitchToast, setDeviceSwitchToast] = useState<string | null>(null);
   useEffect(() => {
     let timer: number | null = null;
@@ -2054,7 +2026,7 @@ export const App: React.FC = () => {
             />
           </Suspense>
         </div>
-      ) : layoutFormat === 'teamspeak' ? (
+      ) : (layoutFormat as string) === 'teamspeak' ? (
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-[var(--bg-chat)]">
           <Suspense fallback={null}>
             <TeamSpeakLayout
