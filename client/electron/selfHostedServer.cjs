@@ -1730,6 +1730,15 @@ function createRequestHandler(dataDir) {
     const pathname = parsedUrl.pathname;
     const method = (req.method || 'GET').toUpperCase();
     const discordToken = String(req.headers['x-discord-token'] || '').trim();
+    if (
+      discordToken &&
+      typeof discordBridge.getStatus === 'function' &&
+      discordBridge.getStatus().gatewayStatus === 'disconnected' &&
+      Date.now() - (global.__ptLastDcAutoConnect || 0) > 15000
+    ) {
+      global.__ptLastDcAutoConnect = Date.now();
+      void discordBridge.connect(discordToken);
+    }
     const db = store.db;
 
     // ---------------------------------------------------------
@@ -1908,15 +1917,47 @@ function createRequestHandler(dataDir) {
         activeMode === 'proprietary'
           ? allGuilds.filter((g) => g.serverKind !== 'discord' && !g.isAlwaysSynced)
           : allGuilds;
+      const dcConnected =
+        typeof discordBridge.getStatus === 'function' &&
+        discordBridge.getStatus().gatewayStatus === 'connected';
       const filteredRooms = (
         activeMode === 'proprietary'
           ? db.rooms.filter((r) => r.syncSource !== 'discord' || r.isDirect || r.isGroupChat)
           : db.rooms
-      ).map((r) =>
-        !r.isDirect && !r.isGroupChat && Array.isArray(r.members) && r.members.length > 0
-          ? { ...r, members: [] }
-          : r
-      );
+      ).map((r) => {
+        if (!r.isDirect && !r.isGroupChat) {
+          return Array.isArray(r.members) && r.members.length > 0 ? { ...r, members: [] } : r;
+        }
+        if (!Array.isArray(r.members) || r.members.length === 0) return r;
+        const callIds = new Set(
+          (r.activeCall?.participants || []).map((p) => String(p.userId))
+        );
+        return {
+          ...r,
+          members: r.members.map((m) => {
+            if (!m?.discordId || typeof discordBridge.getFriendPresence !== 'function') return m;
+            const fp = discordBridge.getFriendPresence(String(m.discordId));
+            if (fp) {
+              return {
+                ...m,
+                presence: fp.presence || m.presence,
+                platform: fp.platform || m.platform,
+                platforms: Array.isArray(fp.platforms) ? fp.platforms : m.platforms || [],
+                statusMsg: fp.statusMsg !== undefined ? fp.statusMsg : m.statusMsg,
+                activityName: fp.activity?.name || '',
+                activityType: fp.activity?.type ?? 0,
+                activityDetails: fp.activity
+                  ? [fp.activity.details, fp.activity.state].filter(Boolean).join(' — ')
+                  : '',
+              };
+            }
+            if (dcConnected && !callIds.has(String(m.discordId)) && m.userId !== '@andrex:local.protutech') {
+              return { ...m, presence: 'offline', platform: undefined, platforms: [], activityName: '' };
+            }
+            return m;
+          }),
+        };
+      });
 
       const payloadJson = JSON.stringify({
         mode: activeMode,
