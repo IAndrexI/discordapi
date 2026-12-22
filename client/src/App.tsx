@@ -1027,9 +1027,11 @@ export const App: React.FC = () => {
         // Ignore transient network errors
       }
     };
+    const initTimer = window.setTimeout(() => void ensureDiscordAlive(), 1500);
     const iv = window.setInterval(() => void ensureDiscordAlive(), 45_000);
     window.addEventListener('online', ensureDiscordAlive);
     return () => {
+      window.clearTimeout(initTimer);
       window.clearInterval(iv);
       window.removeEventListener('online', ensureDiscordAlive);
     };

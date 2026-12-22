@@ -136,19 +136,6 @@ function extractGuildTag(userObj) {
     gid && pg.badge
       ? `https://cdn.discordapp.com/clan-badges/${gid}/${pg.badge}.png?size=32`
       : undefined;
-  if (sessionTokenFile) {
-    setTimeout(() => {
-      try {
-        if (!token && fs.existsSync(sessionTokenFile)) {
-          const savedTok = fs.readFileSync(sessionTokenFile, 'utf8').trim();
-          if (savedTok) void connect(savedTok);
-        }
-      } catch {
-        // Ignore
-      }
-    }, 400);
-  }
-
   return {
     tag: String(pg.tag).slice(0, 8),
     guildId: gid,
@@ -483,19 +470,6 @@ function normalizeDiscordMessage(raw, roomId, lookupCtx = null) {
     };
   }
 
-  if (sessionTokenFile) {
-    setTimeout(() => {
-      try {
-        if (!token && fs.existsSync(sessionTokenFile)) {
-          const savedTok = fs.readFileSync(sessionTokenFile, 'utf8').trim();
-          if (savedTok) void connect(savedTok);
-        }
-      } catch {
-        // Ignore
-      }
-    }, 400);
-  }
-
   return {
     id: `dc_${raw.id}`,
     discordMessageId: String(raw.id),
@@ -625,20 +599,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       }
     }
     if (!bestColorRole && !bestHoistRole) return null;
-    if (sessionTokenFile) {
-    setTimeout(() => {
-      try {
-        if (!token && fs.existsSync(sessionTokenFile)) {
-          const savedTok = fs.readFileSync(sessionTokenFile, 'utf8').trim();
-          if (savedTok) void connect(savedTok);
-        }
-      } catch {
-        // Ignore
-      }
-    }, 400);
-  }
-
-  return {
+    return {
       color: bestColorRole?.color || undefined,
       name: bestHoistRole?.name || bestColorRole?.name || undefined,
       position: bestHoistRole?.position ?? bestColorRole?.position ?? 0,
@@ -826,20 +787,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       store.save();
       broadcastEvent('rooms_updated', { source: 'sync_all_emojis', guildCount, emojiCount });
     }
-    if (sessionTokenFile) {
-    setTimeout(() => {
-      try {
-        if (!token && fs.existsSync(sessionTokenFile)) {
-          const savedTok = fs.readFileSync(sessionTokenFile, 'utf8').trim();
-          if (savedTok) void connect(savedTok);
-        }
-      } catch {
-        // Ignore
-      }
-    }, 400);
-  }
-
-  return { ok: true, guildCount, emojiCount };
+    return { ok: true, guildCount, emojiCount };
   }
 
   function rememberDiscordUser(u) {
@@ -861,20 +809,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
     const id = String(discordUserId || '');
     if (!id) return null;
     if (currentUser && String(currentUser.id) === id) {
-      if (sessionTokenFile) {
-    setTimeout(() => {
-      try {
-        if (!token && fs.existsSync(sessionTokenFile)) {
-          const savedTok = fs.readFileSync(sessionTokenFile, 'utf8').trim();
-          if (savedTok) void connect(savedTok);
-        }
-      } catch {
-        // Ignore
-      }
-    }, 400);
-  }
-
-  return {
+      return {
         username: currentUser.username,
         globalName: currentUser.globalName || currentUser.username,
         avatarUrl: currentUser.avatar || undefined,
@@ -900,20 +835,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
 
   function createLookupCtx(guildId) {
     const gid = guildId ? String(guildId) : '';
-    if (sessionTokenFile) {
-    setTimeout(() => {
-      try {
-        if (!token && fs.existsSync(sessionTokenFile)) {
-          const savedTok = fs.readFileSync(sessionTokenFile, 'utf8').trim();
-          if (savedTok) void connect(savedTok);
-        }
-      } catch {
-        // Ignore
-      }
-    }, 400);
-  }
-
-  return {
+    return {
       guildId: gid || undefined,
       resolveUserName: (id) => {
         if (gid) {
@@ -1148,20 +1070,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
         signal: AbortSignal.timeout(8000),
       });
       if (res.status === 204) {
-        if (sessionTokenFile) {
-    setTimeout(() => {
-      try {
-        if (!token && fs.existsSync(sessionTokenFile)) {
-          const savedTok = fs.readFileSync(sessionTokenFile, 'utf8').trim();
-          if (savedTok) void connect(savedTok);
-        }
-      } catch {
-        // Ignore
-      }
-    }, 400);
-  }
-
-  return { ok: true, status: 204, data: null };
+        return { ok: true, status: 204, data: null };
       }
       const data = await res.json().catch(() => null);
       if (res.status === 429 && attempt < 2) {
@@ -1170,35 +1079,9 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
         await new Promise((r) => setTimeout(r, waitMs));
         return api(endpoint, options, attempt + 1);
       }
-      if (sessionTokenFile) {
-    setTimeout(() => {
-      try {
-        if (!token && fs.existsSync(sessionTokenFile)) {
-          const savedTok = fs.readFileSync(sessionTokenFile, 'utf8').trim();
-          if (savedTok) void connect(savedTok);
-        }
-      } catch {
-        // Ignore
-      }
-    }, 400);
-  }
-
-  return { ok: res.ok, status: res.status, data };
+      return { ok: res.ok, status: res.status, data };
     } catch (err) {
-      if (sessionTokenFile) {
-    setTimeout(() => {
-      try {
-        if (!token && fs.existsSync(sessionTokenFile)) {
-          const savedTok = fs.readFileSync(sessionTokenFile, 'utf8').trim();
-          if (savedTok) void connect(savedTok);
-        }
-      } catch {
-        // Ignore
-      }
-    }, 400);
-  }
-
-  return { ok: false, status: 0, data: { message: err?.message || 'Network error' } };
+      return { ok: false, status: 0, data: { message: err?.message || 'Network error' } };
     }
   }
 
@@ -1273,20 +1156,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
     } else {
       delete room.activeCall;
     }
-    if (sessionTokenFile) {
-    setTimeout(() => {
-      try {
-        if (!token && fs.existsSync(sessionTokenFile)) {
-          const savedTok = fs.readFileSync(sessionTokenFile, 'utf8').trim();
-          if (savedTok) void connect(savedTok);
-        }
-      } catch {
-        // Ignore
-      }
-    }, 400);
-  }
-
-  return { roomId: room.id, channelId: String(channelId), activeCall: room.activeCall || null };
+    return { roomId: room.id, channelId: String(channelId), activeCall: room.activeCall || null };
   }
 
   function applyVoiceStateEntry(vs, usersMap) {
@@ -1529,20 +1399,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
         : undefined;
     const mappedMembers = recipients.map((u) => {
       const cachedP = friendPresenceMap.get(String(u.id));
-      if (sessionTokenFile) {
-    setTimeout(() => {
-      try {
-        if (!token && fs.existsSync(sessionTokenFile)) {
-          const savedTok = fs.readFileSync(sessionTokenFile, 'utf8').trim();
-          if (savedTok) void connect(savedTok);
-        }
-      } catch {
-        // Ignore
-      }
-    }, 400);
-  }
-
-  return {
+      return {
         userId: `@dc_${u.id}:discord.bridge`,
         displayName: String(u.global_name || u.username || 'Discord User'),
         avatarUrl: u.avatar ? `https://cdn.discordapp.com/avatars/${u.id}/${u.avatar}.png` : undefined,
@@ -2561,37 +2418,11 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
     const clean = String(nextToken || '').trim();
     if (!clean) {
       disconnect();
-      if (sessionTokenFile) {
-    setTimeout(() => {
-      try {
-        if (!token && fs.existsSync(sessionTokenFile)) {
-          const savedTok = fs.readFileSync(sessionTokenFile, 'utf8').trim();
-          if (savedTok) void connect(savedTok);
-        }
-      } catch {
-        // Ignore
-      }
-    }, 400);
-  }
-
-  return { ok: false, error: 'Token is required.' };
+      return { ok: false, error: 'Token is required.' };
     }
     const meRes = await api('/users/@me', { token: clean });
     if (!meRes.ok || !meRes.data) {
-      if (sessionTokenFile) {
-    setTimeout(() => {
-      try {
-        if (!token && fs.existsSync(sessionTokenFile)) {
-          const savedTok = fs.readFileSync(sessionTokenFile, 'utf8').trim();
-          if (savedTok) void connect(savedTok);
-        }
-      } catch {
-        // Ignore
-      }
-    }, 400);
-  }
-
-  return {
+      return {
         ok: false,
         error: meRes.data?.message || `Discord rejected token (HTTP ${meRes.status})`,
       };
@@ -2614,37 +2445,11 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
         : null,
     };
     connectGateway(clean);
-    if (sessionTokenFile) {
-    setTimeout(() => {
-      try {
-        if (!token && fs.existsSync(sessionTokenFile)) {
-          const savedTok = fs.readFileSync(sessionTokenFile, 'utf8').trim();
-          if (savedTok) void connect(savedTok);
-        }
-      } catch {
-        // Ignore
-      }
-    }, 400);
-  }
-
-  return { ok: true, user: currentUser };
+    return { ok: true, user: currentUser };
   }
 
   function getStatus() {
-    if (sessionTokenFile) {
-    setTimeout(() => {
-      try {
-        if (!token && fs.existsSync(sessionTokenFile)) {
-          const savedTok = fs.readFileSync(sessionTokenFile, 'utf8').trim();
-          if (savedTok) void connect(savedTok);
-        }
-      } catch {
-        // Ignore
-      }
-    }, 400);
-  }
-
-  return {
+    return {
       connected: Boolean(token),
       gatewayStatus,
       lastError,
@@ -2712,20 +2517,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       protoRes = { ok: false, status: 0 };
     }
     if (protoRes.ok) {
-      if (sessionTokenFile) {
-    setTimeout(() => {
-      try {
-        if (!token && fs.existsSync(sessionTokenFile)) {
-          const savedTok = fs.readFileSync(sessionTokenFile, 'utf8').trim();
-          if (savedTok) void connect(savedTok);
-        }
-      } catch {
-        // Ignore
-      }
-    }, 400);
-  }
-
-  return { ok: true, protoOk: true, protoStatus: protoRes.status, presence: { ...currentPresence } };
+      return { ok: true, protoOk: true, protoStatus: protoRes.status, presence: { ...currentPresence } };
     }
     const settingsPayload = {
       status: discordStatus,
@@ -2745,20 +2537,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       method: 'PATCH',
       body: settingsPayload,
     });
-    if (sessionTokenFile) {
-    setTimeout(() => {
-      try {
-        if (!token && fs.existsSync(sessionTokenFile)) {
-          const savedTok = fs.readFileSync(sessionTokenFile, 'utf8').trim();
-          if (savedTok) void connect(savedTok);
-        }
-      } catch {
-        // Ignore
-      }
-    }, 400);
-  }
-
-  return {
+    return {
       ok: res.ok || (ws && ws.readyState === 1),
       protoOk: false,
       protoStatus: protoRes.status,
@@ -2785,20 +2564,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
 
   async function sendComponentInteraction({ channelId, guildId, messageId, customId, componentType = 2 }) {
     if (!token || !channelId || !messageId || !customId) {
-      if (sessionTokenFile) {
-    setTimeout(() => {
-      try {
-        if (!token && fs.existsSync(sessionTokenFile)) {
-          const savedTok = fs.readFileSync(sessionTokenFile, 'utf8').trim();
-          if (savedTok) void connect(savedTok);
-        }
-      } catch {
-        // Ignore
-      }
-    }, 400);
-  }
-
-  return { ok: false, error: 'Missing interaction parameters or Discord token' };
+      return { ok: false, error: 'Missing interaction parameters or Discord token' };
     }
     const room = findRoomByDiscordChannelId(channelId);
     const gid = guildId || room?.discordGuildId || null;
@@ -2818,20 +2584,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
         },
       },
     });
-    if (sessionTokenFile) {
-    setTimeout(() => {
-      try {
-        if (!token && fs.existsSync(sessionTokenFile)) {
-          const savedTok = fs.readFileSync(sessionTokenFile, 'utf8').trim();
-          if (savedTok) void connect(savedTok);
-        }
-      } catch {
-        // Ignore
-      }
-    }, 400);
-  }
-
-  return { ok: res.ok, status: res.status, data: res.data };
+    return { ok: res.ok, status: res.status, data: res.data };
   }
 
   const streamPreviewHintTimestamps = new Map();
