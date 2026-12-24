@@ -10,5 +10,9 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
+        if (BuildConfig.IS_ADMIN_EDITION && this.bridge != null && this.bridge.getWebView() != null) {
+            String ua = this.bridge.getWebView().getSettings().getUserAgentString();
+            this.bridge.getWebView().getSettings().setUserAgentString(ua + " ProtutechAdminEdition/1");
+        }
     }
 }

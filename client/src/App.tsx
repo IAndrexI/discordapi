@@ -192,6 +192,29 @@ const DEFAULT_GUEST_MESSAGES: MatrixMessage[] = [
   },
 ];
 
+function isAdminEditionEnabled(): boolean {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.userAgent.includes('ProtutechAdminEdition')) {
+      return true;
+    }
+    if (import.meta.env.VITE_APP_EDITION === 'admin') {
+      return true;
+    }
+    if (
+      typeof window !== 'undefined' &&
+      Boolean((window as unknown as { electronAPI?: { isElectron?: boolean } }).electronAPI?.isElectron)
+    ) {
+      return true;
+    }
+    if (typeof localStorage !== 'undefined' && localStorage.getItem('protutech_admin_unlocked') === '1') {
+      return true;
+    }
+  } catch {
+    // Ignore storage/env access errors
+  }
+  return false;
+}
+
 function isProprietaryGuild(guild: DiscordGuild): boolean {
   if (guild.serverKind === 'proprietary' || guild.isProprietary) return true;
   if (guild.serverKind === 'discord' || guild.isAlwaysSynced) return false;
@@ -2164,7 +2187,7 @@ export const App: React.FC = () => {
               avatarUrl={userProfile.avatarUrl.trim() || undefined}
               onOpenSettings={() => openSettingsTab('themes')}
               onOpenVoiceSettings={() => openSettingsTab('voice')}
-              onOpenAdminPanel={() => setIsAdminModalOpen(true)}
+              onOpenAdminPanel={isAdminEditionEnabled() ? () => setIsAdminModalOpen(true) : undefined}
               onOpenProfile={() => openSettingsTab('profile')}
               onViewOwnProfile={() =>
                 setSelectedProfileUser({

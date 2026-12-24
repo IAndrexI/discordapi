@@ -1,6 +1,6 @@
 {
-  "version": "1.0.75",
-  "updatedAt": "2026-12-22T08:57:25.067Z",
+  "version": "1.0.76",
+  "updatedAt": "2026-12-24T17:42:10.684Z",
   "downloads": {
     "setupExe": "/downloads/ProtutechChat-Setup.exe",
     "portableExe": "/downloads/ProtutechChat-Portable.exe",
@@ -9,6 +9,7 @@
     "linuxDeb": "/downloads/ProtutechChat.deb",
     "androidPlayStoreAab": "/downloads/ProtutechChat-PlayStore.aab",
     "androidApk": "/downloads/ProtutechChat-Android.apk",
+    "androidAdminApk": "/downloads/ProtutechChat-Admin.apk",
     "wearOsPlayStoreAab": "/downloads/ProtutechChat-WearOS-PlayStore.aab",
     "wearOsApk": "/downloads/ProtutechChat-WearOS.apk"
   },

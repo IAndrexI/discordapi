@@ -89,4 +89,17 @@ if (fs.existsSync(path.dirname(downloadsVersionPath))) {
   console.log(`✅ Updated ${downloadsVersionPath}`);
 }
 
+// 5. Update Android Gradle versionCode / versionName
+const androidGradlePath = path.resolve(__dirname, '..', 'android', 'app', 'build.gradle');
+if (fs.existsSync(androidGradlePath)) {
+  const verParts = nextVersion.split('.').map(n => parseInt(n, 10) || 0);
+  while (verParts.length < 3) verParts.push(0);
+  const versionCode = verParts[0] * 10000 + verParts[1] * 100 + verParts[2];
+  let gradleContent = fs.readFileSync(androidGradlePath, 'utf8');
+  gradleContent = gradleContent.replace(/versionCode\s+\d+/, `versionCode ${versionCode}`);
+  gradleContent = gradleContent.replace(/versionName\s+"[^"]+"/, `versionName "${nextVersion}"`);
+  fs.writeFileSync(androidGradlePath, gradleContent, 'utf8');
+  console.log(`✅ Updated ${androidGradlePath} (versionCode ${versionCode}, versionName "${nextVersion}")`);
+}
+
 console.log(`🎉 Version successfully updated to ${nextVersion}!`);
