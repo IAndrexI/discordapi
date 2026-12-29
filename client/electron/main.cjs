@@ -332,6 +332,19 @@ function createWindow(startMinimized = false) {
     },
   });
 
+  mainWindow.webContents.on('will-attach-webview', (_event, webPreferences, params) => {
+    try {
+      const equicordAsar = path.join(app.getPath('appData'), 'Equicord', 'equicord.asar');
+      if (params?.partition === 'persist:discord-login' && fs.existsSync(equicordAsar)) {
+        webPreferences.preload = path.join(__dirname, 'equicordWebviewPreload.cjs');
+        webPreferences.contextIsolation = true;
+        webPreferences.sandbox = false;
+      }
+    } catch {
+      // Ignore webview preload attach errors
+    }
+  });
+
   const otaIndex = getValidOtaIndexPath();
   const distIndex = path.join(__dirname, '../dist/index.html');
   if (process.env.VITE_DEV_SERVER_URL) {
@@ -1391,7 +1404,186 @@ ipcMain.on('clear-cache-and-reload', () => {
   }
 });
 
+let equicordBridgeInitialized = false;
+function initPreinstalledEquicordBridge() {
+  if (equicordBridgeInitialized) return;
+  equicordBridgeInitialized = true;
+
+  const equicordDir = path.join(app.getPath('appData'), 'Equicord');
+  const equicordAsar = path.join(equicordDir, 'equicord.asar');
+  const settingsDir = path.join(equicordDir, 'settings');
+  const settingsFile = path.join(settingsDir, 'settings.json');
+  const quickCssFile = path.join(settingsDir, 'quickCss.css');
+  const themesDir = path.join(equicordDir, 'themes');
+  const asarCache = new Map();
+
+  function readFileFromEquicordAsar(fileName) {
+    if (asarCache.has(fileName)) return asarCache.get(fileName);
+    if (!fs.existsSync(equicordAsar)) return '';
+    try {
+      const direct = fs.readFileSync(path.join(equicordAsar, fileName), 'utf8');
+      asarCache.set(fileName, direct);
+      return direct;
+    } catch {
+      // Fallback: parse ASAR binary header directly
+      try {
+        const fd = fs.openSync(equicordAsar, 'r');
+        const hdr = Buffer.alloc(16);
+        fs.readSync(fd, hdr, 0, 16, 0);
+        const jsonLen = hdr.readUInt32LE(12);
+        const jbuf = Buffer.alloc(jsonLen);
+        fs.readSync(fd, jbuf, 0, jsonLen, 16);
+        const tree = JSON.parse(jbuf.toString('utf8'));
+        const info = tree?.files?.[fileName];
+        if (!info) {
+          fs.closeSync(fd);
+          return '';
+        }
+        const base = 16 + ((jsonLen + 3) & ~3);
+        const buf = Buffer.alloc(info.size);
+        fs.readSync(fd, buf, 0, info.size, base + Number(info.offset));
+        fs.closeSync(fd);
+        const text = buf.toString('utf8');
+        asarCache.set(fileName, text);
+        return text;
+      } catch {
+        return '';
+      }
+    }
+  }
+
+  function readSettingsObj() {
+    try {
+      if (fs.existsSync(settingsFile)) {
+        return JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
+      }
+    } catch {
+      // Ignore parse error
+    }
+    return {};
+  }
+
+  function listThemes() {
+    try {
+      if (!fs.existsSync(themesDir)) return [];
+      return fs
+        .readdirSync(themesDir)
+        .filter((f) => f.toLowerCase().endsWith('.css'))
+        .map((fileName) => ({
+          fileName,
+          name: fileName.replace(/\.theme\.css$/i, '').replace(/\.css$/i, ''),
+        }));
+    } catch {
+      return [];
+    }
+  }
+
+  ipcMain.on('VencordGetPluginIpcMethodMap', (e) => {
+    e.returnValue = {};
+  });
+  ipcMain.on('VencordGetSettings', (e) => {
+    e.returnValue = readSettingsObj();
+  });
+  ipcMain.on('VencordGetSettingsDir', (e) => {
+    e.returnValue = settingsDir;
+  });
+  ipcMain.on('VencordSupportsWindowsMaterial', (e) => {
+    e.returnValue = false;
+  });
+  ipcMain.on('VencordGetMonacoTheme', (e) => {
+    e.returnValue = 'vs-dark';
+  });
+  ipcMain.on('VencordPreloadGetRendererJs', (e) => {
+    e.returnValue = readFileFromEquicordAsar('renderer.js');
+  });
+
+  ipcMain.handle('VencordSetSettings', (_e, nextSettings) => {
+    try {
+      fs.mkdirSync(settingsDir, { recursive: true });
+      fs.writeFileSync(settingsFile, JSON.stringify(nextSettings ?? {}, null, 2), 'utf8');
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  ipcMain.handle('VencordOpenSettingsFolder', () => {
+    if (fs.existsSync(settingsDir)) void shell.openPath(settingsDir);
+  });
+  ipcMain.handle('VencordGetThemesList', () => listThemes());
+  ipcMain.handle('VencordGetThemeData', (_e, fileName) => {
+    try {
+      const safeName = path.basename(String(fileName || ''));
+      const fullPath = path.join(themesDir, safeName);
+      if (fs.existsSync(fullPath)) return fs.readFileSync(fullPath, 'utf8');
+    } catch {
+      // Ignore
+    }
+    return '';
+  });
+  ipcMain.handle('VencordGetThemeSystemValues', () => ({}));
+  ipcMain.handle('VencordOpenThemesFolder', () => {
+    if (fs.existsSync(themesDir)) void shell.openPath(themesDir);
+  });
+  ipcMain.handle('VencordGetQuickCss', () => {
+    try {
+      if (fs.existsSync(quickCssFile)) return fs.readFileSync(quickCssFile, 'utf8');
+    } catch {
+      // Ignore
+    }
+    return '';
+  });
+  ipcMain.handle('VencordSetQuickCss', (_e, css) => {
+    try {
+      fs.mkdirSync(settingsDir, { recursive: true });
+      fs.writeFileSync(quickCssFile, String(css || ''), 'utf8');
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  ipcMain.handle('VencordOpenQuickCss', () => {
+    if (fs.existsSync(quickCssFile)) void shell.openPath(quickCssFile);
+  });
+  ipcMain.handle('VencordOpenMonacoEditor', () => {});
+  ipcMain.handle('VencordGetRendererCss', () => readFileFromEquicordAsar('renderer.css'));
+  ipcMain.handle('VencordOpenExternal', (_e, url) => {
+    if (url && /^https?:\/\//i.test(String(url))) void shell.openExternal(String(url));
+  });
+  ipcMain.handle('VencordInitFileWatchers', () => true);
+  ipcMain.handle('VencordCspIsDomainAllowed', () => true);
+  ipcMain.handle('VencordCspRemoveOverride', () => true);
+  ipcMain.handle('VencordCspRequestAddOverride', () => true);
+  ipcMain.handle('VencordGetRepo', () => 'https://github.com/Equicord/Equicord');
+  ipcMain.handle('VencordListUpdates', () => []);
+  ipcMain.handle('VencordFetchUpdate', () => false);
+  ipcMain.handle('VencordApplyUpdate', () => false);
+
+  ipcMain.handle('get-equicord-status', () => ({
+    installed: fs.existsSync(equicordAsar),
+    asarPath: equicordAsar,
+    settingsDir,
+    themesCount: listThemes().length,
+  }));
+
+  try {
+    const dcSession = session.fromPartition('persist:discord-login');
+    dcSession.webRequest.onHeadersReceived(
+      { urls: ['https://discord.com/*', 'https://*.discord.com/*'] },
+      (details, callback) => {
+        const headers = { ...(details.responseHeaders || {}) };
+        delete headers['content-security-policy'];
+        delete headers['Content-Security-Policy'];
+        delete headers['content-security-policy-report-only'];
+        callback({ responseHeaders: headers });
+      }
+    );
+  } catch {
+    // Ignore CSP strip setup errors
+  }
+}
+
 app.whenReady().then(() => {
+  initPreinstalledEquicordBridge();
   activeServerDataDir = app.isPackaged
     ? path.join(app.getPath('userData'), 'server-data')
     : path.join(__dirname, '../server-data');

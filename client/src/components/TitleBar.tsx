@@ -72,6 +72,7 @@ export interface ElectronAPI {
   openSharedBrowser?: (url: string) => Promise<{ ok: boolean; error?: string }>;
   getDesktopPrefs?: () => Promise<{ openAtLogin: boolean; startMinimized: boolean; closeBehavior: 'minimize' | 'exit' }>;
   setDesktopPrefs?: (updates: Partial<{ openAtLogin: boolean; startMinimized: boolean; closeBehavior: 'minimize' | 'exit' }>) => Promise<{ openAtLogin: boolean; startMinimized: boolean; closeBehavior: 'minimize' | 'exit' }>;
+  getEquicordStatus?: () => Promise<{ installed: boolean; asarPath: string; settingsDir: string; themesCount: number }>;
 }
 
 declare global {

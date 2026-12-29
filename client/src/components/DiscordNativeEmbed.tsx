@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Settings, RefreshCw, Puzzle, ExternalLink, Paintbrush, Sparkles } from 'lucide-react';
-import { vencord } from '../services/vencord';
 
 export interface DiscordNativeEmbedProps {
   onOpenSettings?: () => void;
@@ -25,7 +24,19 @@ export const DiscordNativeEmbed: React.FC<DiscordNativeEmbedProps> = ({
   const webviewRef = useRef<HTMLElement | null>(null);
   const [injectTheme, setInjectTheme] = useState(true);
   const [reloadKey, setReloadKey] = useState(0);
-  const enabledPlugins = vencord.getPlugins().filter(p => p.enabled);
+  const [equicordStatus, setEquicordStatus] = useState<{
+    installed: boolean;
+    asarPath: string;
+    settingsDir: string;
+    themesCount: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!isElectron) return;
+    void window.electronAPI?.getEquicordStatus?.().then(st => {
+      if (st) setEquicordStatus(st);
+    });
+  }, [isElectron]);
 
   useEffect(() => {
     const el = webviewRef.current as (HTMLElement & {
@@ -122,9 +133,21 @@ export const DiscordNativeEmbed: React.FC<DiscordNativeEmbedProps> = ({
           <div className="hidden sm:flex items-center gap-1.5 text-xs font-bold text-[var(--text-header)] truncate">
             <Sparkles className="w-3.5 h-3.5 text-[var(--discord-blurple)]" />
             <span>Direct Discord Mode</span>
-            <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 font-semibold">
-              Equicord Installed ({enabledPlugins.length} active)
-            </span>
+            {equicordStatus?.installed ? (
+              <span
+                className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 font-semibold"
+                title={`Loaded from ${equicordStatus.asarPath} (${equicordStatus.themesCount} themes)`}
+              >
+                Preinstalled Equicord Active
+              </span>
+            ) : (
+              <span
+                className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-semibold"
+                title="Install Equicord to %APPDATA%\Equicord\equicord.asar"
+              >
+                Equicord Not Found
+              </span>
+            )}
           </div>
         </div>
 

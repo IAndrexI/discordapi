@@ -67,4 +67,5 @@ contextBridge.exposeInMainWorld('electronAPI', {
   chooseClipsFolder: () => ipcRenderer.invoke('choose-clips-folder'),
   saveClipLocal: (payload) => ipcRenderer.invoke('save-clip-local', payload),
   listLocalClips: (payload) => ipcRenderer.invoke('list-local-clips', payload),
+  getEquicordStatus: () => ipcRenderer.invoke('get-equicord-status'),
 });
