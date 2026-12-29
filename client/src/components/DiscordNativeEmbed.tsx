@@ -6,6 +6,7 @@ export interface DiscordNativeEmbedProps {
   onOpenSettings?: () => void;
   onOpenEquicord?: () => void;
   onOpenConnectModal?: () => void;
+  onSwitchToProtutech?: () => void;
 }
 
 const PROTUTECH_DISCORD_THEME_CSS = `
@@ -18,6 +19,7 @@ export const DiscordNativeEmbed: React.FC<DiscordNativeEmbedProps> = ({
   onOpenSettings,
   onOpenEquicord,
   onOpenConnectModal,
+  onSwitchToProtutech,
 }) => {
   const isElectron = typeof window !== 'undefined' && Boolean(window.electronAPI?.isElectron);
   const webviewRef = useRef<HTMLElement | null>(null);
@@ -28,35 +30,84 @@ export const DiscordNativeEmbed: React.FC<DiscordNativeEmbedProps> = ({
   useEffect(() => {
     const el = webviewRef.current as (HTMLElement & {
       insertCSS?: (css: string) => Promise<string>;
-      executeJavaScript?: (code: string) => Promise<unknown>;
-      addEventListener: (event: string, fn: () => void) => void;
-      removeEventListener: (event: string, fn: () => void) => void;
+      reload?: () => void;
+      addEventListener: (event: string, fn: (ev?: { errorCode?: number }) => void) => void;
+      removeEventListener: (event: string, fn: (ev?: { errorCode?: number }) => void) => void;
     }) | null;
     if (!el || !isElectron) return;
 
+    let retryTimer: number | null = null;
+    let loadFailed = false;
+
     const handleDomReady = () => {
+      loadFailed = false;
       if (injectTheme && typeof el.insertCSS === 'function') {
         void el.insertCSS(PROTUTECH_DISCORD_THEME_CSS).catch(() => {});
       }
-      if (typeof el.executeJavaScript === 'function') {
-        const pluginNames = JSON.stringify(enabledPlugins.map(p => p.name));
-        void el
-          .executeJavaScript(
-            `window.__EQUICORD_INSTALLED__ = true; window.Equicord = window.Equicord || { version: '2.0-protutech', activePlugins: ${pluginNames} }; window.Vencord = window.Vencord || window.Equicord;`
-          )
-          .catch(() => {});
+    };
+
+    const scheduleReload = () => {
+      if (retryTimer !== null) return;
+      retryTimer = window.setTimeout(() => {
+        retryTimer = null;
+        try {
+          el.reload?.();
+        } catch {
+          setReloadKey(k => k + 1);
+        }
+      }, 2000);
+    };
+
+    const handleFailLoad = (ev?: { errorCode?: number }) => {
+      if (ev?.errorCode === -3) return; // Ignore ERR_ABORTED
+      loadFailed = true;
+      scheduleReload();
+    };
+
+    const handleProcessGone = () => {
+      loadFailed = true;
+      scheduleReload();
+    };
+
+    const handleOnline = () => {
+      if (loadFailed) {
+        loadFailed = false;
+        try {
+          el.reload?.();
+        } catch {
+          setReloadKey(k => k + 1);
+        }
       }
     };
 
     el.addEventListener('dom-ready', handleDomReady);
-    return () => el.removeEventListener('dom-ready', handleDomReady);
-  }, [isElectron, injectTheme, reloadKey, enabledPlugins.length]);
+    el.addEventListener('did-fail-load', handleFailLoad);
+    el.addEventListener('render-process-gone', handleProcessGone);
+    window.addEventListener('online', handleOnline);
+    return () => {
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      el.removeEventListener('dom-ready', handleDomReady);
+      el.removeEventListener('did-fail-load', handleFailLoad);
+      el.removeEventListener('render-process-gone', handleProcessGone);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [isElectron, injectTheme, reloadKey]);
 
   return (
     <div className="flex-1 h-full flex flex-col bg-[#16181f] min-w-0 overflow-hidden">
       {/* Top Control Bar */}
       <div className="h-11 px-3 border-b border-[var(--border-subtle)] bg-[var(--bg-channels)] flex items-center justify-between gap-2 flex-shrink-0 select-none">
         <div className="flex items-center gap-2 min-w-0">
+          {onSwitchToProtutech && (
+            <button
+              type="button"
+              onClick={onSwitchToProtutech}
+              className="px-2.5 py-1 rounded-md bg-[var(--bg-userpanel)] hover:bg-[var(--bg-item-hover)] border border-[var(--border-subtle)] text-[var(--text-header)] text-xs font-semibold cursor-pointer transition-colors"
+              title="Switch back to Protutech Native"
+            >
+              Protutech
+            </button>
+          )}
           {onOpenSettings && (
             <button
               type="button"

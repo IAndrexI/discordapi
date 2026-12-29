@@ -1325,13 +1325,36 @@ export const App: React.FC = () => {
   const [isDiscordConnectOpen, setIsDiscordConnectOpen] = useState(false);
   const [discordClientMode, setDiscordClientMode] = useState<'bridged' | 'direct_equicord'>(() => {
     try {
-      return localStorage.getItem('protutech_discord_client_mode') === 'direct_equicord'
-        ? 'direct_equicord'
-        : 'bridged';
+      const saved = localStorage.getItem('protutech_discord_client_mode');
+      if (saved === 'direct_equicord') return 'direct_equicord';
+      if (saved === 'bridged') return 'bridged';
+      if (typeof window !== 'undefined' && window.electronAPI?.isElectron) {
+        return 'direct_equicord';
+      }
+      return 'bridged';
     } catch {
       return 'bridged';
     }
   });
+  useEffect(() => {
+    if (!isAuthenticated || isGuestMode) return;
+    let lastRefresh = 0;
+    const refreshIfStale = () => {
+      const now = Date.now();
+      if (now - lastRefresh < 5000) return;
+      lastRefresh = now;
+      void loadData();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') refreshIfStale();
+    };
+    window.addEventListener('online', refreshIfStale);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('online', refreshIfStale);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [isAuthenticated, isGuestMode, loadData]);
   const [isDiscordBridgeConnected, setIsDiscordBridgeConnected] = useState(false);
   useEffect(() => {
     void matrix.getDiscordStatus().then(st => {
@@ -2002,6 +2025,8 @@ export const App: React.FC = () => {
       <TitleBar
         engineMode={engineMode}
         onToggleEngineMode={handleToggleEngineMode}
+        discordClientMode={discordClientMode}
+        onChangeDiscordClientMode={handleChangeDiscordClientMode}
         onOpenDiscordHub={() => openDiscordHub('quests')}
         onOpenEquicord={() => setIsEquicordOpen(true)}
         onOpenScripts={() => setIsScriptsOpen(true)}
@@ -2069,6 +2094,7 @@ export const App: React.FC = () => {
               onOpenSettings={() => openSettingsTab('account')}
               onOpenEquicord={() => setIsEquicordOpen(true)}
               onOpenConnectModal={() => setIsDiscordConnectOpen(true)}
+              onSwitchToProtutech={() => handleChangeDiscordClientMode('bridged')}
             />
           </Suspense>
         </div>

@@ -98,6 +98,8 @@ export interface TitleBarProps {
   onZoomReset?: () => void;
   onOpenSoundboard?: () => void;
   onOpenMinecraftConsole?: () => void;
+  discordClientMode?: 'bridged' | 'direct_equicord';
+  onChangeDiscordClientMode?: (mode: 'bridged' | 'direct_equicord') => void;
   onOpenLargeFileShare?: () => void;
   onOpenCameraPreview?: () => void;
   onOpenClips?: () => void;
@@ -138,6 +140,8 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   onOpenBotBuilder,
   onOpenActivityTracker,
   onOpenServerEvents,
+  discordClientMode = 'bridged',
+  onChangeDiscordClientMode,
 }) => {
   const isDesktop = desktopBridge.isDesktopApp();
   const runtimeKind = desktopBridge.getRuntimeKind();
@@ -316,6 +320,36 @@ export const TitleBar: React.FC<TitleBarProps> = ({
               <span className={`w-1.5 h-1.5 rounded-full ${modePill.dotClass}`} />
               <span>{modePill.label}</span>
             </span>
+          )}
+
+          {onChangeDiscordClientMode && (
+            <div className="flex items-center rounded bg-white/[0.06] p-0.5 flex-shrink-0">
+              <button
+                type="button"
+                onClick={() => onChangeDiscordClientMode('bridged')}
+                className={`h-[16px] px-1.5 rounded text-[10px] font-semibold transition-colors cursor-pointer ${
+                  discordClientMode !== 'direct_equicord'
+                    ? 'bg-[var(--discord-blurple)] text-white'
+                    : 'text-[var(--text-muted)] hover:text-white'
+                }`}
+                title="Switch to Protutech Native"
+              >
+                Protutech
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeDiscordClientMode('direct_equicord')}
+                className={`h-[16px] px-1.5 rounded text-[10px] font-semibold flex items-center gap-1 transition-colors cursor-pointer ${
+                  discordClientMode === 'direct_equicord'
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-[var(--text-muted)] hover:text-white'
+                }`}
+                title="Switch to Live Direct Discord (always synced)"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-300" />
+                <span>Live Discord</span>
+              </button>
+            </div>
           )}
         </div>
 
