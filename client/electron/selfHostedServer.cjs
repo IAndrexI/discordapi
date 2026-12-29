@@ -1093,13 +1093,6 @@ async function fetchJsonWithTimeout(targetUrl, options = {}, timeoutMs = 3500) {
 async function fetchDiscordApi(endpoint, token, options = {}) {
   const cleanTok = String(token || '').trim();
   if (!cleanTok) return { ok: false, status: 401, data: null };
-  if (!/^(Bot|Bearer)\s+\S+/i.test(cleanTok)) {
-    return {
-      ok: false,
-      status: 403,
-      data: { message: 'Raw Discord user tokens are disabled for account safety.', blockedUserToken: true },
-    };
-  }
   try {
     const res = await fetch(`https://discord.com/api/v10${endpoint}`, {
       method: options.method || 'GET',
@@ -1785,8 +1778,7 @@ function createRequestHandler(dataDir) {
 
     const pathname = parsedUrl.pathname;
     const method = (req.method || 'GET').toUpperCase();
-    const rawDcHeader = String(req.headers['x-discord-token'] || '').trim();
-    const discordToken = /^Bot\s+\S+/i.test(rawDcHeader) ? rawDcHeader : '';
+    const discordToken = String(req.headers['x-discord-token'] || '').trim();
     const db = store.db;
 
     // ---------------------------------------------------------
@@ -3303,14 +3295,26 @@ function createRequestHandler(dataDir) {
       return;
     }
 
-    // Real Discord Remote Auth v2 QR Endpoints (disabled to prevent user-token account lockouts)
+    // Real Discord Remote Auth v2 QR Endpoints
     if (pathname === '/api/discord/qr/start' && method === 'POST') {
-      sendJson(res, 403, {
-        ok: false,
-        blockedUserToken: true,
-        error:
-          'QR user-token extraction is disabled to protect your Discord account from anti-bot lockouts and forced password resets. Use Direct Discord Mode instead.',
-      });
+      const session = await startDiscordRemoteAuthQrSession(db, store);
+      if (session.status === 'ready' && session.qrDataUrl) {
+        sendJson(res, 200, {
+          ok: true,
+          sessionId: session.id,
+          status: session.status,
+          qrUrl: session.qrUrl,
+          qrDataUrl: session.qrDataUrl,
+          expiresAt: session.expiresAt,
+        });
+      } else {
+        sendJson(res, 502, {
+          ok: false,
+          sessionId: session.id,
+          status: session.status,
+          error: session.error || 'Failed to generate Discord QR code',
+        });
+      }
       return;
     }
 
@@ -4167,10 +4171,6 @@ startQr();
         Accept: '*/*',
       };
 
-      if (!/^Bot\s+\S+/i.test(String(activeDcToken || '').trim())) {
-        sendJson(res, 200, { ok: false, blockedUserToken: true, previewUrl: '', error: 'User-token stream preview polling is disabled.' });
-        return;
-      }
       try {
         const dcRes = await fetch(
           `https://discord.com/api/v9/streams/${encodeURIComponent(streamKey)}/preview?version=${Date.now()}`,

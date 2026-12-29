@@ -323,30 +323,36 @@ export const TitleBar: React.FC<TitleBarProps> = ({
           )}
 
           {onChangeDiscordClientMode && (
-            <div className="flex items-center rounded bg-white/[0.06] p-0.5 flex-shrink-0">
+            <div className="flex items-center rounded-md bg-[#0b0f19] border border-white/25 p-0.5 gap-0.5 shadow-sm flex-shrink-0">
               <button
                 type="button"
                 onClick={() => onChangeDiscordClientMode('bridged')}
-                className={`h-[16px] px-1.5 rounded text-[10px] font-semibold transition-colors cursor-pointer ${
+                className={`h-[20px] px-2.5 rounded text-[11px] font-bold tracking-wide flex items-center gap-1.5 transition-all cursor-pointer ${
                   discordClientMode !== 'direct_equicord'
-                    ? 'bg-[var(--discord-blurple)] text-white'
-                    : 'text-[var(--text-muted)] hover:text-white'
+                    ? 'bg-[#5865F2] text-white shadow-[0_0_8px_rgba(88,101,242,0.55)]'
+                    : 'text-slate-300 hover:text-white hover:bg-white/10'
                 }`}
                 title="Switch to Protutech Native"
               >
-                Protutech
+                <span>Protutech</span>
               </button>
               <button
                 type="button"
                 onClick={() => onChangeDiscordClientMode('direct_equicord')}
-                className={`h-[16px] px-1.5 rounded text-[10px] font-semibold flex items-center gap-1 transition-colors cursor-pointer ${
+                className={`h-[20px] px-2.5 rounded text-[11px] font-bold tracking-wide flex items-center gap-1.5 transition-all cursor-pointer ${
                   discordClientMode === 'direct_equicord'
-                    ? 'bg-emerald-600 text-white'
-                    : 'text-[var(--text-muted)] hover:text-white'
+                    ? 'bg-emerald-500 text-white shadow-[0_0_8px_rgba(16,185,129,0.55)]'
+                    : 'text-emerald-300 hover:text-white hover:bg-emerald-500/20'
                 }`}
                 title="Switch to Live Direct Discord (always synced)"
               >
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-300" />
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    discordClientMode === 'direct_equicord'
+                      ? 'bg-emerald-200 animate-pulse'
+                      : 'bg-emerald-400'
+                  }`}
+                />
                 <span>Live Discord</span>
               </button>
             </div>

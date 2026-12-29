@@ -1062,13 +1062,6 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
   async function api(endpoint, options = {}, attempt = 0) {
     const activeToken = options.token || token;
     if (!activeToken) return { ok: false, status: 401, data: null };
-    if (!isOfficialBotToken(activeToken)) {
-      return {
-        ok: false,
-        status: 403,
-        data: { message: USER_TOKEN_BLOCKED_MSG, blockedUserToken: true },
-      };
-    }
     try {
       const res = await fetch(`${DISCORD_API_BASE}${endpoint}`, {
         method: options.method || 'GET',
@@ -2233,7 +2226,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
   }
 
   function connectGateway(nextToken) {
-    if (!nextToken || !isOfficialBotToken(nextToken)) {
+    if (!nextToken) {
       gatewayStatus = 'disconnected';
       return;
     }
@@ -2303,15 +2296,25 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
           socket.send(
             JSON.stringify({
               op: 2,
-              d: {
-                token: nextToken,
-                intents: 32767,
-                properties: {
-                  os: process.platform,
-                  browser: 'protutech-bot',
-                  device: 'protutech-bot',
-                },
-              },
+              d: isOfficialBotToken(nextToken)
+                ? {
+                    token: nextToken,
+                    intents: 32767,
+                    properties: {
+                      os: process.platform,
+                      browser: 'protutech-bot',
+                      device: 'protutech-bot',
+                    },
+                  }
+                : {
+                    token: nextToken,
+                    capabilities: 16381,
+                    properties: {
+                      os: 'Windows',
+                      browser: 'Chrome',
+                      device: '',
+                    },
+                  },
             })
           );
         } else if (payload.op === 0 && payload.t) {
@@ -2329,7 +2332,7 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
           const delayMs = Math.min(60000, 5000 * Math.pow(2, reconnectAttempts - 1));
           gatewayStatus = 'disconnected';
           reconnectTimer = setTimeout(() => {
-            if (token && !manualDisconnect && isOfficialBotToken(token)) connectGateway(token);
+            if (token && !manualDisconnect) connectGateway(token);
           }, delayMs);
         } else if (fatalCodes.has(evt.code)) {
           gatewayStatus = 'error';
@@ -2354,11 +2357,6 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
     if (!clean) {
       disconnect();
       return { ok: false, error: 'Token is required.' };
-    }
-    if (!isOfficialBotToken(clean)) {
-      disconnect();
-      lastError = USER_TOKEN_BLOCKED_MSG;
-      return { ok: false, error: USER_TOKEN_BLOCKED_MSG, blockedUserToken: true };
     }
     const meRes = await api('/users/@me', { token: clean });
     if (!meRes.ok || !meRes.data) {
