@@ -42,7 +42,8 @@ interface DiscordGatewayPayload {
 
 function getLocalStoredDiscordToken(): string {
   if (typeof localStorage === 'undefined') return '';
-  return (localStorage.getItem('protutech_discord_token') || '').trim();
+  const raw = (localStorage.getItem('protutech_discord_token') || '').trim();
+  return /^Bot\s+\S+/i.test(raw) ? raw : '';
 }
 
 function createSilentAudioFallbackStream(): {

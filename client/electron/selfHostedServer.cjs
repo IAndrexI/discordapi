@@ -1091,12 +1091,20 @@ async function fetchJsonWithTimeout(targetUrl, options = {}, timeoutMs = 3500) {
 }
 
 async function fetchDiscordApi(endpoint, token, options = {}) {
-  if (!token) return { ok: false, status: 401, data: null };
+  const cleanTok = String(token || '').trim();
+  if (!cleanTok) return { ok: false, status: 401, data: null };
+  if (!/^(Bot|Bearer)\s+\S+/i.test(cleanTok)) {
+    return {
+      ok: false,
+      status: 403,
+      data: { message: 'Raw Discord user tokens are disabled for account safety.', blockedUserToken: true },
+    };
+  }
   try {
     const res = await fetch(`https://discord.com/api/v10${endpoint}`, {
       method: options.method || 'GET',
       headers: {
-        Authorization: token,
+        Authorization: cleanTok,
         'Content-Type': 'application/json',
         ...(options.headers || {}),
       },
@@ -1575,6 +1583,54 @@ function createRequestHandler(dataDir) {
   }
 
   discordBridge = createDiscordClientBridge({ store, broadcastEvent });
+
+  // Clear stale cached Discord presences & active calls on startup when bridge is disconnected
+  if (!discordBridge.getStatus?.()?.connected) {
+    let clearedStale = false;
+    for (const rm of store.db.rooms || []) {
+      if (!rm) continue;
+      if (rm.syncSource === 'discord' || rm.serverKind === 'discord' || rm.discordChannelId) {
+        if (rm.activeCall) {
+          delete rm.activeCall;
+          clearedStale = true;
+        }
+        for (const m of rm.members || []) {
+          if (m && m.userId !== '@andrex:local.protutech' && (m.isDiscordBridged || String(m.userId || '').startsWith('@dc_'))) {
+            if (m.presence && m.presence !== 'offline') {
+              m.presence = 'offline';
+              clearedStale = true;
+            }
+            m.platform = undefined;
+            m.platforms = [];
+            m.activityName = '';
+            m.activityDetails = '';
+            m.statusMsg = '';
+          }
+        }
+      }
+    }
+    if (store.db.guildMembers && typeof store.db.guildMembers === 'object') {
+      for (const arr of Object.values(store.db.guildMembers)) {
+        if (!Array.isArray(arr)) continue;
+        for (const m of arr) {
+          if (m && m.userId !== '@andrex:local.protutech' && (m.isDiscordBridged || String(m.userId || '').startsWith('@dc_'))) {
+            if (m.presence && m.presence !== 'offline') {
+              m.presence = 'offline';
+              clearedStale = true;
+            }
+            m.platform = undefined;
+            m.platforms = [];
+            m.activityName = '';
+            m.activityDetails = '';
+            m.statusMsg = '';
+          }
+        }
+      }
+    }
+    if (clearedStale) {
+      store.save();
+    }
+  }
 
   function resolveRoomByIdOrName(roomIdOrName) {
     const db = store.db;

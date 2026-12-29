@@ -1332,6 +1332,12 @@ export const App: React.FC = () => {
       return 'bridged';
     }
   });
+  const [isDiscordBridgeConnected, setIsDiscordBridgeConnected] = useState(false);
+  useEffect(() => {
+    void matrix.getDiscordStatus().then(st => {
+      setIsDiscordBridgeConnected(Boolean(st?.connected));
+    });
+  }, []);
   const isNativeDiscordView = discordClientMode === 'direct_equicord';
   const [isResyncingServers, setIsResyncingServers] = useState(false);
   const handleChangeDiscordClientMode = useCallback(
@@ -2283,6 +2289,28 @@ export const App: React.FC = () => {
                 )}
               </div>
             )}
+
+            {/* 1-Click Live Direct Discord Banner when viewing paused bridged Discord channel */}
+            {!isNativeDiscordView &&
+              currentRoom &&
+              (currentRoom.syncSource === 'discord' ||
+                currentRoom.serverKind === 'discord' ||
+                Boolean(currentRoom.discordChannelId)) &&
+              !isDiscordBridgeConnected && (
+                <div className="mx-3 mt-2 px-3 py-2 rounded-lg border border-amber-500/40 bg-amber-500/10 flex items-center justify-between gap-3 text-xs text-amber-100 shrink-0">
+                  <span>
+                    Discord bridged sync is paused to protect your account from anti-bot lockouts. Switch to{' '}
+                    <strong>Direct Discord Mode</strong> for live servers, online people, voice calls &amp; screen shares.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleChangeDiscordClientMode('direct_equicord')}
+                    className="shrink-0 rounded-md bg-[var(--discord-blurple)] px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 transition cursor-pointer"
+                  >
+                    Open Live Direct Discord
+                  </button>
+                </div>
+              )}
 
             {/* Chat Area */}
             <ChatArea
