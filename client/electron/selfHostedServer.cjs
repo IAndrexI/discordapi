@@ -1779,6 +1779,16 @@ function createRequestHandler(dataDir) {
     const pathname = parsedUrl.pathname;
     const method = (req.method || 'GET').toUpperCase();
     const discordToken = String(req.headers['x-discord-token'] || '').trim();
+    if (
+      discordToken &&
+      typeof discordBridge.getStatus === 'function' &&
+      discordBridge.getStatus().gatewayStatus === 'disconnected' &&
+      !discordBridge.getStatus().lastError &&
+      Date.now() - (global.__ptLastDcAutoConnect || 0) > 60000
+    ) {
+      global.__ptLastDcAutoConnect = Date.now();
+      void discordBridge.connect(discordToken);
+    }
     const db = store.db;
 
     // ---------------------------------------------------------

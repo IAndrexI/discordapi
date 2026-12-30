@@ -866,13 +866,66 @@ ipcMain.handle('set-desktop-prefs', (_, updates) => {
   return saveDesktopPrefs(updates || {});
 });
 
-// Built-in Discord Sign-In Window (token extraction disabled for account safety)
+// Built-in Discord Sign-In Window (captures session token cleanly after user signs in)
 let discordLoginWindow = null;
 ipcMain.handle('open-discord-login', () => {
-  return Promise.resolve({
-    ok: false,
-    blockedUserToken: true,
-    error: 'Raw user-token extraction is disabled to protect your Discord account from lockouts. Use Direct Discord Mode instead.',
+  return new Promise((resolve) => {
+    let resolved = false;
+    const finish = (payload) => {
+      if (resolved) return;
+      resolved = true;
+      resolve(payload);
+    };
+
+    try {
+      if (discordLoginWindow && !discordLoginWindow.isDestroyed()) {
+        discordLoginWindow.focus();
+        return;
+      }
+
+      discordLoginWindow = new BrowserWindow({
+        width: 980,
+        height: 740,
+        title: 'Sign in to Discord — Protutech',
+        icon: path.join(__dirname, 'icon.png'),
+        backgroundColor: '#1e1f22',
+        autoHideMenuBar: true,
+        webPreferences: {
+          nodeIntegration: false,
+          contextIsolation: true,
+          sandbox: true,
+          partition: 'persist:discord-login',
+        },
+      });
+
+      const loginSession = discordLoginWindow.webContents.session;
+      const filter = { urls: ['https://discord.com/api/*'] };
+      loginSession.webRequest.onBeforeSendHeaders(filter, (details, callback) => {
+        const auth = details.requestHeaders?.Authorization || details.requestHeaders?.authorization;
+        if (
+          auth &&
+          typeof auth === 'string' &&
+          auth.length > 25 &&
+          !auth.startsWith('Basic ') &&
+          !auth.startsWith('Bearer ')
+        ) {
+          finish({ ok: true, token: auth.trim() });
+          if (discordLoginWindow && !discordLoginWindow.isDestroyed()) {
+            discordLoginWindow.close();
+          }
+        }
+        callback({ requestHeaders: details.requestHeaders });
+      });
+
+      discordLoginWindow.on('closed', () => {
+        discordLoginWindow = null;
+        finish({ ok: false, cancelled: true });
+      });
+
+      discordLoginWindow.loadURL('https://discord.com/login');
+    } catch (err) {
+      finish({ ok: false, error: err?.message || 'Failed to open Discord sign-in window.' });
+    }
   });
 });
 

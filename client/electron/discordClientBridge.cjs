@@ -1603,6 +1603,23 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
       store.save();
       broadcastEvent('rooms_updated', { source: 'gateway_presences' });
       broadcastEvent('discord_status', getStatus());
+
+      // Gentle rate-safe OP 14 subscription for up to 15 guilds spaced 250ms apart
+      void (async () => {
+        try {
+          const allGuilds = Array.isArray(store.db.guilds)
+            ? store.db.guilds.filter((g) => g.discordGuildId)
+            : [];
+          const toSubscribe = allGuilds.slice(0, 15);
+          for (const g of toSubscribe) {
+            if (!ws || ws.readyState !== 1) break;
+            subscribeGuildForLiveEvents(g.discordGuildId);
+            await new Promise((r) => setTimeout(r, 250));
+          }
+        } catch {
+          // Ignore subscription warmup errors
+        }
+      })();
       return;
     }
 
@@ -2368,6 +2385,13 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
     manualDisconnect = false;
     reconnectAttempts = 0;
     token = clean;
+    if (sessionTokenFile) {
+      try {
+        fs.writeFileSync(sessionTokenFile, clean, { encoding: 'utf8', mode: 0o600 });
+      } catch {
+        // Ignore
+      }
+    }
     currentUser = {
       id: String(meRes.data.id),
       username: String(meRes.data.username || ''),
@@ -2535,11 +2559,16 @@ function createDiscordClientBridge({ store, broadcastEvent }) {
   }
 
   if (sessionTokenFile) {
-    try {
-      if (fs.existsSync(sessionTokenFile)) fs.unlinkSync(sessionTokenFile);
-    } catch {
-      // Ignore
-    }
+    setTimeout(() => {
+      try {
+        if (!token && fs.existsSync(sessionTokenFile)) {
+          const savedTok = fs.readFileSync(sessionTokenFile, 'utf8').trim();
+          if (savedTok) void connect(savedTok);
+        }
+      } catch {
+        // Ignore
+      }
+    }, 500);
   }
 
   return {
