@@ -1342,6 +1342,12 @@ export const App: React.FC = () => {
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [isAuthenticated, isGuestMode, loadData]);
+  const [isDiscordBridgeConnected, setIsDiscordBridgeConnected] = useState(false);
+  useEffect(() => {
+    void matrix.getDiscordStatus().then(st => {
+      setIsDiscordBridgeConnected(Boolean(st?.connected));
+    });
+  }, [isDiscordConnectOpen]);
   const isNativeDiscordView = discordClientMode === 'direct_equicord';
   const [isResyncingServers, setIsResyncingServers] = useState(false);
   const handleChangeDiscordClientMode = useCallback(
@@ -2294,6 +2300,22 @@ export const App: React.FC = () => {
                     onClose={() => setActiveActivity(null)}
                   />
                 )}
+              </div>
+            )}
+
+            {/* 1-Click Sign In / QR Code Sync Bar when Bridged Discord is Disconnected */}
+            {!isNativeDiscordView && !isDiscordBridgeConnected && !isGuestMode && (
+              <div className="mx-3 mt-2 px-3 py-2 rounded-lg border border-[var(--discord-blurple)]/40 bg-[var(--discord-blurple)]/15 flex items-center justify-between gap-3 text-xs text-slate-100 shrink-0">
+                <span>
+                  Discord is not signed in — sign in with <strong>Login</strong> or <strong>QR Code</strong> to sync live online status, chats, and voice.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIsDiscordConnectOpen(true)}
+                  className="shrink-0 rounded-md bg-[var(--discord-blurple)] hover:bg-[var(--discord-blurple-hover)] px-3 py-1.5 text-xs font-bold text-white transition cursor-pointer"
+                >
+                  Sign In / QR Code
+                </button>
               </div>
             )}
 
