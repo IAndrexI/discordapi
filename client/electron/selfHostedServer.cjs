@@ -6614,6 +6614,289 @@ startQr();
       return;
     }
 
+    // Essential Mod Local World Host & Live Log Monitor
+    if (pathname === '/api/minecraft/essential/instances' && method === 'GET') {
+      const os = require('node:os');
+      const homeDir = os.homedir();
+      const appDataDir = process.env.APPDATA || path.join(homeDir, 'AppData', 'Roaming');
+      const localAppDataDir = process.env.LOCALAPPDATA || path.join(homeDir, 'AppData', 'Local');
+      const instances = [];
+
+      const scanInstanceDir = (instPath, launcherLabel, fallbackName) => {
+        try {
+          if (!fs.existsSync(instPath) || !fs.statSync(instPath).isDirectory()) return;
+          let name = fallbackName || path.basename(instPath);
+          let gameVersion = '';
+          let modLoader = '';
+          let lastPlayed = '';
+
+          const cfMetaPath = path.join(instPath, 'minecraftinstance.json');
+          if (fs.existsSync(cfMetaPath)) {
+            try {
+              const meta = JSON.parse(fs.readFileSync(cfMetaPath, 'utf8'));
+              if (meta?.name) name = String(meta.name);
+              if (meta?.gameVersion) gameVersion = String(meta.gameVersion);
+              if (meta?.baseModLoader?.name) modLoader = String(meta.baseModLoader.name);
+              if (meta?.lastPlayed) lastPlayed = String(meta.lastPlayed);
+            } catch {
+              // Ignore metadata parse errors
+            }
+          }
+
+          let hasEssential = fs.existsSync(path.join(instPath, 'essential'));
+          if (!hasEssential) {
+            const modsDir = path.join(instPath, 'mods');
+            if (fs.existsSync(modsDir)) {
+              try {
+                const modFiles = fs.readdirSync(modsDir);
+                hasEssential = modFiles.some((f) => /essential/i.test(f));
+              } catch {
+                // Ignore
+              }
+            }
+          }
+
+          const savesDir = path.join(instPath, 'saves');
+          const worlds = [];
+          if (fs.existsSync(savesDir)) {
+            try {
+              for (const wName of fs.readdirSync(savesDir)) {
+                const wPath = path.join(savesDir, wName);
+                if (!fs.statSync(wPath).isDirectory()) continue;
+                let wLastPlayed = '';
+                try {
+                  const levelDat = path.join(wPath, 'level.dat');
+                  const st = fs.existsSync(levelDat) ? fs.statSync(levelDat) : fs.statSync(wPath);
+                  wLastPlayed = st.mtime.toISOString();
+                } catch {
+                  // Ignore
+                }
+                worlds.push({ name: wName, path: wPath, lastPlayed: wLastPlayed });
+              }
+              worlds.sort((a, b) => String(b.lastPlayed).localeCompare(String(a.lastPlayed)));
+            } catch {
+              // Ignore
+            }
+          }
+
+          const hasLog = fs.existsSync(path.join(instPath, 'logs', 'latest.log'));
+          instances.push({
+            id: Buffer.from(instPath).toString('base64url').slice(0, 24),
+            name,
+            launcher: launcherLabel,
+            path: instPath,
+            gameVersion,
+            modLoader,
+            lastPlayed: lastPlayed || (worlds[0]?.lastPlayed || ''),
+            hasEssential,
+            hasLog,
+            worlds,
+          });
+        } catch {
+          // Ignore unreadable instance
+        }
+      };
+
+      const cfInstancesDir = path.join(homeDir, 'curseforge', 'minecraft', 'Instances');
+      if (fs.existsSync(cfInstancesDir)) {
+        for (const d of fs.readdirSync(cfInstancesDir)) {
+          scanInstanceDir(path.join(cfInstancesDir, d), 'CurseForge', d);
+        }
+      }
+      const modrinthDir = path.join(appDataDir, 'ModrinthApp', 'profiles');
+      if (fs.existsSync(modrinthDir)) {
+        for (const d of fs.readdirSync(modrinthDir)) {
+          scanInstanceDir(path.join(modrinthDir, d), 'Modrinth', d);
+        }
+      }
+      const prismDir = path.join(appDataDir, 'PrismLauncher', 'instances');
+      if (fs.existsSync(prismDir)) {
+        for (const d of fs.readdirSync(prismDir)) {
+          const mcSub = path.join(prismDir, d, '.minecraft');
+          scanInstanceDir(fs.existsSync(mcSub) ? mcSub : path.join(prismDir, d), 'Prism', d);
+        }
+      }
+      const vanillaDir = path.join(appDataDir, '.minecraft');
+      if (fs.existsSync(vanillaDir)) {
+        scanInstanceDir(vanillaDir, 'Official', 'Default (.minecraft)');
+      }
+
+      instances.sort((a, b) => String(b.lastPlayed || '').localeCompare(String(a.lastPlayed || '')));
+      const curseForgeExe = path.join(localAppDataDir, 'Programs', 'CurseForge Windows', 'CurseForge.exe');
+      const cfMinecraftExe = path.join(homeDir, 'curseforge', 'minecraft', 'Install', 'minecraft.exe');
+
+      sendJson(res, 200, {
+        ok: true,
+        instances,
+        launchers: {
+          curseForgeExe: fs.existsSync(curseForgeExe) ? curseForgeExe : null,
+          cfMinecraftExe: fs.existsSync(cfMinecraftExe) ? cfMinecraftExe : null,
+        },
+      });
+      return;
+    }
+
+    if (pathname === '/api/minecraft/essential/log' && method === 'GET') {
+      const os = require('node:os');
+      const { execFileSync } = require('node:child_process');
+      const instancePath = String(parsedUrl.searchParams.get('instancePath') || '').trim();
+      const homeNorm = path.resolve(os.homedir()).toLowerCase();
+      const resolvedInst = instancePath ? path.resolve(instancePath) : '';
+      if (!resolvedInst || !resolvedInst.toLowerCase().startsWith(homeNorm) || !fs.existsSync(resolvedInst)) {
+        sendJson(res, 400, { ok: false, error: 'Invalid or missing instancePath' });
+        return;
+      }
+
+      let isRunning = false;
+      try {
+        if (!global.__ptMcProcCache || Date.now() - global.__ptMcProcCache.ts > 2500) {
+          const out = execFileSync('tasklist', ['/FI', 'IMAGENAME eq javaw.exe', '/NH'], {
+            encoding: 'utf8',
+            timeout: 2000,
+          });
+          global.__ptMcProcCache = { ts: Date.now(), running: /javaw\.exe/i.test(out) };
+        }
+        isRunning = Boolean(global.__ptMcProcCache.running);
+      } catch {
+        isRunning = false;
+      }
+
+      const logFile = path.join(resolvedInst, 'logs', 'latest.log');
+      let activeWorld = '';
+      let isHosting = false;
+      const onlineSet = new Set();
+      const events = [];
+      let rawTail = [];
+
+      if (fs.existsSync(logFile)) {
+        try {
+          const stat = fs.statSync(logFile);
+          const readBytes = Math.min(stat.size, 65536);
+          const fd = fs.openSync(logFile, 'r');
+          const buf = Buffer.alloc(readBytes);
+          fs.readSync(fd, buf, 0, readBytes, Math.max(0, stat.size - readBytes));
+          fs.closeSync(fd);
+          const lines = buf.toString('utf8').split(/\r?\n/).filter(Boolean);
+          rawTail = lines.slice(-50);
+
+          for (const line of lines) {
+            const worldMatch = line.match(/Preparing level "([^"]+)"|ServerLevel\[([^\]]+)\]/);
+            if (worldMatch) {
+              activeWorld = worldMatch[1] || worldMatch[2] || activeWorld;
+            }
+            if (/Local game hosted on port|Essential.*host|Started hosting/i.test(line)) {
+              isHosting = true;
+              events.push({ type: 'host', text: line.replace(/^\[[^\]]+\]\s*\[[^\]]+\]:\s*/, '').slice(0, 180) });
+            }
+            const joinMatch = line.match(/:\s+([A-Za-z0-9_]{3,16}) joined the game/);
+            if (joinMatch) {
+              onlineSet.add(joinMatch[1]);
+              events.push({ type: 'join', player: joinMatch[1], text: `${joinMatch[1]} joined the world` });
+            }
+            const leaveMatch = line.match(/:\s+([A-Za-z0-9_]{3,16}) left the game/);
+            if (leaveMatch) {
+              onlineSet.delete(leaveMatch[1]);
+              events.push({ type: 'leave', player: leaveMatch[1], text: `${leaveMatch[1]} left the world` });
+            }
+            const chatMatch = line.match(/:\s+<([A-Za-z0-9_]{3,16})>\s+(.+)$/);
+            if (chatMatch) {
+              events.push({ type: 'chat', player: chatMatch[1], text: `<${chatMatch[1]}> ${chatMatch[2]}` });
+            }
+          }
+        } catch {
+          // Ignore log read error
+        }
+      }
+
+      sendJson(res, 200, {
+        ok: true,
+        isRunning,
+        activeWorld,
+        isHosting,
+        onlinePlayers: Array.from(onlineSet),
+        events: events.slice(-40),
+        rawTail,
+      });
+      return;
+    }
+
+    if (pathname === '/api/minecraft/essential/launch' && method === 'POST') {
+      const os = require('node:os');
+      const { spawn } = require('node:child_process');
+      const body = await readJsonBody(req);
+      const homeDir = os.homedir();
+      const localAppDataDir = process.env.LOCALAPPDATA || path.join(homeDir, 'AppData', 'Local');
+      const curseForgeExe = path.join(localAppDataDir, 'Programs', 'CurseForge Windows', 'CurseForge.exe');
+      const cfMinecraftExe = path.join(homeDir, 'curseforge', 'minecraft', 'Install', 'minecraft.exe');
+      const launcher = body?.launcher === 'curseforge' ? 'curseforge' : 'minecraft';
+
+      if (launcher === 'curseforge' && fs.existsSync(curseForgeExe)) {
+        spawn(curseForgeExe, [], { detached: true, stdio: 'ignore' }).unref();
+        sendJson(res, 200, {
+          ok: true,
+          launched: 'CurseForge',
+          tip: 'Click Play on your modpack, open your world, then click Host World in Essential.',
+        });
+        return;
+      }
+      if (fs.existsSync(cfMinecraftExe)) {
+        spawn(cfMinecraftExe, ['--workDir', path.dirname(cfMinecraftExe)], {
+          detached: true,
+          stdio: 'ignore',
+        }).unref();
+        sendJson(res, 200, {
+          ok: true,
+          launched: 'Minecraft Launcher',
+          tip: 'Click Play, open your selected world, then click Host World in Essential.',
+        });
+        return;
+      }
+      sendJson(res, 404, { ok: false, error: 'Could not find CurseForge or Minecraft Launcher executable.' });
+      return;
+    }
+
+    if (pathname === '/api/minecraft/essential/action' && method === 'POST') {
+      const os = require('node:os');
+      const { spawn } = require('node:child_process');
+      const body = await readJsonBody(req);
+      const action = String(body?.action || '');
+      const homeNorm = path.resolve(os.homedir()).toLowerCase();
+
+      if (action === 'open_folder') {
+        const instPath = path.resolve(String(body?.instancePath || ''));
+        if (!instPath || !instPath.toLowerCase().startsWith(homeNorm) || !fs.existsSync(instPath)) {
+          sendJson(res, 400, { ok: false, error: 'Invalid instancePath' });
+          return;
+        }
+        const savesDir = path.join(instPath, 'saves');
+        const target = fs.existsSync(savesDir) ? savesDir : instPath;
+        spawn('explorer.exe', [target], { detached: true, stdio: 'ignore' }).unref();
+        sendJson(res, 200, { ok: true, opened: target });
+        return;
+      }
+      if (action === 'focus') {
+        spawn(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-Command',
+            '$p = Get-Process | Where-Object { $_.MainWindowTitle -like "Minecraft*" } | Select-Object -First 1; if ($p) { Add-Type -Name W -Namespace N -MemberDefinition "[DllImport(\\"user32.dll\\")] public static extern bool SetForegroundWindow(IntPtr hWnd);"; [N.W]::SetForegroundWindow($p.MainWindowHandle) | Out-Null }',
+          ],
+          { detached: true, stdio: 'ignore' }
+        ).unref();
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+      if (action === 'stop') {
+        const args = body?.force ? ['/F', '/IM', 'javaw.exe'] : ['/IM', 'javaw.exe'];
+        spawn('taskkill', args, { detached: true, stdio: 'ignore' }).unref();
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+      sendJson(res, 400, { ok: false, error: 'Unsupported action' });
+      return;
+    }
+
     // ---------------------------------------------------------
     // 9f. Custom Bot & External API Linking Studio
     // ---------------------------------------------------------

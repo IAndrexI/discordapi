@@ -7,9 +7,43 @@ import {
   RefreshCw,
   Users,
   MessageSquare,
+  Play,
+  FolderOpen,
+  Square,
+  Monitor,
+  Sparkles,
 } from 'lucide-react';
 import type { MinecraftServerConfig } from '../types';
 import { minecraft } from '../services/minecraft';
+import { matrix } from '../services/matrix';
+
+interface EssentialWorld {
+  name: string;
+  path: string;
+  lastPlayed?: string;
+}
+
+interface EssentialInstance {
+  id: string;
+  name: string;
+  launcher: string;
+  path: string;
+  gameVersion: string;
+  modLoader: string;
+  lastPlayed: string;
+  hasEssential: boolean;
+  hasLog: boolean;
+  worlds: EssentialWorld[];
+}
+
+interface EssentialLogState {
+  isRunning: boolean;
+  activeWorld: string;
+  isHosting: boolean;
+  onlinePlayers: string[];
+  events: Array<{ type: string; player?: string; text: string }>;
+  rawTail: string[];
+}
 
 interface MinecraftConsoleModalProps {
   isOpen: boolean;
@@ -33,6 +67,73 @@ export const MinecraftConsoleModal: React.FC<MinecraftConsoleModalProps> = ({
   const [newGamePort, setNewGamePort] = useState(25565);
   const [newRconPassword, setNewRconPassword] = useState('');
   const [inputMode, setInputMode] = useState<'rcon' | 'chat'>('chat');
+
+  // Essential Mod Local Host state
+  const [consoleTab, setConsoleTab] = useState<'essential' | 'rcon'>('essential');
+  const [essentialInstances, setEssentialInstances] = useState<EssentialInstance[]>([]);
+  const [selectedInstancePath, setSelectedInstancePath] = useState('');
+  const [selectedWorldName, setSelectedWorldName] = useState('');
+  const [essentialLog, setEssentialLog] = useState<EssentialLogState | null>(null);
+  const [essentialTip, setEssentialTip] = useState('');
+  const [loadingInstances, setLoadingInstances] = useState(false);
+
+  const getApiBase = () => (matrix.getCustomServerUrl() || 'http://127.0.0.1:4175').replace(/\/+$/, '');
+
+  const loadEssentialInstances = async () => {
+    setLoadingInstances(true);
+    try {
+      const res = await fetch(`${getApiBase()}/api/minecraft/essential/instances`);
+      const data = (await res.json()) as { ok?: boolean; instances?: EssentialInstance[] };
+      if (data?.ok && Array.isArray(data.instances)) {
+        setEssentialInstances(data.instances);
+        if (data.instances.length > 0 && !selectedInstancePath) {
+          const first = data.instances[0];
+          setSelectedInstancePath(first.path);
+          if (first.worlds.length > 0) setSelectedWorldName(first.worlds[0].name);
+        }
+      }
+    } catch {
+      // Ignore fetch errors
+    } finally {
+      setLoadingInstances(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!isOpen) return;
+    void loadEssentialInstances();
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || consoleTab !== 'essential' || !selectedInstancePath) return;
+    let cancelled = false;
+    const pollLog = async () => {
+      try {
+        const res = await fetch(
+          `${getApiBase()}/api/minecraft/essential/log?instancePath=${encodeURIComponent(selectedInstancePath)}`
+        );
+        const data = (await res.json()) as EssentialLogState & { ok?: boolean };
+        if (!cancelled && data?.ok) {
+          setEssentialLog({
+            isRunning: Boolean(data.isRunning),
+            activeWorld: data.activeWorld || '',
+            isHosting: Boolean(data.isHosting),
+            onlinePlayers: Array.isArray(data.onlinePlayers) ? data.onlinePlayers : [],
+            events: Array.isArray(data.events) ? data.events : [],
+            rawTail: Array.isArray(data.rawTail) ? data.rawTail : [],
+          });
+        }
+      } catch {
+        // Ignore poll errors
+      }
+    };
+    void pollLog();
+    const iv = window.setInterval(() => void pollLog(), 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(iv);
+    };
+  }, [isOpen, consoleTab, selectedInstancePath]);
 
   const logsEndRef = useRef<HTMLDivElement>(null);
 
@@ -118,9 +219,285 @@ export const MinecraftConsoleModal: React.FC<MinecraftConsoleModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby="minecraft-console-title"
-        className="w-[min(56rem,100%)] max-w-full h-[min(620px,100%)] max-h-full bg-[var(--bg-chat)] rounded-2xl flex flex-col sm:flex-row overflow-hidden shadow-2xl border border-[var(--border-subtle)] relative"
+        className="w-[min(60rem,100%)] max-w-full h-[min(640px,100%)] max-h-full bg-[var(--bg-chat)] rounded-2xl flex flex-col overflow-hidden shadow-2xl border border-[var(--border-subtle)] relative"
       >
-        {/* Left Server Sidebar */}
+        {/* Top Mode Tabs */}
+        <div className="h-11 px-4 border-b border-[var(--border-subtle)] bg-[var(--bg-channels)] flex items-center justify-between gap-3 flex-shrink-0">
+          <div className="flex items-center gap-2">
+            <span className="text-base">⛏️</span>
+            <h3 id="minecraft-console-title" className="text-sm font-bold text-[var(--text-header)]">
+              Minecraft Host &amp; Console
+            </h3>
+            <div className="flex items-center rounded-lg bg-black/30 p-0.5 ml-2">
+              <button
+                type="button"
+                onClick={() => setConsoleTab('essential')}
+                className={`px-2.5 py-1 rounded-md text-xs font-semibold transition cursor-pointer ${
+                  consoleTab === 'essential'
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-[var(--text-muted)] hover:text-white'
+                }`}
+              >
+                Essential Host (Local)
+              </button>
+              <button
+                type="button"
+                onClick={() => setConsoleTab('rcon')}
+                className={`px-2.5 py-1 rounded-md text-xs font-semibold transition cursor-pointer ${
+                  consoleTab === 'rcon'
+                    ? 'bg-[var(--discord-blurple)] text-white'
+                    : 'text-[var(--text-muted)] hover:text-white'
+                }`}
+              >
+                Dedicated Server (RCON)
+              </button>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close Minecraft Console"
+            className="p-1.5 rounded-lg hover:bg-[var(--bg-item-hover)] text-[var(--text-muted)] hover:text-white cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {consoleTab === 'essential' ? (
+          <div className="flex-1 min-h-0 flex flex-col sm:flex-row overflow-hidden">
+            {/* Left: Local Instances */}
+            <div className="w-full sm:w-64 bg-[var(--bg-channels)] p-3 border-b sm:border-b-0 sm:border-r border-[var(--border-subtle)] flex flex-col min-h-0 max-h-44 sm:max-h-none flex-shrink-0">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-wider">
+                  Modpacks ({essentialInstances.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void loadEssentialInstances()}
+                  className="p-1 rounded hover:bg-[var(--bg-item-hover)] text-[var(--text-muted)] hover:text-white cursor-pointer"
+                  title="Rescan Instances"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingInstances ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
+              <div className="flex-1 min-h-0 overflow-y-auto space-y-1">
+                {essentialInstances.map(inst => {
+                  const active = inst.path === selectedInstancePath;
+                  return (
+                    <button
+                      key={inst.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedInstancePath(inst.path);
+                        setSelectedWorldName(inst.worlds[0]?.name || '');
+                      }}
+                      className={`w-full text-left p-2 rounded-xl transition cursor-pointer ${
+                        active
+                          ? 'bg-emerald-600/20 border border-emerald-500/40 text-white'
+                          : 'hover:bg-[var(--bg-item-hover)] text-[var(--text-normal)]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-xs font-bold truncate">{inst.name}</span>
+                        {inst.hasEssential && (
+                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-indigo-500/25 text-indigo-300 font-bold shrink-0">
+                            Essential
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[10px] text-[var(--text-muted)] truncate mt-0.5">
+                        {inst.gameVersion || inst.launcher} • {inst.worlds.length} world{inst.worlds.length === 1 ? '' : 's'}
+                      </div>
+                    </button>
+                  );
+                })}
+                {essentialInstances.length === 0 && !loadingInstances && (
+                  <p className="text-xs text-[var(--text-muted)] p-2">
+                    No local CurseForge, Modrinth, Prism, or .minecraft instances found.
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {/* Right: World Picker, Launch Controls & Live Log */}
+            {(() => {
+              const activeInst = essentialInstances.find(i => i.path === selectedInstancePath);
+              const handleLaunch = async (launcher: 'minecraft' | 'curseforge') => {
+                if (!activeInst) return;
+                const res = await fetch(`${getApiBase()}/api/minecraft/essential/launch`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    instancePath: activeInst.path,
+                    instanceName: activeInst.name,
+                    worldName: selectedWorldName,
+                    launcher,
+                  }),
+                });
+                const data = (await res.json()) as { ok?: boolean; tip?: string; error?: string };
+                setEssentialTip(data.tip || data.error || '');
+              };
+              const handleAction = async (action: 'focus' | 'stop' | 'open_folder') => {
+                if (!activeInst) return;
+                await fetch(`${getApiBase()}/api/minecraft/essential/action`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ action, instancePath: activeInst.path }),
+                });
+              };
+              return (
+                <div className="flex-1 min-w-0 flex flex-col p-4 space-y-3 overflow-hidden">
+                  {/* World Picker */}
+                  <div>
+                    <div className="text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-wider mb-1.5">
+                      Select World ({activeInst?.worlds.length || 0})
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {(activeInst?.worlds || []).map(w => (
+                        <button
+                          key={w.name}
+                          type="button"
+                          onClick={() => setSelectedWorldName(w.name)}
+                          className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition cursor-pointer ${
+                            selectedWorldName === w.name
+                              ? 'bg-emerald-600 text-white border-emerald-400'
+                              : 'bg-[var(--bg-channels)] text-[var(--text-normal)] border-[var(--border-subtle)] hover:bg-[var(--bg-item-hover)]'
+                          }`}
+                        >
+                          {w.name}
+                        </button>
+                      ))}
+                      {(!activeInst || activeInst.worlds.length === 0) && (
+                        <span className="text-xs text-[var(--text-muted)]">No worlds in saves/ yet.</span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Action Bar */}
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      disabled={!activeInst}
+                      onClick={() => void handleLaunch('minecraft')}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <Play className="w-3.5 h-3.5" />
+                      <span>Launch Minecraft</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!activeInst}
+                      onClick={() => void handleLaunch('curseforge')}
+                      className="px-3 py-1.5 rounded-lg bg-[var(--bg-channels)] hover:bg-[var(--bg-item-hover)] border border-[var(--border-subtle)] text-xs font-semibold text-white flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-orange-400" />
+                      <span>Open CurseForge</span>
+                    </button>
+                    {essentialLog?.isRunning && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void handleAction('focus')}
+                          className="px-3 py-1.5 rounded-lg bg-[var(--discord-blurple)] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Monitor className="w-3.5 h-3.5" />
+                          <span>Focus Game</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleAction('stop')}
+                          className="px-3 py-1.5 rounded-lg bg-rose-600/20 hover:bg-rose-600/35 border border-rose-500/40 text-rose-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Square className="w-3.5 h-3.5" />
+                          <span>Stop Game</span>
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      disabled={!activeInst}
+                      onClick={() => void handleAction('open_folder')}
+                      className="px-3 py-1.5 rounded-lg bg-[var(--bg-channels)] hover:bg-[var(--bg-item-hover)] border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-normal)] flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      title="Open saves folder (for backups or copying to a Proxmox dedicated server)"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5" />
+                      <span>Saves Folder</span>
+                    </button>
+                  </div>
+
+                  {essentialTip && (
+                    <div className="px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-200">
+                      {essentialTip}
+                    </div>
+                  )}
+
+                  {/* Live Status Strip */}
+                  <div className="flex items-center gap-2 flex-wrap text-xs">
+                    <span
+                      className={`px-2 py-0.5 rounded-full font-semibold ${
+                        essentialLog?.isRunning
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : 'bg-zinc-700/40 text-zinc-400'
+                      }`}
+                    >
+                      {essentialLog?.isRunning ? '● Game Running' : '○ Game Stopped'}
+                    </span>
+                    {essentialLog?.activeWorld && (
+                      <span className="px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 font-semibold">
+                        World: {essentialLog.activeWorld}
+                      </span>
+                    )}
+                    {essentialLog?.isHosting && (
+                      <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-semibold">
+                        Essential Hosting Active
+                      </span>
+                    )}
+                    {(essentialLog?.onlinePlayers || []).map(p => (
+                      <span key={p} className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-200 font-mono">
+                        {p}
+                      </span>
+                    ))}
+                  </div>
+
+                  {/* Live Activity & Log Feed */}
+                  <div className="flex-1 min-h-0 rounded-xl bg-[#0d1017] border border-[var(--border-subtle)] p-3 overflow-y-auto font-mono text-[11px] space-y-1 text-slate-300">
+                    {(essentialLog?.events?.length || 0) > 0 ? (
+                      essentialLog?.events.map((ev, idx) => (
+                        <div
+                          key={idx}
+                          className={
+                            ev.type === 'join'
+                              ? 'text-emerald-400'
+                              : ev.type === 'leave'
+                                ? 'text-rose-400'
+                                : ev.type === 'host'
+                                  ? 'text-amber-300'
+                                  : 'text-slate-200'
+                          }
+                        >
+                          {ev.text}
+                        </div>
+                      ))
+                    ) : (
+                      (essentialLog?.rawTail || []).slice(-20).map((line, idx) => (
+                        <div key={idx} className="text-slate-400 truncate">
+                          {line}
+                        </div>
+                      ))
+                    )}
+                    {(!essentialLog || (essentialLog.events.length === 0 && essentialLog.rawTail.length === 0)) && (
+                      <div className="text-slate-500">
+                        Waiting for Minecraft log activity... Launch your modpack, open your world, and click Host World in Essential.
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+        ) : (
+          <div className="flex-1 min-h-0 flex flex-col sm:flex-row overflow-hidden">
+            {/* Left Server Sidebar */}
         <div className="w-full sm:w-60 bg-[var(--bg-channels)] p-3 sm:p-4 border-b sm:border-b-0 sm:border-r border-[var(--border-subtle)] flex flex-col justify-between min-h-0 max-h-40 sm:max-h-none flex-shrink-0 select-none">
           <div className="flex flex-col min-h-0 flex-1 space-y-3">
             <div className="flex items-center justify-between flex-shrink-0">
@@ -382,6 +759,8 @@ export const MinecraftConsoleModal: React.FC<MinecraftConsoleModalProps> = ({
             </button>
           </form>
         </div>
+          </div>
+        )}
       </div>
     </div>
   );
